@@ -114,6 +114,18 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
   output, or leaves it for portrait, then starts the browser), and the installer's display step
   run into a scratch directory for 90 and 270 degrees.
 
+## The desk as Hermes's MCP server, live (19 November 2026)
+
+A laptop on the tailnet stood in for the desk, against Hermes 0.22.5 on a VPS:
+
+| Check | Result |
+|---|---|
+| Signing in, then the desk adding itself to both profiles' MCP servers | Done by itself; Hermes reached the desk over Tailscale, its own test listed the 8 tools, and it reloaded its MCP servers |
+| Asking Hermes (in a throwaway side chat) for weather, a Tokyo clock, a stat and the ocean theme | Hermes found the tools itself (`tool_describe`), called `desk_status`, `put_widget` three times and `set_theme`; the screen changed as each call landed |
+| The weather widget | The desk fetched it from Open-Meteo itself: 7.5°C, heavy drizzle |
+| Turning the desk's tools off | Removed `lantern-desk` from both profiles |
+| Clean-up | The side chat deleted (once the desk had left it: Hermes will not delete a session in use), signed out |
+
 ## The desk's MCP server against the real MCP client
 
 The official MCP Python SDK at the version Hermes 0.22.5 pins (`mcp==2.3.0`), connecting with its
