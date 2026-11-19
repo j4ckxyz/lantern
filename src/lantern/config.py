@@ -52,6 +52,11 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "accent": "amber",  # the small display's highlight colour
     "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
     "touch_calibration": None,  # six numbers from `lantern display --calibrate`
+    # The desk offers itself to Hermes as an MCP server, so Hermes can set lock-screen widgets and
+    # the desk's colours. Turning it off removes the desk from Hermes's MCP servers.
+    "hermes_tools": True,
+    # The lock screen (clock and widgets) after this long without use; 0 never.
+    "lock_after_s": 120,
 }
 
 _CHOICES = {
@@ -60,9 +65,9 @@ _CHOICES = {
     "touch_keyboard": ("auto", "always"),
     "accent": ("amber", "green", "blue", "white"),
 }
-_BOOLS = ("sounds", "read_aloud", "conversations")
+_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools")
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
-_SECONDS = ("dim_after_s", "off_after_s")
+_SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to arecord -D, never a shell

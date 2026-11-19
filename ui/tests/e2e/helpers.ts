@@ -30,6 +30,12 @@ export interface OpenOptions {
   conversations?: boolean
   /** An older Hermes, without commands, compaction or speech. */
   oldHermes?: boolean
+  /** The lock screen's demo widgets, as Hermes might set them. */
+  widgets?: boolean
+  /** A theme Hermes chose (the mock knows ocean and ember). */
+  look?: 'ocean' | 'ember'
+  /** Seconds without use before the lock screen. */
+  lock?: number
 }
 
 export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void> {
@@ -40,6 +46,9 @@ export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void>
   if (opts.size) q.set('size', opts.size)
   if (opts.conversations) q.set('conversations', '1')
   if (opts.oldHermes) q.set('hermes', 'old')
+  if (opts.widgets) q.set('widgets', 'demo')
+  if (opts.look) q.set('look', opts.look)
+  if (opts.lock) q.set('lock', String(opts.lock))
   await page.goto(`/?${q}`)
   await page.evaluate(() => document.fonts.ready)
 }

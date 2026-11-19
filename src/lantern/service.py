@@ -29,6 +29,7 @@ from .auth import Auth
 from .bridge import Bridge
 from .conversation import Conversation
 from .pairing import PORT as PAIR_PORT, Pairing
+from .deskhost import DeskHost
 from .dashboard import SpeechFallback, Hermes
 from .errors import LanternError, NeedsSignIn
 from .links import Blocked, Fetcher
@@ -123,6 +124,7 @@ class Service:
         self._voice: Optional[_Voice] = None
         self._voice_sent_at = 0.0  # when a transcript went to Hermes, to time its first words
         self._voice_available = False  # as the last hello said
+        self.desk = DeskHost(self.home, self.broadcast)
         self._setup_auth()
 
     def _setup_auth(self) -> None:
@@ -149,12 +151,15 @@ class Service:
         self._unix = await asyncio.start_unix_server(self._serve_unix, path=str(path), limit=SOCKET_LIMIT)
         os.chmod(path, 0o600)
         log.info("local socket at %s", path)
+        if self.settings.get("hermes_tools"):
+            await self.desk.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
         if self.pairing is not None:
             await self.pairing.stop()
+        await self.desk.stop()
         if self.hermes is not None:
             await self.hermes.gateway.close()
         await self.bridge.stop()
@@ -237,6 +242,27 @@ class Service:
         await self._set_state(READY)
         self.broadcast(self.snapshot())
         asyncio.ensure_future(self._learn_features())
+        asyncio.ensure_future(self._offer_desk())
+
+    async def _offer_desk(self) -> None:
+        """Make sure Hermes has this desk among its MCP servers (instant when it already has)."""
+        if self.hermes is None or not self.settings.get("hermes_tools"):
+            return
+        await self.desk.start()
+        await self.desk.register(self.hermes, [p["name"] for p in self.conversation.profiles] or ["default"])
+
+    async def _desk_tools(self, on: bool) -> None:
+        """The owner turned Hermes's desk tools on or off."""
+        names = [p["name"] for p in self.conversation.profiles] or ["default"]
+        if on:
+            await self.desk.start()
+            if self.hermes is not None and self.state == READY:
+                await self.desk.register(self.hermes, names)
+        else:
+            if self.hermes is not None and self.state == READY:
+                await self.desk.unregister(self.hermes, names)
+            await self.desk.stop()
+            self.desk._status(state="off", error="")
 
     def features(self) -> Dict[str, bool]:
         """What the connected Hermes can do for the desk (all true until it shows otherwise)."""
@@ -279,6 +305,7 @@ class Service:
             "settings": dict(self.settings), "dev": self.dev, "voice": self._voice_status(),
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
             "features": self.features(),
+            "widgets": self.desk.widgets.public(), "theme": self.desk.theme, "mcp": dict(self.desk.status),
         }
 
     def broadcast(self, msg: Dict[str, Any]) -> None:
@@ -348,6 +375,8 @@ class Service:
 
     async def _handle(self, client: _Client, msg: Dict[str, Any]) -> None:
         op, req = str(msg.get("op") or ""), msg.get("req")
+        if op not in ("alive", "status", "screen"):
+            self.desk.last_used = time.time()  # someone is at the desk (for Hermes's desk_status)
         try:
             try:
                 result = await self._op(op, msg, client)
@@ -388,6 +417,8 @@ class Service:
             self.settings.update(changes)
             config.save_settings(self.settings, self.home)
             self.broadcast({"type": "settings", "settings": dict(self.settings)})
+            if "hermes_tools" in changes:
+                asyncio.ensure_future(self._desk_tools(bool(changes["hermes_tools"])))
             if changes.get("conversations") is False and self.conversation.view.get("kind") != "main":
                 # Back to the simple desk: its one conversation is the main chat.
                 with contextlib.suppress(Exception):
@@ -422,6 +453,19 @@ class Service:
                 await self.conversation.stop()
                 return {}
             return await self.conversation.run_command(text)
+        if op == "screen":
+            self.desk.screen = "lock" if msg.get("view") == "lock" else "chat"
+            return None
+        if op == "widgets.clear":
+            self.desk.widgets.set_all([])
+            return None
+        if op == "theme.reset":
+            self.desk.set_theme({})
+            return None
+        if op == "mcp.retry":
+            self._ready()
+            await self._offer_desk()
+            return {"mcp": dict(self.desk.status)}
         if op == "pair.start":
             if self.pairing is not None and self.pairing.state in ("waiting", "working"):
                 return {"pairing": self.pairing.public()}

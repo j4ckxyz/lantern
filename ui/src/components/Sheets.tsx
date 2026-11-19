@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { ago, domain, sourceLabel } from '../format'
-import { Back, ChevronRight, Chats, Close, Compact, Compose, Keyboard, Search, Settings as SettingsIcon, Speaker } from '../icons'
+import { Back, ChevronRight, Chats, Close, Compact, Compose, Keyboard, Lock, Search, Settings as SettingsIcon, Speaker } from '../icons'
 import type { AppState } from '../protocol/state'
 import type { Profile, Session, Settings } from '../protocol/types'
 import { client, overlays, run } from '../ui'
@@ -186,6 +186,12 @@ export function MenuSheet({ s }: { s: AppState }) {
         <button class="menu-item" onClick={() => overlays.open({ kind: 'settings' })}>
           <SettingsIcon /> Settings
         </button>
+        <button class="menu-item" onClick={() => {
+          overlays.closeAll()
+          window.dispatchEvent(new Event('lantern:lock'))
+        }}>
+          <Lock /> Lock screen
+        </button>
         <button class="menu-item" onClick={() => overlays.open({ kind: 'shortcuts' })}>
           <Keyboard /> Keyboard shortcuts
         </button>
@@ -245,6 +251,16 @@ export function ShortcutsSheet({ s }: { s: AppState }) {
   )
 }
 
+/** One line on how the desk stands with Hermes as one of its MCP servers. */
+function mcpLine(s: AppState): string {
+  const m = s.mcp
+  if (!s.settings.hermes_tools) return 'Off: Hermes cannot change this desk.'
+  if (!m || m.state === 'off') return 'Starting.'
+  if (m.state === 'registering') return 'Telling Hermes about this desk.'
+  if (m.state === 'connected') return `Hermes can reach this desk${m.calls ? ` and has used it ${m.calls} ${m.calls === 1 ? 'time' : 'times'}` : ''}. Ask it for widgets or a new look.`
+  return m.error || 'Hermes cannot reach this desk.'
+}
+
 function Segmented<K extends string>({ value, options, onPick }: { value: K; options: [K, string][]; onPick: (k: K) => void }) {
   return (
     <div class="segmented" role="group">
@@ -291,6 +307,46 @@ export function SettingsSheet({ s }: { s: AppState }) {
             </span>
             <span class={`switch${s.settings.conversations ? ' on' : ''}`} aria-hidden="true" />
           </button>
+        </div>
+        <div class="group">
+          <h3>Lock screen</h3>
+          <Segmented
+            value={String(s.settings.lock_after_s) as '60' | '120' | '300' | '0'}
+            options={[['60', '1 min'], ['120', '2 min'], ['300', '5 min'], ['0', 'Never']]}
+            onPick={(v) => set({ lock_after_s: Number(v) })}
+          />
+          <p class="note">The clock and widgets show after this long without use. Touch or type to come back.</p>
+        </div>
+        <div class="group">
+          <h3>Hermes on this desk</h3>
+          <button
+            class="menu-item panel-switch"
+            role="switch"
+            aria-checked={s.settings.hermes_tools}
+            onClick={() => void set({ hermes_tools: !s.settings.hermes_tools })}
+          >
+            <Chats />
+            <span>
+              Let Hermes add widgets and change the look
+              <small>{mcpLine(s)}</small>
+            </span>
+            <span class={`switch${s.settings.hermes_tools ? ' on' : ''}`} aria-hidden="true" />
+          </button>
+          {s.settings.hermes_tools && s.mcp && (s.mcp.state === 'unreachable' || s.mcp.state === 'error') ? (
+            <div class="row" style={{ marginTop: '8px' }}>
+              <button class="btn" onClick={() => void run('mcp.retry')}>
+                Try again
+              </button>
+            </div>
+          ) : null}
+          <div class="row" style={{ marginTop: '8px' }}>
+            <button class="btn" disabled={!s.widgets.length} onClick={() => void run('widgets.clear')}>
+              Clear widgets
+            </button>
+            <button class="btn" disabled={!Object.keys(s.theme || {}).length} onClick={() => void run('theme.reset')}>
+              Reset colours
+            </button>
+          </div>
         </div>
         <div class="group">
           <h3>Hermes</h3>

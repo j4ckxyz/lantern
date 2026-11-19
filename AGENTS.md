@@ -36,6 +36,10 @@ hardware.
 | `src/lantern/media.py` | `MEDIA:` tags (Hermes's own rules), media ids, fetching and caching the bytes |
 | `src/lantern/address.py` | What someone types as their Hermes address: typos repaired, the likely URLs ranked (Tailscale, home network, https proxy) |
 | `src/lantern/pairing.py` | Setting the desk up from a phone: a one-time page on the local network with a QR code and a short code |
+| `src/lantern/mcp.py` | The desk as an MCP server for Hermes (Streamable HTTP, tools only, bearer token) |
+| `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, and what the tools do |
+| `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, and fetching the ones that get their own data |
+| `src/lantern/theme.py` | Colours Hermes may choose, checked for contrast and for black edges |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
 | `src/lantern/stt.py` | Voice messages to text through OpenRouter: silence trimmed, WAV, one kept-alive HTTPS connection. Only the service calls it, with the key in `openrouter-key` (0600); nothing here logs the key, the audio or the words |
 | `src/lantern/bridge.py` | HTTP and WebSocket on 127.0.0.1 for the screen, token-gated |

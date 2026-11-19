@@ -4,8 +4,11 @@ import {
   DEFAULT_SETTINGS,
   type Features,
   type LinkState,
+  type McpStatus,
   type Message,
   type Pairing,
+  type Theme,
+  type Widget,
   type Profile,
   type Prompt,
   type ServerEvent,
@@ -50,6 +53,9 @@ export interface AppState {
   speech: { id: string; messageId: string } | null
   pairing: Pairing | null
   features: Features
+  widgets: Widget[]
+  theme: Theme
+  mcp: McpStatus | null
 }
 
 export const initialState: AppState = {
@@ -74,6 +80,9 @@ export const initialState: AppState = {
   speech: null,
   pairing: null,
   features: ALL_FEATURES,
+  widgets: [],
+  theme: {},
+  mcp: null,
 }
 
 let noticeKey = 0
@@ -109,7 +118,16 @@ export function reduce(state: AppState, event: ServerEvent, now = Date.now()): A
         dev: !!event.dev,
         pairing: event.pairing || null,
         features: { ...ALL_FEATURES, ...(event.features || {}) },
+        widgets: event.widgets || [],
+        theme: event.theme || {},
+        mcp: event.mcp || null,
       }
+    case 'widgets':
+      return { ...state, widgets: event.widgets }
+    case 'theme':
+      return { ...state, theme: event.theme }
+    case 'mcp':
+      return { ...state, mcp: event.mcp }
     case 'features':
       return { ...state, features: { ...ALL_FEATURES, ...event.features } }
     case 'pair':

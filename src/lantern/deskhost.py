@@ -1,0 +1,204 @@
+"""The desk offering itself to Hermes: its MCP server, adding it to Hermes, and what the tools do.
+
+As soon as the desk is signed in, it makes sure each Hermes profile lists it as an MCP server
+(``lantern-desk``), checks Hermes can reach it, and asks Hermes to reload its MCP servers once so
+open chats get the tools straight away. When everything is already in place nothing is changed
+(no reload, no lost prompt cache): reconnecting is instant.
+
+Hermes has to be able to reach the desk: over Tailscale (the desk's tailnet name) or the home
+network. ``LANTERN_MCP_URL`` overrides the address the desk gives Hermes.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import secrets
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import config, theme as theme_mod
+from .errors import LanternError
+from .mcp import PATH, PORT, McpServer
+from .widgets import WidgetError, Widgets
+
+log = logging.getLogger("lantern.deskhost")
+
+SERVER_NAME = "lantern-desk"
+
+
+def tailnet_name() -> str:
+    """This machine's Tailscale name (``lantern.tail1234.ts.net``), or "" without Tailscale."""
+    if not shutil.which("tailscale"):
+        return ""
+    try:
+        out = subprocess.run(["tailscale", "status", "--json", "--self=true", "--peers=false"], capture_output=True,
+                             text=True, timeout=5).stdout
+        return str((json.loads(out).get("Self") or {}).get("DNSName") or "").rstrip(".")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+
+
+def desk_url(port: int) -> str:
+    """The address Hermes should use to reach this desk's MCP server."""
+    if os.environ.get("LANTERN_MCP_URL"):
+        return os.environ["LANTERN_MCP_URL"]
+    if os.environ.get("LANTERN_MCP_HOST"):  # a fixed host name or address, with whatever port is in use
+        return f"http://{os.environ['LANTERN_MCP_HOST']}:{port}{PATH}"
+    name = tailnet_name()
+    if name:
+        return f"http://{name}:{port}{PATH}"
+    from .pairing import addresses
+
+    found = addresses()
+    return f"http://{found[0]}:{port}{PATH}" if found else ""
+
+
+class DeskHost:
+    """Owns the MCP server, the widgets and the theme, and keeps Hermes pointed at the desk."""
+
+    def __init__(self, home: Path, emit: Callable[[Dict[str, Any]], None], port: Optional[int] = None):
+        self.home, self.emit = home, emit
+        self.port = int(os.environ.get("LANTERN_MCP_PORT") or (PORT if port is None else port))
+        state = config.read_json(home / "mcp.json", {}) or {}
+        self.token = str(state.get("token") or "") or secrets.token_urlsafe(32)
+        self.registered: Dict[str, str] = dict(state.get("registered") or {})  # profile -> url Hermes has
+        if not state.get("token"):
+            self._save()
+        self.widgets = Widgets(home, emit)
+        self.theme = theme_mod.load(home)
+        self.server: Optional[McpServer] = None
+        self.status: Dict[str, Any] = {"state": "off", "url": "", "error": "", "calls": 0}
+        self.last_used = 0.0          # when someone last did something on the desk
+        self.screen = "chat"          # what the screen is showing: chat or lock
+
+    def _save(self) -> None:
+        config.write_private(self.home / "mcp.json",
+                             json.dumps({"token": self.token, "registered": self.registered}, indent=1) + "\n")
+
+    def _status(self, **changes: Any) -> None:
+        self.status.update(changes)
+        if self.server is not None:
+            self.status["calls"] = self.server.calls
+        self.emit({"type": "mcp", "mcp": dict(self.status)})
+
+    # -- the server ------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        self.widgets.start()
+        if self.server is None:
+            self.server = McpServer(self.token, self.call)
+            try:
+                await self.server.start()
+            except OSError as exc:
+                self.server = None
+                self._status(state="error", error=f"The desk could not open port {self.port} for Hermes: {exc.strerror or exc}")
+                return
+            self.status["url"] = desk_url(self.server.bound_port)
+
+    async def stop(self) -> None:
+        self.widgets.stop()
+        if self.server is not None:
+            await self.server.stop()
+            self.server = None
+
+    # -- telling Hermes about the desk ------------------------------------------------------
+
+    async def register(self, hermes, profiles: List[str]) -> None:
+        """Make sure every profile has the desk among its MCP servers, then reload once if anything changed."""
+        if self.server is None:
+            return
+        url = self.status.get("url") or desk_url(self.server.bound_port)
+        if not url:
+            self._status(state="unreachable", error="The desk has no address Hermes could reach.")
+            return
+        changed = False
+        try:
+            for profile in profiles:
+                rows = await hermes.mcp_servers(profile)
+                mine = next((r for r in rows if r.get("name") == SERVER_NAME), None)
+                if mine and mine.get("url") == url and self.registered.get(profile) == url and mine.get("enabled", True):
+                    continue
+                self._status(state="registering", url=url, error="")
+                if mine:
+                    await hermes.remove_mcp_server(profile, SERVER_NAME)
+                await hermes.add_mcp_server(profile, SERVER_NAME, url, self.token)
+                self.registered[profile] = url
+                self._save()
+                changed = True
+            test = await hermes.test_mcp_server(profiles[0] if profiles else "default", SERVER_NAME)
+            if not test.get("ok"):
+                self._status(state="unreachable", url=url,
+                             error=f"Hermes cannot reach the desk at {url}: {test.get('error') or 'no answer'}")
+                return
+            if changed:
+                await hermes.reload_mcp()
+            self._status(state="connected", url=url, error="", tools=len(test.get("tools") or []))
+        except LanternError as exc:
+            self._status(state="error", url=url, error=str(exc))
+
+    async def unregister(self, hermes, profiles: List[str]) -> None:
+        for profile in profiles:
+            try:
+                await hermes.remove_mcp_server(profile, SERVER_NAME)
+            except LanternError as exc:
+                log.info("removing the desk from %s: %s", profile, exc)
+        self.registered = {}
+        self._save()
+        try:
+            await hermes.reload_mcp()
+        except LanternError:
+            pass
+
+    # -- what Hermes's tools do --------------------------------------------------------------
+
+    async def call(self, name: str, args: Dict[str, Any]) -> Tuple[Any, bool]:
+        try:
+            return self._call(name, args), False
+        except (WidgetError, theme_mod.ThemeError) as exc:
+            return str(exc), True
+
+    def _call(self, name: str, args: Dict[str, Any]) -> Any:
+        if name == "desk_status":
+            idle = time.time() - self.last_used if self.last_used else None
+            return {"device": "Lantern desk, 5-inch landscape touchscreen (640x360 points)",
+                    "screen": self.screen,
+                    "someone_there": idle is not None and idle < 300,
+                    "last_used_seconds_ago": None if idle is None else int(idle),
+                    "widgets": self.widgets.public(), "theme": self.theme or {"preset": "lantern"},
+                    "limits": {"widgets": 8, "fetching_widgets": 6, "fetch_every_s_at_least": 300}}
+        if name == "set_widgets":
+            return {"widgets": self.widgets.set_all(args.get("widgets"))}
+        if name == "put_widget":
+            return {"widget": self.widgets.upsert(args.get("widget"))}
+        if name == "update_widget_data":
+            return {"widget": self.widgets.update_data(str(args.get("id") or ""), args.get("data"))}
+        if name == "remove_widget":
+            wid = str(args.get("id") or "")
+            if not self.widgets.remove(wid):
+                raise WidgetError(f"There is no widget {wid!r}.")
+            return {"removed": wid}
+        if name == "set_theme":
+            self.set_theme(theme_mod.clean_theme(args))
+            return {"theme": self.theme}
+        if name == "reset_theme":
+            self.set_theme({})
+            return {"theme": {"preset": "lantern"}}
+        if name == "show_notice":
+            text = str(args.get("text") or "").strip()[:200]
+            if not text:
+                raise WidgetError("text is required.")
+            seconds = args.get("seconds") if isinstance(args.get("seconds"), (int, float)) else 12
+            level = args.get("level") if args.get("level") in ("info", "warning") else "info"
+            self.emit({"type": "notice", "text": text, "level": level, "ttl_s": max(3, min(float(seconds), 120))})
+            return {"shown": text}
+        raise WidgetError(f"Unknown tool {name}.")
+
+    def set_theme(self, value: Dict[str, Any]) -> None:
+        self.theme = value
+        theme_mod.save(self.home, value)
+        self.emit({"type": "theme", "theme": value})

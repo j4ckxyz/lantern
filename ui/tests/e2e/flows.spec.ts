@@ -392,3 +392,43 @@ test('an older Hermes: what it lacks is not offered', async ({ page }) => {
   await page.waitForTimeout(400)
   await expect(page.getByRole('listbox', { name: 'Hermes commands' })).toHaveCount(0)
 })
+
+test('lock screen: the menu shows it, widgets are there, and a key goes straight back to the message box', async ({ page }) => {
+  await openChat(page, { widgets: true })
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('button', { name: 'Lock screen' }).click()
+  const lock = page.locator('.lock')
+  await expect(lock).toBeVisible()
+  await expect(lock.locator('.widget')).toHaveCount(6)
+  await expect(lock.getByRole('region', { name: 'Tokyo' })).toContainText('+9 h')
+  await expect(lock.getByRole('region', { name: 'Inbox' })).toContainText('4unread')
+  await page.keyboard.type('hi')
+  await expect(lock).toHaveCount(0)
+  await expect(page.locator('textarea')).toHaveValue('hi')
+})
+
+test('lock screen: it comes by itself after a while, and a touch brings the chat back', async ({ page }) => {
+  await openChat(page, { lock: 1 })
+  await expect(page.locator('.lock')).toBeVisible({ timeout: 5000 })
+  await expect(page.locator('.lock-empty')).toContainText('Ask Hermes to put things here')
+  await page.locator('.lock').tap({ position: { x: 300, y: 200 } })
+  await expect(page.locator('.lock')).toHaveCount(0)
+})
+
+test('lock screen: a question from Hermes brings the conversation back', async ({ page }) => {
+  await openChat(page, { lock: 1 })
+  await page.locator('textarea').fill('ask me')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Family' })).toBeVisible()
+  await page.waitForTimeout(2500)
+  await expect(page.locator('.lock')).toHaveCount(0)  // never locks over a question
+})
+
+test('a theme Hermes chose colours the desk, and Settings can reset it', async ({ page }) => {
+  await openChat(page, { look: 'ocean' })
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'))).toBe('#3fb6ff')
+  await page.keyboard.press('Control+,')
+  await expect(page.getByText('Hermes can reach this desk and has used it 3 times')).toBeVisible()
+  await page.getByRole('button', { name: 'Reset colours' }).click()
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'))).not.toBe('#3fb6ff')
+})

@@ -53,6 +53,7 @@ PLAIN_PARAMS: Dict[str, set] = {
     "commands.catalog": {"session_id", "profile"},
     "slash.exec": {"session_id", "command", "profile"},
     "command.dispatch": {"name", "arg", "session_id", "profile"},
+    "reload.mcp": {"session_id", "confirm", "always", "rev"},
 }
 
 class _RpcFail(Exception):
@@ -179,6 +180,9 @@ class FakeHermes:
         self.pkce: Dict[str, str] = {}                # pkce cookie -> challenge
         self.tickets: set = set()
         self.cookie_sessions: set = set()
+        # profile -> name -> {"url", "token"}: MCP servers added through the dashboard API
+        self.mcp_servers: Dict[str, Dict[str, Dict[str, str]]] = {}
+        self.mcp_reloads = 0
         self.token_ttl = 12 * 3600
         self.rpc_log: List[tuple] = []
         self.connections: list = []
@@ -265,6 +269,10 @@ class FakeHermes:
         app.router.add_get("/api/ws", self._ws)
         app.router.add_get("/api/audio/speak-stream", self._speak_stream)
         app.router.add_post("/api/audio/speak", self._speak)
+        app.router.add_get("/api/mcp/servers", self._mcp_list)
+        app.router.add_post("/api/mcp/servers", self._mcp_add)
+        app.router.add_delete("/api/mcp/servers/{name}", self._mcp_remove)
+        app.router.add_post("/api/mcp/servers/{name}/test", self._mcp_test)
         app.router.add_get("/api/sessions", self._sessions)
         app.router.add_get("/api/sessions/search", self._search)
         app.router.add_get("/api/sessions/{sid}", self._session)
@@ -490,6 +498,80 @@ class FakeHermes:
         await ws.close()
         return ws
 
+    # -- MCP servers, and calling them as Hermes's agent would ------------------------------------
+
+    async def _mcp_list(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        rows = self.mcp_servers.get(request.query.get("profile") or "default", {})
+        return web.json_response({"servers": [{"name": n, "transport": "http", "url": c["url"], "auth": "header",
+                                               "enabled": True, "source": "config"} for n, c in sorted(rows.items())]})
+
+    async def _mcp_add(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        body = await request.json()
+        profile = body.get("profile") or request.query.get("profile") or "default"
+        rows = self.mcp_servers.setdefault(profile, {})
+        if body.get("name") in rows:
+            return web.json_response({"detail": f"Server '{body['name']}' already exists"}, status=409)
+        if body.get("auth") != "header" or not body.get("bearer_token") or not body.get("url"):
+            return web.json_response({"detail": "Bearer token is required"}, status=400)
+        rows[body["name"]] = {"url": body["url"], "token": body["bearer_token"]}
+        return web.json_response({"name": body["name"], "transport": "http", "url": body["url"], "auth": "header"})
+
+    async def _mcp_remove(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        rows = self.mcp_servers.get(request.query.get("profile") or "default", {})
+        if rows.pop(request.match_info["name"], None) is None:
+            return web.json_response({"detail": "not found"}, status=404)
+        return web.json_response({"ok": True})
+
+    async def mcp_request(self, name: str, method: str, params: Optional[Dict[str, Any]] = None,
+                          profile: str = "default") -> Dict[str, Any]:
+        """One JSON-RPC request to an added MCP server, as Hermes's MCP client sends it."""
+        import aiohttp
+
+        server = self.mcp_servers[profile][name]
+        headers = {"Authorization": f"Bearer {server['token']}", "Accept": "application/json, text/event-stream",
+                   "Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
+        async with aiohttp.ClientSession() as http:
+            body = {"jsonrpc": "2.0", "id": uuid.uuid4().hex[:8], "method": method, "params": params or {}}
+            async with http.post(server["url"], json=body, headers=headers) as response:
+                if response.status >= 400:
+                    raise RuntimeError(f"MCP server answered {response.status}")
+                return await response.json()
+
+    async def mcp_call(self, tool: str, arguments: Dict[str, Any], name: str = "lantern-desk") -> Dict[str, Any]:
+        reply = await self.mcp_request(name, "tools/call", {"name": tool, "arguments": arguments})
+        return reply.get("result") or {"isError": True, "content": [{"type": "text", "text": str(reply.get("error"))}]}
+
+    async def _mcp_test(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        name, profile = request.match_info["name"], request.query.get("profile") or "default"
+        if name not in self.mcp_servers.get(profile, {}):
+            return web.json_response({"detail": "not found"}, status=404)
+        try:
+            init = await self.mcp_request(name, "initialize", {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake-hermes", "version": "0"}},
+                profile)
+            assert init["result"]["serverInfo"]["name"]
+            listed = await self.mcp_request(name, "tools/list", {}, profile)
+            tools = [(t["name"], t.get("description", "")) for t in listed["result"]["tools"]]
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc) or type(exc).__name__, "tools": []})
+        return web.json_response({"ok": True, "tools": [{"name": n, "description": d} for n, d in tools]})
+
     # -- /api/ws ------------------------------------------------------------------------------
 
     async def _ws(self, request):
@@ -628,6 +710,11 @@ class FakeHermes:
             return {"status": "compressed", "removed": removed, "compressed": True}
         if method == "commands.catalog":
             return CATALOG
+        if method == "reload.mcp":
+            if not p.get("confirm"):
+                return {"status": "confirm_required", "message": "Reply /reload-mcp now to proceed"}
+            self.mcp_reloads += 1
+            return {"status": "reloaded"}
         if method == "slash.exec":
             if self.hang_commands:
                 await asyncio.Event().wait()

@@ -75,6 +75,13 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
     test fails, at 14 s, without the fix);
   - an older Hermes's cookie sign-in (0.16 to 0.19.0), its oldest-first history read from the end,
     and a Hermes older than 0.12 refused with a plain message;
+  - the desk as an MCP server: added to every profile as soon as it is signed in, tested and
+    reloaded once, and left alone (no reload) on reconnecting; the stand-in Hermes connecting to it
+    and calling its tools as Hermes's agent would: widgets set, updated and refused with readable
+    errors, a theme set and a too-bright one refused, a notice shown, all kept across a restart;
+    `desk_status` saying someone is there; the token and the refusal of browsers; widgets that
+    fetch their own data (a JSON address and the weather); turning it off removing the desk from
+    Hermes and closing the port;
   - older and newer Hermes releases, against the stand-in in two more modes. "Old" has no
     profiles, commands, compaction, speech or heartbeat, takes fewer keys and words refusals
     differently: the desk still connects, chats and turns off what is missing, asking for each
@@ -106,6 +113,13 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
 - Turning the screen: the kiosk's in-cage step against a stand-in `wlr-randr` (it turns the first
   output, or leaves it for portrait, then starts the browser), and the installer's display step
   run into a scratch directory for 90 and 270 degrees.
+
+## The desk's MCP server against the real MCP client
+
+The official MCP Python SDK at the version Hermes 0.22.5 pins (`mcp==2.3.0`), connecting with its
+Streamable HTTP client and a bearer token as Hermes does: the handshake (with the desk's
+instructions), the 8 tools listed, `put_widget`, `set_theme`, a refused widget coming back as a
+tool error, `desk_status`, and a ping. The screen heard each change.
 
 ## Installed on Raspberry Pi OS, emulated (19 November 2026)
 

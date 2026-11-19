@@ -56,6 +56,22 @@ Asked for on 19 November 2026, after the first build:
   0.20.3 or later gives everything. After a command Hermes does not finish, the desk waits three
   minutes before sending another, because each one holds one of Hermes's eight worker threads.
 
+- **The desk as one of Hermes's MCP servers** (19 November 2026). As soon as it is signed in, the
+  desk adds itself to each profile's MCP servers through the dashboard (`POST /api/mcp/servers`,
+  URL plus a bearer token Hermes keeps in its `.env`), has Hermes test the connection, and asks it
+  to reload its MCP servers once (`reload.mcp`, confirmed), so open chats get the tools at once.
+  When everything is already in place nothing changes, so reconnecting is instant and costs no
+  prompt cache. The server (`mcp.py`) speaks Streamable HTTP with plain JSON answers, tools only,
+  and refuses anything with an `Origin` header; it was checked against the MCP Python SDK at the
+  version Hermes pins (2.3.0). Tools: `desk_status`, `set_widgets`, `put_widget`,
+  `update_widget_data`, `remove_widget`, `set_theme`, `reset_theme`, `show_notice`. Widgets are
+  data with a fixed drawing per type (clock, weather, stat, text, list, progress); a widget can
+  fetch its own data from a public https JSON address (same guards as link previews, at most
+  every five minutes) or Hermes pushes values. Themes are colours only, checked so text stays
+  readable and the edges stay black. The lock screen (clock and widgets) comes after
+  `lock_after_s` without use. Hermes must be able to reach the desk (Tailscale or the home
+  network); the owner can turn all of it off in Settings, which removes the desk from Hermes.
+
 ## 1. Decisions
 
 | Area | Decision | Why |

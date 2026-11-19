@@ -50,6 +50,7 @@ NOT_CONVERSATIONS = set(QUIET_SOURCES.split(","))
 # The keys a request cannot do without; every other key it carries is optional, and left out when a
 # Hermes refuses it.
 ESSENTIAL: Dict[str, Set[str]] = {
+    "reload.mcp": {"confirm"},
     "session.create": set(),
     "session.resume": {"session_id"},
     "session.close": {"session_id"},
@@ -311,6 +312,10 @@ class Gateway:
             await ws.send(json.dumps(body))
 
 
+def _profile_query(profile: str) -> str:
+    return "?" + urlencode({"profile": profile}) if profile and profile != "default" else ""
+
+
 def refused_keys(exc: RpcError, sent: Optional[Dict[str, Any]] = None) -> List[str]:
     """Keys a contract refused. The authority lists them in ``data.fields``; a plain socket names the
     first in its message. Any other invalid-params error counts only when it names a key we sent."""
@@ -555,6 +560,49 @@ class Hermes:
         if not result.get("type"):
             result = {**result, "type": "exec"}
         return result
+
+    # -- the desk as one of Hermes's MCP servers --------------------------------------------
+
+    async def mcp_servers(self, profile: str) -> List[Dict[str, Any]]:
+        """Hermes's MCP servers for a profile (``GET /api/mcp/servers``); [] on a Hermes without the API."""
+        response = await self.http.raw("GET", "/api/mcp/servers" + _profile_query(profile))
+        if response.status in (404, 405):
+            return []
+        rows = self.http.checked(response, "MCP servers").get("servers") or []
+        return [r for r in rows if isinstance(r, dict)]
+
+    async def add_mcp_server(self, profile: str, name: str, url: str, token: str) -> None:
+        """Add an HTTP MCP server with a bearer token (Hermes keeps the token in its own .env)."""
+        body: Dict[str, Any] = {"name": name, "url": url, "auth": "header", "bearer_token": token}
+        if profile and profile != "default":
+            body["profile"] = profile
+        response = await self.http.raw("POST", "/api/mcp/servers" + _profile_query(profile), body=body, timeout=30)
+        if response.status in (404, 405):
+            raise LanternError("This Hermes cannot add MCP servers from the desk. A newer Hermes can.")
+        self.http.checked(response, "adding the desk to Hermes")
+
+    async def remove_mcp_server(self, profile: str, name: str) -> None:
+        response = await self.http.raw("DELETE", f"/api/mcp/servers/{quote(name, safe='')}" + _profile_query(profile))
+        if response.status not in (200, 204, 404):
+            self.http.checked(response, "removing the desk from Hermes")
+
+    async def test_mcp_server(self, profile: str, name: str) -> Dict[str, Any]:
+        """Hermes connects to the server and lists its tools: ``{ok, tools, error}``."""
+        response = await self.http.raw("POST", f"/api/mcp/servers/{quote(name, safe='')}/test" + _profile_query(profile),
+                                       body={}, timeout=60)
+        if response.status >= 400:
+            return {"ok": False, "error": response.detail() or f"Hermes answered {response.status}", "tools": []}
+        body = response.json()
+        return body if isinstance(body, dict) else {"ok": False, "error": "no answer", "tools": []}
+
+    async def reload_mcp(self) -> str:
+        """Ask Hermes to reconnect its MCP servers and refresh every open chat's tools. Confirmed
+        up front: it costs Hermes its prompt cache once, which the desk accepts by registering."""
+        try:
+            result = await self.gateway.call("reload.mcp", timeout=120, confirm=True)
+        except Unsupported:
+            return "unsupported"
+        return str(result.get("status") or "")
 
     # -- history --------------------------------------------------------------------------
 

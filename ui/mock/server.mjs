@@ -33,6 +33,20 @@ const BANNER = banner()
 
 // -- a fixed world ------------------------------------------------------------------------------
 
+// What Hermes might put on the lock screen (the same shapes src/lantern/widgets.py checks).
+const DEMO_WIDGETS = [
+  { id: 'home', type: 'weather', title: 'Manchester', size: 'small', units: 'C', data: { temperature: 11, summary: 'Light rain', high: 13, low: 6 } },
+  { id: 'tokyo', type: 'clock', title: 'Tokyo', size: 'small', zone: 'Asia/Tokyo', data: {} },
+  { id: 'inbox', type: 'stat', title: 'Inbox', size: 'small', data: { value: 4, unit: 'unread', caption: '2 from Sam', trend: 'up' } },
+  { id: 'nyc', type: 'clock', title: 'New York', size: 'small', zone: 'America/New_York', data: {} },
+  { id: 'mail', type: 'list', title: 'Latest email', size: 'wide', data: { items: [{ text: 'Sam Patel', detail: 'Website copy, final draft' }, { text: 'Parcelforce', detail: 'Your parcel is at the depot' }, { text: 'School office', detail: "Parents' evening slots" }] } },
+  { id: 'steps', type: 'progress', title: 'Steps today', size: 'wide', data: { value: 0.62, caption: '6,200 of 10,000' } },
+]
+const THEMES = {
+  ocean: { preset: 'ocean', accent: '#3fb6ff', on_accent: '#05050a', aura: { idle: '#0b3550', working: '#2aa0f0', waiting: '#f5a640' } },
+  ember: { preset: 'ember', accent: '#ff8a3d', on_accent: '#05050a', aura: { idle: '#7a2e0b', working: '#ff7a1a', waiting: '#ffc04d' } },
+}
+
 const msg = (id, role, text, ts, extra = {}) => ({ id, role, text, ts, media: [], ...extra })
 
 function mainHistory() {
@@ -205,7 +219,9 @@ wss.on('connection', (ws, req) => {
 
   const world = {
     state: q.get('mock') === 'setup' ? 'setup' : q.get('mock') === 'signin' ? 'signin' : q.get('mock') === 'offline' ? 'offline' : q.get('mock') === 'connecting' ? 'connecting' : 'ready',
-    settings: { ...SETTINGS, ...(q.get('theme') ? { theme: q.get('theme') } : {}), ...(q.get('size') ? { text_size: q.get('size') } : {}), ...(q.get('conversations') ? { conversations: true } : {}) },
+    settings: { ...SETTINGS, ...(q.get('theme') ? { theme: q.get('theme') } : {}), ...(q.get('size') ? { text_size: q.get('size') } : {}), ...(q.get('conversations') ? { conversations: true } : {}), ...(q.get('lock') ? { lock_after_s: Number(q.get('lock')) } : {}) },
+    widgets: q.get('widgets') === 'demo' ? DEMO_WIDGETS : [],
+    theme: q.get('look') && THEMES[q.get('look')] ? THEMES[q.get('look')] : {},
     profiles: PROFILES(),
     view: { profile: 'default', session_id: 'main-default', kind: 'main', title: 'Main chat', messages: q.get('mock') === 'empty' ? [] : mainHistory(), has_more: q.get('mock') !== 'empty' },
     page: 0,
@@ -225,6 +241,9 @@ wss.on('connection', (ws, req) => {
       profiles: world.state === 'setup' ? [] : world.profiles,
       view: world.state === 'setup' ? null : world.view,
       turn: null, prompt: null, settings: world.settings, dev: true, voice: { available: false, error: '' },
+      widgets: world.widgets,
+      theme: world.theme,
+      mcp: { state: 'connected', url: 'http://lantern.example.ts.net:8771/mcp', error: '', calls: 3, tools: 8 },
       features: q.get('hermes') === 'old' ? { commands: false, compact: false, profiles: false, speech: false } : { commands: true, compact: true, profiles: true, speech: true },
     })
 
@@ -557,6 +576,18 @@ wss.on('connection', (ws, req) => {
         world.settings = { ...world.settings, ...(m.changes || {}) }
         out({ type: 'settings', settings: world.settings })
         return reply(m, { settings: world.settings })
+      case 'screen':
+        return reply(m)
+      case 'widgets.clear':
+        world.widgets = []
+        out({ type: 'widgets', widgets: [] })
+        return reply(m)
+      case 'theme.reset':
+        world.theme = {}
+        out({ type: 'theme', theme: {} })
+        return reply(m)
+      case 'mcp.retry':
+        return reply(m, { mcp: { state: 'connected', url: 'http://lantern.example.ts.net:8771/mcp', error: '', calls: 3, tools: 8 } })
       case 'pair.start': {
         const pairing = { state: 'waiting', error: '', code: 'K7Q-4MP', expires_in: 600, url: 'http://192.168.1.30:8770/?k=demo-key', addresses: ['http://lantern.local:8770', 'http://192.168.1.30:8770'] }
         world.pairing = pairing

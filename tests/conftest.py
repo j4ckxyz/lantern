@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -13,6 +14,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest
+
+# The desk's MCP server for Hermes: any free port, and an address the stand-in Hermes can reach.
+os.environ.setdefault("LANTERN_MCP_PORT", "0")
+os.environ.setdefault("LANTERN_MCP_HOST", "127.0.0.1")
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))

@@ -130,6 +130,51 @@ export interface Settings {
   mic: string
   /** The small display's touch panel calibration, saved by `lantern display --calibrate`. */
   touch_calibration: number[] | null
+  hermes_tools: boolean
+  lock_after_s: number
+}
+
+/** A lock-screen widget, as Hermes defined it (values already fetched where it fetches its own). */
+export interface Widget {
+  id: string
+  type: 'clock' | 'weather' | 'stat' | 'text' | 'list' | 'progress'
+  title: string
+  size: 'small' | 'wide'
+  zone?: string
+  units?: 'C' | 'F'
+  data: {
+    value?: number | string
+    unit?: string
+    caption?: string
+    trend?: 'up' | 'down' | 'flat'
+    text?: string
+    items?: { text: string; detail?: string }[]
+    temperature?: number
+    summary?: string
+    high?: number
+    low?: number
+    wind?: number
+  }
+  updated?: number
+  from?: string
+  error?: string
+  stale?: boolean
+}
+
+export interface Theme {
+  preset?: string
+  accent?: string
+  on_accent?: string
+  background?: string
+  aura?: { idle?: string; working?: string; waiting?: string }
+}
+
+export interface McpStatus {
+  state: 'off' | 'registering' | 'connected' | 'unreachable' | 'error'
+  url: string
+  error: string
+  calls: number
+  tools?: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -150,6 +195,8 @@ export const DEFAULT_SETTINGS: Settings = {
   accent: 'amber',
   mic: '',
   touch_calibration: null,
+  hermes_tools: true,
+  lock_after_s: 120,
 }
 
 export interface Hello {
@@ -171,6 +218,9 @@ export interface Hello {
   /** Whether the service can take voice messages (it has an OpenRouter key), and if not, why. */
   voice?: { available: boolean; error: string }
   features?: Partial<Features>
+  widgets?: Widget[]
+  theme?: Theme
+  mcp?: McpStatus
 }
 
 /** A voice message's progress, from whichever screen recorded it (`voice.*` operations). */
@@ -218,4 +268,7 @@ export type ServerEvent =
   | { type: 'pair'; pairing: Pairing }
   | { type: 'voice'; id: string; state: VoiceState; text?: string; message_id?: string; error?: string }
   | { type: 'features'; features: Partial<Features> }
+  | { type: 'widgets'; widgets: Widget[] }
+  | { type: 'theme'; theme: Theme }
+  | { type: 'mcp'; mcp: McpStatus }
   | { type: 'result'; req: string | null; ok: boolean; error?: string; [key: string]: unknown }
