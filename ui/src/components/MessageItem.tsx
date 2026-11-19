@@ -33,12 +33,12 @@ function CommandResult({ m }: { m: Message }) {
   )
 }
 
-export function AgentMessage({ m, pacing, speaking }: { m: Message; pacing: boolean; speaking: boolean }) {
+export function AgentMessage({ m, pacing, speaking, canSpeak = true }: { m: Message; pacing: boolean; speaking: boolean; canSpeak?: boolean }) {
   if (m.command) return <CommandResult m={m} />
-  return <AgentReply m={m} pacing={pacing} speaking={speaking} />
+  return <AgentReply m={m} pacing={pacing} speaking={speaking} canSpeak={canSpeak} />
 }
 
-function AgentReply({ m, pacing, speaking }: { m: Message; pacing: boolean; speaking: boolean }) {
+function AgentReply({ m, pacing, speaking, canSpeak }: { m: Message; pacing: boolean; speaking: boolean; canSpeak: boolean }) {
   const [pacer] = useState(() => (pacing ? adoptPacer() : null))
   const [typing, setTyping] = useState(pacing)
   const links = !m.interim && !typing ? extractLinks(m.text) : []
@@ -77,9 +77,11 @@ function AgentReply({ m, pacing, speaking }: { m: Message; pacing: boolean; spea
       ) : null}
       {!m.interim && !typing ? (
         <div class="msg-meta">
-          <button class={`icon-btn${speaking ? ' on' : ''}`} onClick={speak} aria-label={speaking ? 'Stop reading aloud' : 'Read aloud'}>
-            {speaking ? <Stop size={18} /> : <Speaker size={19} />}
-          </button>
+          {canSpeak || speaking ? (
+            <button class={`icon-btn${speaking ? ' on' : ''}`} onClick={speak} aria-label={speaking ? 'Stop reading aloud' : 'Read aloud'}>
+              {speaking ? <Stop size={18} /> : <Speaker size={19} />}
+            </button>
+          ) : null}
           <time>{clock(m.ts)}</time>
         </div>
       ) : null}

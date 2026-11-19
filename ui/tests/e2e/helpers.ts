@@ -28,6 +28,8 @@ export interface OpenOptions {
   size?: 'compact' | 'comfortable' | 'large'
   /** Profiles, side chats and New chat on screen (the desk's simple mode hides them). */
   conversations?: boolean
+  /** An older Hermes, without commands, compaction or speech. */
+  oldHermes?: boolean
 }
 
 export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void> {
@@ -37,6 +39,7 @@ export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void>
   if (opts.theme) q.set('theme', opts.theme)
   if (opts.size) q.set('size', opts.size)
   if (opts.conversations) q.set('conversations', '1')
+  if (opts.oldHermes) q.set('hermes', 'old')
   await page.goto(`/?${q}`)
   await page.evaluate(() => document.fonts.ready)
 }

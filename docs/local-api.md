@@ -82,11 +82,17 @@ out):
  "prompt": Prompt | null,
  "settings": {...},
  "voice": {"available": true, "error": ""},
+ "pairing": Pairing | null,
+ "features": {"commands": true, "compact": true, "profiles": true, "speech": true},
  "dev": false}
 ```
 
 `voice.available` says whether the service can turn speech into text (it has an OpenRouter key);
 when it cannot, `error` says what to do, in a sentence.
+
+`features` says what the connected Hermes can do for the desk. Everything is true until Hermes
+shows otherwise (an older release without commands, compaction, profiles or speech), and a
+`features` event follows any change. The screen hides what is false.
 
 `state` is one of:
 
@@ -118,6 +124,7 @@ when it cannot, `error` says what to do, in a sentence.
 | `settings` | `settings` | Settings changed |
 | `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM |
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
+| `features` | `features` | What the connected Hermes can do changed (an older Hermes showed it lacks something). The screen hides what is false |
 | `speech.clip` | `id`, `message_id`, `url` | The whole reply as one clip (`/media/<id>`), for a Hermes voice that cannot stream; play it instead of PCM frames. `speech.end` follows straight away |
 | `voice` | `id`, `state`, `text?`, `message_id?`, `error?` | Where a voice message is (below). `state` is `listening`, `transcribing`, `transcript` (with `text` and the `message_id` it was sent as), `cancelled` or `error` (with `error`, a sentence) |
 

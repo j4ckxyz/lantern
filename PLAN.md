@@ -47,6 +47,15 @@ Asked for on 19 November 2026, after the first build:
   `source: gui`, and closing a card answered on another device (`approval.settled`). Also speech
   falling back to a whole clip when a voice cannot stream.
 
+- **Works with older and newer Hermes.** Nothing assumes a version. Optional keys a Hermes refuses
+  are dropped and retried, however it words the refusal. A method it lacks is remembered for the
+  connection and its feature turns off (`features` in the protocol: commands, compaction,
+  profiles, speech), so the screen hides it. Native sign-in where `/api/status` offers it,
+  cookie sign-in for 0.16 to 0.19.0, the page token for open loopback dashboards; history read
+  from the end where `order=latest` is ignored (before 0.20.1); a plain refusal below 0.12.
+  0.20.3 or later gives everything. After a command Hermes does not finish, the desk waits three
+  minutes before sending another, because each one holds one of Hermes's eight worker threads.
+
 ## 1. Decisions
 
 | Area | Decision | Why |

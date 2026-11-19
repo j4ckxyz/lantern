@@ -66,6 +66,20 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
     that expands into a prompt, `/new` only with conversations on;
   - setting up from a phone: the page, a wrong code refused, the right one (any case or spacing)
     signing the desk in, and the page closing afterwards.
+  - finding Hermes from what was typed: every likely address probed at once (three 0.5 s probes
+    finish in under 1.2 s), the likeliest of several answers winning, an http proxy on port 80
+    kept without a port, and nothing answering said plainly;
+  - a command Hermes never answers: the desk gives up after its limit (45 s; shortened in the
+    test), says so, and the chat and connection carry on;
+  - a corrected address connects at once: an attempt hanging on the wrong one is abandoned (the
+    test fails, at 14 s, without the fix);
+  - an older Hermes's cookie sign-in (0.16 to 0.19.0), its oldest-first history read from the end,
+    and a Hermes older than 0.12 refused with a plain message;
+  - older and newer Hermes releases, against the stand-in in two more modes. "Old" has no
+    profiles, commands, compaction, speech or heartbeat, takes fewer keys and words refusals
+    differently: the desk still connects, chats and turns off what is missing, asking for each
+    missing thing only once. "Future" sends unknown events and fields and lists refused keys the
+    session-authority way: the desk still works.
 - The screen, at scale 2 in Playwright's Chromium, in landscape (640x360 CSS pixels, the panel's
   1280x720 turned, as the desk stands) and portrait (360x640):
   - 31 unit tests: Markdown and sanitising, including XSS payloads; the typing pace; protocol state;
@@ -92,6 +106,23 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
 - Turning the screen: the kiosk's in-cage step against a stand-in `wlr-randr` (it turns the first
   output, or leaves it for portrait, then starts the browser), and the installer's display step
   run into a scratch directory for 90 and 270 degrees.
+
+## Installed on Raspberry Pi OS, emulated (19 November 2026)
+
+The real Raspberry Pi OS Lite (64-bit, Trixie, 2026-10-06) root filesystem, booted with systemd in
+an arm64 container under QEMU on a laptop. No Pi, no display.
+
+| Check | Result |
+|---|---|
+| `install.sh --bundle ... --yes` (with Tailscale) | Completes. Packages, Tailscale, accounts, the release, `config.txt` and `cmdline.txt`, rotation, splash, units |
+| Problems it found and fixed | Restarting the journal could stop the whole install (now a warning). `LANTERN_PASSWORD` did not survive the admin `lantern` command's `sudo` (now passed through without showing in the process list). A scripted sign-in without a terminal crashed (now says what to do). `lantern status \| head` crashed on the broken pipe. A corrected address waited out the old attempt and a back-off (now abandoned at once) |
+| `lantern setup` and `signin`, then `lantern status` and `lantern send` | Ready, against a stand-in Hermes in another container |
+| The screen served by the service | The page with its token, 403 without it, every asset |
+| `lantern pair` | Prints the addresses and a code; the page loads from another machine on the network |
+| Container-only failures, not expected on a Pi | Plymouth's initramfs rebuild (no root device), the journal and zram (container), and the service's sandbox (status 226: no mount namespaces under emulation; Raspberry Pi OS's own sandboxed units fail the same way here). The test turned the sandbox off with a drop-in, so **the sandbox itself is still unverified** |
+| Chromium | **Not run**: it aborts at start under QEMU's arm64 emulation, so rendering on arm64 waits for the Pi |
+
+The screens themselves were rendered headless at 1280x720 on the laptop's Chromium instead.
 
 ## The small display, on a development machine (15 December 2026)
 

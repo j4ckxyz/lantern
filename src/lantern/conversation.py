@@ -24,6 +24,8 @@ from .errors import LanternError
 log = logging.getLogger("lantern.conversation")
 
 PAGE = 120  # stored rows per page; tool calls are rows too, so a page shows fewer messages
+# After a command Hermes did not finish in time, how long the desk waits before sending another.
+COMMAND_COOL_DOWN_S = 180
 _ATTACHED_CONTEXT = "\n\n--- Attached Context ---"
 _DEFAULT_NAME = "Hermes"
 
@@ -65,6 +67,7 @@ class Conversation:
         self._open_lock = asyncio.Lock()
         self.on_reply: Optional[Callable[[Dict[str, Any]], None]] = None
         self._commands: Dict[str, List[Dict[str, Any]]] = {}
+        self._commands_busy: Optional[tuple] = None  # (command, until) after one Hermes did not finish
         saved = config.read_json(home / "state.json", {}) or {}
         if isinstance(saved.get("view"), dict):
             self.view.update({k: saved["view"].get(k) for k in ("profile", "session_id", "kind", "title") if saved["view"].get(k)})
@@ -363,7 +366,18 @@ class Conversation:
             self.view["messages"].append(message)
             self.emit({"type": "message", "message": message})
             return {"output": output}
-        result = await self.hermes.run_command(self.view["profile"], self.sid, text)
+        busy = self._commands_busy
+        if busy and busy[1] > time.time():
+            # Hermes may still be working on a command the desk gave up on; it holds one of its few
+            # worker threads until it finishes, so the desk does not add another.
+            raise LanternError(f"Hermes is still busy with {busy[0]}. Try commands again in a few minutes.")
+        try:
+            result = await self.hermes.run_command(self.view["profile"], self.sid, text)
+        except LanternError as exc:
+            if "in time" in str(exc):
+                self._commands_busy = (text.split(" ", 1)[0], time.time() + COMMAND_COOL_DOWN_S)
+            raise
+        self._commands_busy = None
         if result.get("type") == "alias" and result.get("target"):
             arg = text.partition(" ")[2]
             text = "/" + str(result["target"]).lstrip("/") + (" " + arg if arg else "")
@@ -555,9 +569,9 @@ class Conversation:
                 self.emit({"type": "prompt.close", "id": self.prompt["id"]})
                 self.prompt = None
         elif kind == "approval.request":
-            self._show_approval("", str(payload.get("prompt_id") or ""), payload)
+            self._show_approval("", str(payload.get("prompt_id") or payload.get("request_id") or ""), payload)
         elif kind == "clarify.request":
-            self._show_question("", str(payload.get("prompt_id") or ""), payload)
+            self._show_question("", str(payload.get("prompt_id") or payload.get("request_id") or ""), payload)
 
     async def _complete(self, payload: Dict[str, Any]) -> None:
         turn = self.turn or self._begin("")

@@ -59,7 +59,8 @@ version is still in the history.
 
 ## Set it up
 
-You need a Hermes you already run, and a way for the desk to reach it:
+You need a Hermes you already run (0.12 or later; 0.20.3 or later for everything), and a way for
+the desk to reach it:
 [Tailscale](https://tailscale.com) (recommended: the easiest, and encrypted), your home network,
 or your own https address behind a reverse proxy. You also need:
 

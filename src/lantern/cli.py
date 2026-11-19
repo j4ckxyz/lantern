@@ -104,7 +104,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 def cmd_signin(args: argparse.Namespace) -> int:
     username = getattr(args, "username", None) or input("Hermes username: ").strip()
-    password = os.environ.get("LANTERN_PASSWORD") or getpass.getpass("Hermes password: ")
+    password = os.environ.get("LANTERN_PASSWORD") or ""
+    if not password:
+        if not sys.stdin.isatty():
+            say("No password: run this in a terminal, or set LANTERN_PASSWORD.")
+            return 2
+        password = getpass.getpass("Hermes password: ")
     remember = not getattr(args, "forget_password", False)
     if _service_running():
         with connect() as h:
@@ -323,6 +328,10 @@ def cmd_fakehermes(args: argparse.Namespace) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    import signal
+
+    if hasattr(signal, "SIGPIPE"):  # `lantern status | head` ends quietly, as other commands do
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     parser = argparse.ArgumentParser(prog="lantern", description="A desk device for your own Hermes Agent.")
     parser.add_argument("--version", action="version", version=f"lantern {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)

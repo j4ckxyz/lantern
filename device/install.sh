@@ -276,7 +276,7 @@ harden_storage() {
     fi
     # Updates are the desk's own business; no background apt runs that write to the card.
     systemctl disable --now apt-daily.timer apt-daily-upgrade.timer man-db.timer 2>/dev/null || true
-    systemctl restart systemd-journald
+    systemctl restart systemd-journald || warn "The journal did not restart; the RAM-only log setting applies from the next boot."
 }
 
 install_units() {

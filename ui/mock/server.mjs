@@ -225,6 +225,7 @@ wss.on('connection', (ws, req) => {
       profiles: world.state === 'setup' ? [] : world.profiles,
       view: world.state === 'setup' ? null : world.view,
       turn: null, prompt: null, settings: world.settings, dev: true, voice: { available: false, error: '' },
+      features: q.get('hermes') === 'old' ? { commands: false, compact: false, profiles: false, speech: false } : { commands: true, compact: true, profiles: true, speech: true },
     })
 
   hello()

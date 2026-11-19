@@ -1,6 +1,8 @@
 // The screen's model: a pure reducer over the service's events, so it can be tested without a DOM.
 import {
+  ALL_FEATURES,
   DEFAULT_SETTINGS,
+  type Features,
   type LinkState,
   type Message,
   type Pairing,
@@ -47,6 +49,7 @@ export interface AppState {
   notices: Notice[]
   speech: { id: string; messageId: string } | null
   pairing: Pairing | null
+  features: Features
 }
 
 export const initialState: AppState = {
@@ -70,6 +73,7 @@ export const initialState: AppState = {
   notices: [],
   speech: null,
   pairing: null,
+  features: ALL_FEATURES,
 }
 
 let noticeKey = 0
@@ -104,7 +108,10 @@ export function reduce(state: AppState, event: ServerEvent, now = Date.now()): A
         settings: { ...DEFAULT_SETTINGS, ...(event.settings || {}) },
         dev: !!event.dev,
         pairing: event.pairing || null,
+        features: { ...ALL_FEATURES, ...(event.features || {}) },
       }
+    case 'features':
+      return { ...state, features: { ...ALL_FEATURES, ...event.features } }
     case 'pair':
       return { ...state, pairing: event.pairing }
     case 'link':

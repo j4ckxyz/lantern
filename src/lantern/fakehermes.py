@@ -151,9 +151,23 @@ def wav(pcm: bytes, rate: int = 24000) -> bytes:
     return buf.getvalue()
 
 
+# ``flavour="old"``: a Hermes from before profiles, commands, compaction, streaming speech and the
+# heartbeat, whose plain socket also takes fewer keys and words its refusals differently.
+OLD_MISSING = {"profiles.list", "profiles.get_asset", "commands.catalog", "slash.exec", "command.dispatch",
+               "session.compress", "gateway.ping", "client.capabilities"}
+OLD_UNKNOWN_KEYS = {"defer_history", "omit_messages", "inline_images", "cols", "hidden", "follow_profile_config",
+                    "include_hidden", "surface", "profile"}
+
+
 class FakeHermes:
     def __init__(self, username: str = "ada", password: str = "pw", host: str = "127.0.0.1", port: int = 0,
-                 word_delay: float = 0.02, version: str = "0.22.5"):
+                 word_delay: float = 0.02, version: str = "0.22.5", flavour: str = "current",
+                 hang_commands: bool = False):
+        # flavour: "current" (0.22.5), "old" (see OLD_MISSING) or "future" (more in everything it
+        # sends, and refusals listed the session-authority way).
+        self.flavour = flavour
+        # Like a Hermes whose command worker never starts: slash.exec is never answered.
+        self.hang_commands = hang_commands
         self.username, self.password = username, password
         self.host, self.port = host, port
         self.word_delay = word_delay
@@ -164,6 +178,7 @@ class FakeHermes:
         self.codes: Dict[str, str] = {}               # code -> challenge
         self.pkce: Dict[str, str] = {}                # pkce cookie -> challenge
         self.tickets: set = set()
+        self.cookie_sessions: set = set()
         self.token_ttl = 12 * 3600
         self.rpc_log: List[tuple] = []
         self.connections: list = []
@@ -268,6 +283,8 @@ class FakeHermes:
             await self._runner.cleanup()
 
     def _bearer(self, request) -> bool:
+        if self.flavour == "old":  # before native sign-in: a session cookie from password-login
+            return request.cookies.get("hermes_session", "") in self.cookie_sessions
         header = request.headers.get("Authorization", "")
         token = header[7:] if header.startswith("Bearer ") else ""
         entry = self.tokens.get(token)
@@ -281,12 +298,16 @@ class FakeHermes:
     async def _status(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.json_response({"version": "0.17.2", "auth_required": True, "auth_providers": ["basic"]})
         return web.json_response({"version": self.version, "release_date": "2026.9.24", "auth_required": True,
                                   "auth_providers": ["basic"], "auth_flows": ["cookie", "native_pkce"]})
 
     async def _authorize(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.json_response({"detail": "Not Found"}, status=404)
         q = request.query
         if q.get("code_challenge_method") != "S256" or not q.get("code_challenge"):
             return web.json_response({"detail": "bad request"}, status=400)
@@ -305,7 +326,12 @@ class FakeHermes:
             return web.json_response({"detail": "Invalid credentials"}, status=401)
         pending = self.pkce.pop(request.cookies.get("hermes_session_pkce", ""), None)
         if pending is None:
-            return web.json_response({"ok": True, "next": "/"})
+            response = web.json_response({"ok": True, "next": "/"})
+            if self.flavour == "old":
+                session = "cs-" + uuid.uuid4().hex
+                self.cookie_sessions.add(session)
+                response.set_cookie("hermes_session", session, httponly=True)
+            return response
         info = json.loads(pending)
         code = uuid.uuid4().hex
         self.codes[code] = info["challenge"]
@@ -383,7 +409,7 @@ class FakeHermes:
         row = self.sessions.get(request.match_info["sid"])
         if row is None:
             return web.json_response({"detail": "Session not found"}, status=404)
-        return web.json_response(row)
+        return web.json_response({**row, "message_count": len(self.messages.get(request.match_info["sid"], []))})
 
     async def _messages(self, request):
         from aiohttp import web
@@ -396,12 +422,17 @@ class FakeHermes:
         q = request.query
         rows = self.messages.get(sid, [])
         limit, offset = int(q.get("limit") or 500), int(q.get("offset") or 0)
-        if q.get("order") == "latest":
+        if self.flavour == "old":  # before 0.20.1: oldest first, whatever was asked, and no "order"
+            page = rows[offset:offset + limit]
+            return web.json_response({"session_id": sid, "messages": page,
+                                      "pagination": {"limit": limit, "offset": offset, "returned": len(page)}})
+        order = q.get("order") or ("latest" if not q.get("limit") else "oldest")
+        if order == "latest":
             end = max(len(rows) - offset, 0)
             page = rows[max(end - limit, 0):end]
         else:
             page = rows[offset:offset + limit]
-        return web.json_response({"session_id": sid, "messages": page,
+        return web.json_response({"session_id": sid, "messages": page, "order": order,
                                   "pagination": {"limit": limit, "offset": offset, "returned": len(page)}})
 
     async def _download(self, request):
@@ -419,6 +450,8 @@ class FakeHermes:
     async def _speak(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.Response(status=404)
         if not self._bearer(request):
             return self._deny()
         body = await request.json()
@@ -430,6 +463,8 @@ class FakeHermes:
     async def _speak_stream(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.Response(status=404)
         if request.query.get("ticket") not in self.tickets:
             return web.Response(status=401)
         self.tickets.discard(request.query["ticket"])
@@ -468,7 +503,14 @@ class FakeHermes:
         self.connections.append(ws)
         answers: Dict[str, asyncio.Future] = {}
         ws._lantern_answers = answers  # type: ignore[attr-defined]
-        await self._event(ws, "gateway.ready", {"skin": {}, "change_events": True, "heartbeat": True, "replay_epoch": "fake"})
+        ready = {"skin": {}, "change_events": True, "heartbeat": True, "replay_epoch": "fake"}
+        if self.flavour == "old":
+            ready = {"skin": {}}
+        elif self.flavour == "future":
+            ready.update(protocol=9, features=["everything"], session_authority=False, motd="hello from the future")
+        await self._event(ws, "gateway.ready", ready)
+        if self.flavour == "future":
+            await self._event(ws, "presence.update", {"who": "someone", "new_field": [1, 2, 3]})
         try:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
@@ -488,16 +530,27 @@ class FakeHermes:
         method, params = frame["method"], frame.get("params") or {}
         self.rpc_log.append((method, params))
         allowed = PLAIN_PARAMS.get(method)
+        if self.flavour == "old" and method in OLD_MISSING:
+            allowed = None
+        if allowed is not None and self.flavour == "old":
+            allowed = allowed - OLD_UNKNOWN_KEYS
         if allowed is None:
-            reply = {"error": {"code": -32601, "message": f"method not found: {method}"}}
+            reply = {"error": {"code": -32601, "message": f"Method not found: {method}"}}
         else:
             extra = sorted(set(params) - allowed)
-            if extra:
+            if extra and self.flavour == "old":
+                reply = {"error": {"code": -32602, "message": f"{method}() got an unexpected keyword argument '{extra[0]}'"}}
+            elif extra and self.flavour == "future":
+                reply = {"error": {"code": 4001, "message": "invalid params", "data": {"fields": extra, "hint": "upgrade"}}}
+            elif extra:
                 reply = {"error": {"code": 4000, "message": f"invalid params for {method}: {extra[0]}: Extra inputs are "
                                    "not permitted - the client and the Hermes backend are out of sync"}}
             else:
                 try:
-                    reply = {"result": await self._method(ws, method, params)}
+                    result = await self._method(ws, method, params)
+                    if self.flavour == "future" and isinstance(result, dict):
+                        result = {**result, "added_in_a_later_release": {"anything": True}}
+                    reply = {"result": result}
                 except _RpcFail as exc:
                     reply = {"error": {"code": exc.code, "message": exc.message}}
                 except LookupError as exc:
@@ -576,6 +629,8 @@ class FakeHermes:
         if method == "commands.catalog":
             return CATALOG
         if method == "slash.exec":
+            if self.hang_commands:
+                await asyncio.Event().wait()
             name, _, arg = str(p.get("command") or "").strip().lstrip("/").partition(" ")
             name = {"h": "help"}.get(name.lower(), name.lower())
             if name == "plan":

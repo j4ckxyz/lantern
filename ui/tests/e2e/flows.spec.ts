@@ -378,3 +378,17 @@ test('setup from a phone: a QR code and a short code, and back to typing', async
   await page.getByRole('button', { name: 'Type it here instead' }).click()
   await expect(page.getByLabel('Address')).toBeVisible()
 })
+
+test('an older Hermes: what it lacks is not offered', async ({ page }) => {
+  await openChat(page, { conversations: true, oldHermes: true })
+  // No speaker on replies, no compaction, no read-aloud switch.
+  await expect(page.locator('.msg-agent').last().getByRole('button', { name: 'Read aloud' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'More' }).click()
+  await expect(page.getByText('Compact this chat')).toHaveCount(0)
+  await expect(page.getByText('Read replies aloud')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // No command list either.
+  await page.locator('textarea').fill('/')
+  await page.waitForTimeout(400)
+  await expect(page.getByRole('listbox', { name: 'Hermes commands' })).toHaveCount(0)
+})

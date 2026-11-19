@@ -170,10 +170,21 @@ export interface Hello {
   pairing?: Pairing | null
   /** Whether the service can take voice messages (it has an OpenRouter key), and if not, why. */
   voice?: { available: boolean; error: string }
+  features?: Partial<Features>
 }
 
 /** A voice message's progress, from whichever screen recorded it (`voice.*` operations). */
 export type VoiceState = 'listening' | 'transcribing' | 'transcript' | 'cancelled' | 'error'
+
+/** What the connected Hermes can do for the desk; an older Hermes may lack some of it. */
+export interface Features {
+  commands: boolean
+  compact: boolean
+  profiles: boolean
+  speech: boolean
+}
+
+export const ALL_FEATURES: Features = { commands: true, compact: true, profiles: true, speech: true }
 
 /** Setting the desk up from a phone: a one-time page on the local network (`pair.start`). */
 export interface Pairing {
@@ -206,4 +217,5 @@ export type ServerEvent =
   | { type: 'speech.clip'; id: string; message_id: string; url: string }
   | { type: 'pair'; pairing: Pairing }
   | { type: 'voice'; id: string; state: VoiceState; text?: string; message_id?: string; error?: string }
+  | { type: 'features'; features: Partial<Features> }
   | { type: 'result'; req: string | null; ok: boolean; error?: string; [key: string]: unknown }

@@ -151,6 +151,7 @@ export function MenuSheet({ s }: { s: AppState }) {
             }}>
               <Compose /> New chat
             </button>
+            {s.features.compact ? (
             <button class="menu-item" disabled={!ready || !s.view?.messages.length} onClick={async () => {
               overlays.closeAll()
               await run('chat.compact')
@@ -161,11 +162,13 @@ export function MenuSheet({ s }: { s: AppState }) {
                 <small>Summarise older messages so Hermes starts fresh, keeping the gist.</small>
               </span>
             </button>
+            ) : null}
             <button class="menu-item" onClick={() => overlays.open({ kind: 'profiles', profile: s.view?.profile })}>
               <Chats /> Conversations
             </button>
           </>
         ) : null}
+        {s.features.speech ? (
         <button
           class="menu-item"
           role="switch"
@@ -179,6 +182,7 @@ export function MenuSheet({ s }: { s: AppState }) {
           </span>
           <span class={`switch${s.settings.read_aloud ? ' on' : ''}`} aria-hidden="true" />
         </button>
+        ) : null}
         <button class="menu-item" onClick={() => overlays.open({ kind: 'settings' })}>
           <SettingsIcon /> Settings
         </button>

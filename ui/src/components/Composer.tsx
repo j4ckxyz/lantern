@@ -26,9 +26,10 @@ export function Composer({ s }: { s: AppState }) {
   const [active, setActive] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const isCommand = text.startsWith('/') && !text.startsWith('//')
+  const hasCommands = s.features.commands
   useEffect(() => {
-    if (isCommand && ready && s.view) loadCommands(s.view.profile).then(setCommands).catch(() => undefined)
-  }, [isCommand, ready, s.view?.profile])
+    if (isCommand && ready && hasCommands && s.view) loadCommands(s.view.profile).then(setCommands).catch(() => undefined)
+  }, [isCommand, ready, hasCommands, s.view?.profile])
   useEffect(() => {
     setActive(0)
     if (!isCommand) setDismissed(false)

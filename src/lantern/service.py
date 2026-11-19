@@ -177,8 +177,9 @@ class Service:
             self.hermes = Hermes(self.auth.base, self.auth, self.conversation.on_event, self.conversation.on_request)
             await self._set_state(CONNECTING)
             started = time.monotonic()
+            self._attempt = asyncio.ensure_future(self.hermes.gateway.run(self._on_open))
             try:
-                await self.hermes.gateway.run(self._on_open)
+                await self._attempt
                 error, detail = "The connection to Hermes closed.", ""
             except NeedsSignIn as exc:
                 self.conversation.connection_lost()
@@ -187,7 +188,13 @@ class Service:
                 delay = 1.0
                 continue
             except asyncio.CancelledError:
-                raise
+                task = asyncio.current_task()
+                if self._stopping or (task is not None and task.cancelling()):
+                    raise
+                # Only this attempt was cancelled: a new address or a sign-in. Start again at once.
+                self.conversation.connection_lost()
+                delay = 1.0
+                continue
             except Exception as exc:  # anything at all: say so, wait, try again
                 error, detail = _explain(exc)
                 log.info("connection to Hermes ended: %s (%s)", error, detail)
@@ -206,20 +213,49 @@ class Service:
         await self._set_state(OFFLINE)
 
     async def _sleep(self, seconds: Optional[float]) -> bool:
-        """Wait, but wake at once when asked (a sign-in, a new address, Retry). True when woken."""
-        self._wake.clear()
+        """Wait, but wake at once when asked (a sign-in, a new address, Retry), including when that
+        was asked while the last attempt was still running. True when woken."""
         try:
             await asyncio.wait_for(self._wake.wait(), seconds)
-            return True
+            woke = True
         except asyncio.TimeoutError:
-            return False
+            woke = False
+        self._wake.clear()
+        return woke
+
+    def _restart_attempt(self) -> None:
+        """Give up on a connection attempt in progress (to an address that is no longer wanted)."""
+        attempt = getattr(self, "_attempt", None)
+        if attempt is not None and not attempt.done() and (self.hermes is None or not self.hermes.gateway.connected):
+            attempt.cancel()
 
     async def _on_open(self) -> None:
         assert self.hermes is not None
         await self.conversation.start(self.hermes, self.settings)
         self.error = self.detail = ""
+        self._features = self.features()
         await self._set_state(READY)
         self.broadcast(self.snapshot())
+        asyncio.ensure_future(self._learn_features())
+
+    def features(self) -> Dict[str, bool]:
+        """What the connected Hermes can do for the desk (all true until it shows otherwise)."""
+        if self.hermes is None:
+            return {"commands": True, "compact": True, "profiles": True, "speech": True}
+        return self.hermes.features()
+
+    def _features_changed(self) -> None:
+        now = self.features()
+        if now != getattr(self, "_features", None):
+            self._features = now
+            self.broadcast({"type": "features", "features": now})
+
+    async def _learn_features(self) -> None:
+        """Ask for the command list once after connecting, so the screen knows straight away whether
+        this Hermes has commands (an older one may not)."""
+        with contextlib.suppress(Exception):
+            await self.conversation.commands()
+        self._features_changed()
 
     async def _set_state(self, state: str, error: str = "", detail: str = "", **extra: Any) -> None:
         changed = (state, error, detail) != (self.state, self.error, self.detail)
@@ -242,6 +278,7 @@ class Service:
             "profiles": c.profiles, "view": c.public_view(), "turn": c.public_turn(), "prompt": c.public_prompt(),
             "settings": dict(self.settings), "dev": self.dev, "voice": self._voice_status(),
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
+            "features": self.features(),
         }
 
     def broadcast(self, msg: Dict[str, Any]) -> None:
@@ -312,7 +349,10 @@ class Service:
     async def _handle(self, client: _Client, msg: Dict[str, Any]) -> None:
         op, req = str(msg.get("op") or ""), msg.get("req")
         try:
-            result = await self._op(op, msg, client)
+            try:
+                result = await self._op(op, msg, client)
+            finally:
+                self._features_changed()
         except Exception as exc:  # every op gets an answer, never a silent hang
             if not isinstance(exc, (LanternError, ConnectionError, asyncio.TimeoutError, ValueError, KeyError, TypeError)):
                 log.exception("op %s failed", op)
@@ -592,6 +632,7 @@ class Service:
         self.conversation.view = self.conversation._empty_view("default")
         if self.hermes is not None:
             await self.hermes.gateway.close()
+        self._restart_attempt()
         self._wake.set()
         self.broadcast(self.snapshot())
 
@@ -676,6 +717,7 @@ class Service:
             if not started:
                 self.broadcast({"type": "speech.start", "id": speech_id, "message_id": message_id, "sample_rate": 24000})
             self.broadcast({"type": "speech.end", "id": speech_id, "reason": reason, **({"error": error} if error else {})})
+            self._features_changed()
             if self._speech is not None and self._speech[0] == speech_id:
                 self._speech = None
 

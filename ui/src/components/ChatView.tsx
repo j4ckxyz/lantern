@@ -149,7 +149,7 @@ export function ChatView({ s }: { s: AppState }) {
                 {m.role === 'user' ? (
                   <UserMessage m={m} />
                 ) : (
-                  <AgentMessage m={m} pacing={m.id === s.pacingId} speaking={s.speech?.messageId === m.id} />
+                  <AgentMessage m={m} pacing={m.id === s.pacingId} speaking={s.speech?.messageId === m.id} canSpeak={s.features.speech} />
                 )}
               </Fragment>
             )
