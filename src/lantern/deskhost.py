@@ -91,7 +91,7 @@ class DeskHost:
     async def start(self) -> None:
         self.widgets.start()
         if self.server is None:
-            self.server = McpServer(self.token, self.call)
+            self.server = McpServer(self.token, self.call, port=self.port)
             try:
                 await self.server.start()
             except OSError as exc:

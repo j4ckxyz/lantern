@@ -55,6 +55,9 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # The desk offers itself to Hermes as an MCP server, so Hermes can set lock-screen widgets and
     # the desk's colours. Turning it off removes the desk from Hermes's MCP servers.
     "hermes_tools": True,
+    # Messages typed on the desk ask Hermes for short (but complete) answers; the chat itself, which
+    # the phone and computer share, is never changed.
+    "short_replies": True,
     # The lock screen (clock and widgets) after this long without use; 0 never.
     "lock_after_s": 120,
 }
@@ -65,7 +68,7 @@ _CHOICES = {
     "touch_keyboard": ("auto", "always"),
     "accent": ("amber", "green", "blue", "white"),
 }
-_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools")
+_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies")
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")

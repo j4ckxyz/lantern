@@ -125,6 +125,7 @@ class Service:
         self._voice_sent_at = 0.0  # when a transcript went to Hermes, to time its first words
         self._voice_available = False  # as the last hello said
         self.desk = DeskHost(self.home, self.broadcast)
+        self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
         self._setup_auth()
 
     def _setup_auth(self) -> None:
@@ -243,6 +244,17 @@ class Service:
         self.broadcast(self.snapshot())
         asyncio.ensure_future(self._learn_features())
         asyncio.ensure_future(self._offer_desk())
+        asyncio.ensure_future(self._learn_hermes_settings())
+
+    async def _learn_hermes_settings(self) -> None:
+        """Whether Hermes tells the model about reactions (its ``display.message_reactions``)."""
+        if self.hermes is None:
+            return
+        with contextlib.suppress(Exception):
+            cfg = await self.hermes.config()
+            display = cfg.get("display") if isinstance(cfg.get("display"), dict) else {}
+            self.reactions_seen = bool(display.get("message_reactions")) if cfg else None
+            self.broadcast({"type": "hermes", "hermes": {"reactions_seen": self.reactions_seen}})
 
     async def _offer_desk(self) -> None:
         """Make sure Hermes has this desk among its MCP servers (instant when it already has)."""
@@ -306,6 +318,7 @@ class Service:
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
             "features": self.features(),
             "widgets": self.desk.widgets.public(), "theme": self.desk.theme, "mcp": dict(self.desk.status),
+            "hermes": {"reactions_seen": self.reactions_seen},
         }
 
     def broadcast(self, msg: Dict[str, Any]) -> None:
@@ -528,7 +541,22 @@ class Service:
             return {"voice": voice}
         self._ready()
         if op == "send":
-            return {"id": await c.send(str(msg.get("text") or ""))}
+            length = msg.get("length")
+            style = "full" if length == "full" else "brief" if self.settings.get("short_replies") else ""
+            return {"id": await c.send(str(msg.get("text") or ""), style=style)}
+        if op == "react":
+            emoji = msg.get("emoji")
+            if emoji is not None and (not isinstance(emoji, str) or not 0 < len(emoji) <= 8):
+                raise LanternError("That is not an emoji the desk can send.")
+            return {"reactions": await c.react(str(msg.get("message_id") or ""), emoji)}
+        if op == "expand":
+            return {"id": await c.expand(str(msg.get("message_id") or ""))}
+        if op == "reactions.enable":
+            assert self.hermes is not None
+            await self.hermes.set_config({"display": {"message_reactions": True}})
+            self.reactions_seen = True
+            self.broadcast({"type": "hermes", "hermes": {"reactions_seen": True}})
+            return None
         if op == "stop":
             self._stop_speaking()
             await c.stop()

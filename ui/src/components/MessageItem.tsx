@@ -3,20 +3,55 @@ import { clock } from '../format'
 import { Speaker, Stop } from '../icons'
 import { extractLinks } from '../markdown'
 import type { Message } from '../protocol/types'
-import { client, run } from '../ui'
+import { client, overlays, run } from '../ui'
+import { usePress } from '../press'
 import { speech } from '../audio/speech'
 import { LinkCard } from './LinkCard'
 import { Markdown } from './Markdown'
 import { MediaList } from './Media'
 import { adoptPacer, PacedText } from './Live'
 
+/** Your emoji and Hermes's under a message; tapping your own takes it back. */
+function Reactions({ m }: { m: Message }) {
+  if (!m.reactions?.length) return null
+  return (
+    <div class="reactions">
+      {m.reactions.map((r, i) => (
+        <button
+          key={`${r.emoji}-${r.author}-${i}`}
+          class={`reaction ${r.author}`}
+          disabled={r.author !== 'you'}
+          onClick={() => void run('react', { message_id: m.id, emoji: r.emoji })}
+          aria-label={r.author === 'you' ? `Your ${r.emoji}. Tap to take it back` : `Hermes reacted ${r.emoji}`}
+        >
+          {r.emoji}
+          {r.author === 'hermes' ? <small>Hermes</small> : null}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** "> quoted" lines at the start of your message (a reply), drawn as a quote. */
+function splitQuote(text: string): [string, string] {
+  const lines = text.split('\n')
+  let i = 0
+  while (i < lines.length && lines[i].startsWith('> ')) i++
+  if (!i) return ['', text]
+  return [lines.slice(0, i).map((l) => l.slice(2)).join(' '), lines.slice(i).join('\n').trim()]
+}
+
 export function UserMessage({ m }: { m: Message }) {
+  const press = usePress(() => overlays.open({ kind: 'message', id: m.id }))
+  const [quote, body] = splitQuote(m.text)
   return (
     <div class="msg-user" data-msg={m.id}>
-      <div class="bubble">
-        {m.text}
+      <div class="bubble" {...press}>
+        {quote ? <div class="bubble-quote">{quote}</div> : null}
+        {body}
         <MediaList media={m.media} />
       </div>
+      <Reactions m={m} />
     </div>
   )
 }
@@ -53,8 +88,11 @@ function AgentReply({ m, pacing, speaking, canSpeak }: { m: Message; pacing: boo
     }
   }
 
+  const press = usePress(() => {
+    if (!typing) overlays.open({ kind: 'message', id: m.id })
+  })
   return (
-    <article class={`msg-agent${m.interim ? ' interim' : ''}`} data-msg={m.id}>
+    <article class={`msg-agent${m.interim ? ' interim' : ''}`} data-msg={m.id} {...press}>
       {m.voice ? (
         <div class="voice-tag">
           <Speaker size={16} /> Voice reply
@@ -75,6 +113,7 @@ function AgentReply({ m, pacing, speaking, canSpeak }: { m: Message; pacing: boo
           ))}
         </div>
       ) : null}
+      {!typing ? <Reactions m={m} /> : null}
       {!m.interim && !typing ? (
         <div class="msg-meta">
           {canSpeak || speaking ? (

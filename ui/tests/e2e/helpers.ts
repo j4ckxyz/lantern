@@ -60,9 +60,10 @@ export async function openChat(page: Page, opts: OpenOptions = {}): Promise<void
 }
 
 /** Send a message and wait until the turn is over and the reply has finished typing. */
-export async function say(page: Page, text: string): Promise<void> {
+export async function say(page: Page, text: string, opts: { full?: boolean } = {}): Promise<void> {
   await page.locator('textarea').fill(text)
-  await page.keyboard.press('Enter')
+  // Ctrl+Enter asks for a full answer (the desk asks for short ones otherwise).
+  await page.keyboard.press(opts.full ? 'Control+Enter' : 'Enter')
   const mine = page.locator('.msg-user').filter({ hasText: text }).last()
   await expect(mine).toBeVisible()
   // The reply right after it shows its time and speaker button only once it has typed itself out.

@@ -300,7 +300,7 @@ def test_opening_the_open_chat_keeps_it_and_a_send_waits_for_a_switch(run, short
             await screen.op("send", text="hello after switching")
             await switching
             await screen.wait("turn.end", after=start)
-            assert fake.messages["disc-1"][-2]["content"] == "hello after switching"
+            assert fake.messages["disc-1"][-2]["content"].startswith("hello after switching")
     run(main())
 
 

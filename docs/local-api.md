@@ -51,7 +51,8 @@ Profile  {name, display_name, is_default, avatar: "/avatar/<name>" | null,
           main: {id, preview, last_active, message_count} | null}
 View     {profile, session_id, kind: "main" | "session", title, messages: [Message], has_more}
 Message  {id, role: "user" | "assistant", text, ts, media: [Media],
-          interim?: true, voice?: true, error?: "...", command?: "/usage"}
+          interim?: true, voice?: true, error?: "...", command?: "/usage",
+          reactions?: [{emoji, author: "you" | "hermes"}]}
 Media    {id, kind: "image" | "audio" | "file", name, mime, size?, url: "/media/<id>",
           link?: "<the Hermes dashboard download address, for a phone>"}
 Turn     {id, started, text, status, tools: [Tool]}
@@ -85,6 +86,7 @@ out):
  "pairing": Pairing | null,
  "features": {"commands": true, "compact": true, "profiles": true, "speech": true},
  "widgets": [Widget], "theme": Theme, "mcp": McpStatus,
+ "hermes": {"reactions_seen": true | false | null},
  "dev": false}
 ```
 
@@ -132,6 +134,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `settings` | `settings` | Settings changed |
 | `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM |
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
+| `hermes` | `hermes` | Settings of Hermes's that matter to the desk: `reactions_seen` (whether the model hears about reactions) |
 | `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, or fetched values arrived) |
 | `theme` | `theme` | Hermes (or a reset) changed the desk's colours |
 | `mcp` | `mcp` | The desk's standing with Hermes as an MCP server changed |
@@ -146,7 +149,10 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 
 | Op | Fields | Result | Does |
 |---|---|---|---|
-| `send` | `text` | `id` | Send a message in the open chat |
+| `send` | `text`, `length?` (`full`) | `id` | Send a message in the open chat. With `short_replies` on, the message carries a short note asking Hermes for a brief but complete answer (the shared chat itself is never changed, so other clients answer as before); `length: full` asks for the full answer this time |
+| `react` | `message_id`, `emoji` (null clears) | `reactions` | Your emoji on a message, stored in Hermes (`message.react`); the same emoji again takes it back. Hermes tells the model on its next turn when its `display.message_reactions` is on |
+| `expand` | `message_id` | `id` | Ask for the full version of one of Hermes's replies (shown as "Longer answer, please") |
+| `reactions.enable` | | | Turn on Hermes's `display.message_reactions`, so the model hears about reactions |
 | `stop` | | | Stop the turn in progress |
 | `chat.open` | `profile`, `session_id?` | `view` | Open a chat; without `session_id`, that profile's main chat (created if it has none) |
 | `chat.new` | `profile?` | `view` | Start a new side chat on the profile (default: the open one) |
@@ -193,6 +199,7 @@ Kept by the service in `$LANTERN_HOME/settings.json`, so they survive restarts a
 | `quiet_start`, `quiet_end` | `"HH:MM"` | `"23:00"`, `"07:00"` |
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
+| `short_replies` | bool: messages typed on the desk ask for short but complete answers (hold or right-click Send for a full one) | `true` |
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |

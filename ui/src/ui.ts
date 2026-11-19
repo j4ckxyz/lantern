@@ -8,6 +8,7 @@ export type Overlay =
   | { kind: 'menu' }
   | { kind: 'settings' }
   | { kind: 'shortcuts' }
+  | { kind: 'message'; id: string }
   | { kind: 'qr'; url: string; title?: string; hint?: string }
   | { kind: 'image'; src: string; alt?: string }
 

@@ -4,6 +4,7 @@ import {
   DEFAULT_SETTINGS,
   type Features,
   type LinkState,
+  type HermesSettings,
   type McpStatus,
   type Message,
   type Pairing,
@@ -56,6 +57,7 @@ export interface AppState {
   widgets: Widget[]
   theme: Theme
   mcp: McpStatus | null
+  hermes: HermesSettings
 }
 
 export const initialState: AppState = {
@@ -83,6 +85,7 @@ export const initialState: AppState = {
   widgets: [],
   theme: {},
   mcp: null,
+  hermes: { reactions_seen: null },
 }
 
 let noticeKey = 0
@@ -121,7 +124,10 @@ export function reduce(state: AppState, event: ServerEvent, now = Date.now()): A
         widgets: event.widgets || [],
         theme: event.theme || {},
         mcp: event.mcp || null,
+        hermes: event.hermes || { reactions_seen: null },
       }
+    case 'hermes':
+      return { ...state, hermes: event.hermes }
     case 'widgets':
       return { ...state, widgets: event.widgets }
     case 'theme':
@@ -155,7 +161,9 @@ export function reduce(state: AppState, event: ServerEvent, now = Date.now()): A
     case 'message': {
       if (!state.view) return state
       const m = event.message
-      const finished = m.role === 'assistant' && !m.interim && state.turn !== null
+      // An update to a message already shown (a reaction) is not the end of the reply being written.
+      const known = state.view.messages.some((x) => x.id === m.id)
+      const finished = !known && m.role === 'assistant' && !m.interim && state.turn !== null
       return {
         ...state,
         view: { ...state.view, messages: upsert(state.view.messages, m) },

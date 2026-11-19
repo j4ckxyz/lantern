@@ -104,7 +104,7 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
   - 7 tests of the built UI against the real service and the stand-in Hermes. They cover the main
     chat with its avatar, streaming with tool chips, pictures, audio and files from `MEDIA:` tags,
     an approval, a new chat getting its title, slash commands, and reading aloud.
-  - 106 Playwright tests against the mock in all, stable over repeated runs.
+  - 119 Playwright tests against the mock in all, stable over repeated runs.
 - A release bundle built with `device/build-bundle.sh` (580 KB). Its checksums verify, and the wheel
   installs into a clean virtualenv. The UI packaged inside it is served with the token check.
 - `device/install.sh`'s edits to `config.txt` and `cmdline.txt`, run twice on copies of Raspberry Pi
@@ -113,6 +113,25 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
 - Turning the screen: the kiosk's in-cage step against a stand-in `wlr-randr` (it turns the first
   output, or leaves it for portrait, then starts the browser), and the installer's display step
   run into a scratch directory for 90 and 270 degrees.
+
+## Short replies, reactions and the message menu (19 November 2026, not yet live)
+
+Against the stand-in Hermes and the UI's mock only. The live check against a real Hermes is still
+to do (see the end of this page).
+
+| Check | Result |
+|---|---|
+| A message typed on the desk | Carries the desk's note asking for a short answer; the stand-in answers briefly. The note is never shown on the desk, live or reloaded from Hermes |
+| The shared main chat | Resumed with `source: gui`, as Hermes's own apps resume it, so the desk never changes that chat's system prompt for other clients. Side chats only the desk uses keep `lantern` |
+| Hold Send, `Ctrl+Enter`, or **Longer answer** on a reply | The full answer, for that message only |
+| Short replies turned off in Settings | Messages go as any other client sends them |
+| Reactions | Sent with `message.react` to stored messages (by row) and to the newest live one (by role); tapping your own takes it back; reactions from Hermes's side arrive as updates, never mistaken for the end of a reply. **Turn on reactions in Hermes** sets `display.message_reactions` |
+| Reply with a quote, edit and send again, copy, read aloud | Flow tests, landscape and portrait |
+| Hermes's calls to the desk's own tools | Shown in plain words ("Setting up the lock screen", "Changing the desk's colours"), not as tool names; tested end to end with the stand-in calling the desk's MCP server during a turn |
+| The whole real service on Raspberry Pi OS (arm64, under QEMU) | Installed from the checkout into the emulated Pi, signed in to the stand-in Hermes, and driven from a browser on the laptop: a short reply, a reaction, the longer answer, then the stand-in calling the desk's MCP tools and the lock screen filling in, with the weather fetched live from Open-Meteo. When the stand-in restarted, the desk's refresh was refused and it signed in again with the saved password by itself |
+| Found and fixed | `LANTERN_MCP_PORT` was read but never used: the MCP server always opened 8771, tests included. It now opens the port it is given |
+
+Demo videos and screenshots of each flow come from `ui/demo/record.mjs` (see `ui/README.md`).
 
 ## The desk as Hermes's MCP server, live (19 November 2026)
 
@@ -227,6 +246,10 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
 
 ## Not run yet
 
+- **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk
+  message gets a short answer while the same question from another client does not, the main
+  chat's system prompt is unchanged for other clients, a reaction reaches the agent once
+  `display.message_reactions` is on, and **Longer answer** gives the full version.
 - **Anything on the Raspberry Pi 4 or the Touch Display 2.** The installer, the units, the splash,
   cage and Chromium, memory, boot time, touch and the speaker have all been written but not run
   on the device.

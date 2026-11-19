@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import time
 import uuid
@@ -26,6 +27,16 @@ log = logging.getLogger("lantern.conversation")
 PAGE = 120  # stored rows per page; tool calls are rows too, so a page shows fewer messages
 # After a command Hermes did not finish in time, how long the desk waits before sending another.
 COMMAND_COOL_DOWN_S = 180
+
+# The desk's style, carried by the desk's own messages (never by the chat itself, which the phone
+# and computer share): short but complete answers on a small screen, or the full answer when asked.
+# Hermes sees it as part of the message; the desk hides it again when showing that message.
+DESK_NOTE = {
+    "brief": "(Sent from my Lantern desk, a small screen: answer in a few short lines, with the key "
+             "point first. Be complete but brief. I can ask for more.)",
+    "full": "(Sent from my Lantern desk: a full answer is fine this time.)",
+}
+_NOTE_RE = re.compile(r"\s*\((?:Sent from my Lantern desk)[^()]*\)\s*$")
 _ATTACHED_CONTEXT = "\n\n--- Attached Context ---"
 _DEFAULT_NAME = "Hermes"
 
@@ -42,7 +53,25 @@ def _utf16_suffix(text: str, skip_units: int) -> str:
     return encoded[skip_units * 2:].decode("utf-16-le", "ignore")
 
 
+# Hermes names an MCP server's tools mcp_<server>_<tool>, so the desk's own read like this.
+_DESK_TOOLS = {
+    "desk_status": "Looking at the desk",
+    "set_widgets": "Setting up the lock screen",
+    "put_widget": "Adding to the lock screen",
+    "update_widget_data": "Updating the lock screen",
+    "remove_widget": "Taking a widget off the lock screen",
+    "set_theme": "Changing the desk's colours",
+    "reset_theme": "Putting the desk's colours back",
+    "show_notice": "Showing a note on the desk",
+}
+
+
 def _tool_label(name: str, payload: Dict[str, Any]) -> str:
+    for prefix in ("mcp_lantern_desk_", "mcp__lantern_desk__", "mcp_lantern-desk_"):
+        if name.startswith(prefix) and name[len(prefix):] in _DESK_TOOLS:
+            return _DESK_TOOLS[name[len(prefix):]]
+    if name.startswith("mcp_"):
+        name = name[4:]
     label = name.replace("_", " ").replace(".", " ").strip().capitalize() or "Working"
     hint = str(payload.get("context") or payload.get("preview") or "").strip().splitlines()
     return f"{label}: {hint[0][:60]}" if hint and hint[0] else label
@@ -124,12 +153,17 @@ class Conversation:
             return None
         found: List[Any] = []
         text = content.split(_ATTACHED_CONTEXT, 1)[0].strip()
+        if role == "user":
+            text = _NOTE_RE.sub("", text).strip()
         if role == "assistant":
             found, text = media_mod.extract(text)
         message: Dict[str, Any] = {"id": f"m{row.get('id') or uuid.uuid4().hex[:12]}", "role": role, "text": text,
                                    "ts": float(row.get("timestamp") or 0), "media": [self.media.add(profile, p, v) for p, v in found]}
         if any(v for _, v in found):
             message["voice"] = True
+        reactions = _reactions(row.get("reactions"))
+        if reactions:
+            message["reactions"] = reactions
         return message if text or message["media"] else None
 
     # -- opening chats --------------------------------------------------------------------
@@ -197,7 +231,7 @@ class Conversation:
             else:
                 kind = "main" if stored_id == main_id or kind == "main" and not main_id else "session"
             if not self.sid:
-                resumed = await self.hermes.resume(profile, stored_id)
+                resumed = await self.hermes.resume(profile, stored_id, shared=kind == "main")
                 self.sid = str(resumed.get("session_id") or "")
                 stored_id = str(resumed.get("stored_session_id") or stored_id)
             title = ""
@@ -291,9 +325,10 @@ class Conversation:
 
     # -- talking ----------------------------------------------------------------------------
 
-    async def send(self, text: str, display: str = "") -> str:
+    async def send(self, text: str, display: str = "", style: str = "") -> str:
         """Send a message in the open chat. ``display`` is what the screen shows when it differs from
-        what Hermes is sent (a command that expands into a longer prompt)."""
+        what Hermes is sent (a command that expands into a longer prompt). ``style`` (``brief`` or
+        ``full``) adds the desk's note for this one turn."""
         assert self.hermes is not None
         text = (text or "").strip()
         if not text:
@@ -305,6 +340,8 @@ class Conversation:
         if not self.sid:
             await self.open(self.view["profile"], self.view.get("session_id") or None, kind=self.view.get("kind", "main"))
         message = {"id": f"u{uuid.uuid4().hex[:12]}", "role": "user", "text": display or text, "ts": time.time(), "media": []}
+        if style in DESK_NOTE:
+            text = f"{text}\n\n{DESK_NOTE[style]}"
         self._own_turn = True
         self.view["messages"].append(message)
         self.emit({"type": "message", "message": message})
@@ -395,6 +432,39 @@ class Conversation:
         self.emit({"type": "message", "message": message})
         return {"output": output}
 
+    # -- reactions and longer answers ---------------------------------------------------------
+
+    async def react(self, message_id: str, emoji: Optional[str]) -> List[Dict[str, Any]]:
+        """The person's emoji on a message, sent to Hermes (the same emoji again takes it back)."""
+        assert self.hermes is not None
+        message = next((m for m in self.view["messages"] if m["id"] == message_id), None)
+        if message is None:
+            raise LanternError("That message is no longer here.")
+        if not self.sid:
+            await self.open(self.view["profile"], self.view.get("session_id") or None, kind=self.view.get("kind", "main"))
+        row_id: Optional[int] = None
+        newest = ""
+        if message_id.startswith("m") and message_id[1:].isdigit():
+            row_id = int(message_id[1:])
+        else:
+            same_role = [m for m in self.view["messages"] if m["role"] == message["role"] and not m.get("command")]
+            if not same_role or same_role[-1]["id"] != message_id:
+                raise LanternError("Hermes has not stored that message yet. Try again in a moment.")
+            newest = message["role"]
+        reactions = _reactions(await self.hermes.react(self.view["profile"], self.sid, emoji, row_id, newest))
+        message["reactions"] = reactions
+        self.emit({"type": "message", "message": message})
+        return reactions
+
+    async def expand(self, message_id: str) -> str:
+        """Ask for the full version of one of Hermes's replies."""
+        message = next((m for m in self.view["messages"] if m["id"] == message_id and m["role"] == "assistant"), None)
+        if message is None:
+            raise LanternError("That reply is no longer here.")
+        excerpt = " ".join(message["text"].split())[:90]
+        return await self.send(f"Please give me the full, detailed version of your answer: \"{excerpt}...\"",
+                               display="Longer answer, please", style="full")
+
     async def stop(self) -> None:
         if self.hermes is not None and self.sid:
             await self.hermes.interrupt(self.view["profile"], self.sid)
@@ -449,6 +519,16 @@ class Conversation:
         return self.turn
 
     async def on_event(self, kind: str, sid: str, payload: Dict[str, Any]) -> None:
+        if kind == "message.reaction":
+            row = payload.get("row_id")
+            target = next((m for m in self.view["messages"] if m["id"] == f"m{row}"), None)
+            if target is None:  # a message the desk only knows by its live id: the newest of that role
+                same_role = [m for m in self.view["messages"] if m["role"] == payload.get("role") and not m.get("command")]
+                target = same_role[-1] if same_role else None
+            if target is not None:
+                target["reactions"] = _reactions(payload.get("reactions"))
+                self.emit({"type": "message", "message": target})
+            return
         if kind == "skills.changed":
             self._commands.clear()  # new skills are new commands
             return
@@ -460,7 +540,8 @@ class Conversation:
                 log.info("Hermes reclaimed the open chat (%s); resuming", payload.get("reason"))
                 self.sid = ""
                 if self.hermes is not None:
-                    resumed = await self.hermes.resume(self.view["profile"], self.view["session_id"])
+                    resumed = await self.hermes.resume(self.view["profile"], self.view["session_id"],
+                                                       shared=self.view.get("kind") == "main")
                     self.sid = str(resumed.get("session_id") or "")
             return
         if sid and sid != self.sid:
@@ -666,3 +747,12 @@ class Conversation:
                       free_text=not choices, _qid=question["qid"])
         self.prompt = prompt
         self.emit({"type": "prompt", "prompt": self.public_prompt()})
+
+
+def _reactions(raw: Any) -> List[Dict[str, Any]]:
+    """Hermes's reaction rows, as ``{emoji, author}``."""
+    out = []
+    for r in raw or []:
+        if isinstance(r, dict) and isinstance(r.get("emoji"), str) and r["emoji"]:
+            out.append({"emoji": r["emoji"][:8], "author": "hermes" if r.get("author") == "agent" else "you"})
+    return out

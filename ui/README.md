@@ -74,6 +74,21 @@ The Playwright suite has two parts:
 The tests move the page's clock to 19 November 2026, 10:30 (London), so dates and times in the
 pictures do not depend on when they run.
 
+## Demo videos
+
+`demo/record.mjs` records the main flows as 1280x720 videos (H.264, with `ffmpeg`) plus
+screenshots, with a dot where the finger goes:
+
+```sh
+npm run build && PORT=8790 node mock/server.mjs &
+node demo/record.mjs                 # every scene, into demo/out/
+node demo/record.mjs message-menu    # or just the ones named
+```
+
+Scenes: `short-and-full`, `message-menu`, `reply-and-edit`, `hermes-tools`, `thinking`,
+`commands`, `keyboard`, `phone-setup`, and `pi-real-stack`, which expects the real service
+(`LANTERN_DEMO_URL=http://127.0.0.1:<port>/?t=dev`) with the stand-in Hermes behind it.
+
 ## Where things are
 
 | Path | What |

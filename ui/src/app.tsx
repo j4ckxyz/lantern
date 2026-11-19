@@ -5,7 +5,7 @@ import { Composer, composerHandle } from './components/Composer'
 import { SetupScreen, SigninScreen, Splash } from './components/Gate'
 import { ImageViewer } from './components/ImageViewer'
 import { PromptCard } from './components/PromptCard'
-import { MenuSheet, ProfilesSheet, QrSheet, SettingsSheet, ShortcutsSheet } from './components/Sheets'
+import { MenuSheet, MessageMenu, ProfilesSheet, QrSheet, SettingsSheet, ShortcutsSheet } from './components/Sheets'
 import { StatusLine } from './components/StatusLine'
 import { Toasts } from './components/Toasts'
 import { LockScreen } from './components/LockScreen'
@@ -203,6 +203,8 @@ function OverlayView({ o, s }: { o: Overlay; s: AppState }) {
       return <SettingsSheet s={s} />
     case 'shortcuts':
       return <ShortcutsSheet s={s} />
+    case 'message':
+      return <MessageMenu s={s} id={o.id} />
     case 'qr':
       return <QrSheet url={o.url} title={o.title} hint={o.hint} />
     case 'image':

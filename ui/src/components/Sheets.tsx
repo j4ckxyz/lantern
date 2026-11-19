@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { ago, domain, sourceLabel } from '../format'
-import { Back, ChevronRight, Chats, Close, Compact, Compose, Keyboard, Lock, Search, Settings as SettingsIcon, Speaker } from '../icons'
+import { Back, ChevronRight, Chats, Close, Compact, Compose, Copy, Edit, Expand, Keyboard, Lock, Reply, Search, Settings as SettingsIcon, Speaker } from '../icons'
+import { plainText } from '../markdown'
+import { REACTIONS } from '../press'
+import { composerApi } from './Composer'
+import { speech } from '../audio/speech'
 import type { AppState } from '../protocol/state'
 import type { Profile, Session, Settings } from '../protocol/types'
-import { client, overlays, run } from '../ui'
+import { client, overlays, run, toast } from '../ui'
 import { Avatar } from './Avatar'
 import { Qr } from './Qr'
 import { Sheet } from './Sheet'
@@ -220,6 +224,8 @@ const KEYS: KeyRow[] = [
   { keys: 'Type anywhere', what: 'Write to Hermes' },
   { keys: combo('Enter'), what: 'Send' },
   { keys: combo('Shift', 'Enter'), what: 'New line' },
+  { keys: combo('Ctrl', 'Enter'), what: 'Send for a full answer' },
+  { keys: 'Right-click, or hold', what: "A message's menu: react, reply, longer answer" },
   { keys: <>{combo('↑')} in an empty box</>, what: 'Bring back your last message' },
   { keys: combo('/'), what: 'Hermes commands' },
   { keys: combo('Esc'), what: 'Stop Hermes, or close this' },
@@ -307,6 +313,38 @@ export function SettingsSheet({ s }: { s: AppState }) {
             </span>
             <span class={`switch${s.settings.conversations ? ' on' : ''}`} aria-hidden="true" />
           </button>
+        </div>
+        <div class="group">
+          <h3>Replies</h3>
+          <button
+            class="menu-item panel-switch"
+            role="switch"
+            aria-checked={s.settings.short_replies}
+            onClick={() => void set({ short_replies: !s.settings.short_replies })}
+          >
+            <Expand />
+            <span>
+              Short replies on the desk
+              <small>
+                {s.settings.short_replies
+                  ? 'On: messages typed here ask for a short, complete answer. Hold Send for a full one. Your phone and computer are not affected.'
+                  : 'Off: Hermes answers at its usual length.'}
+              </small>
+            </span>
+            <span class={`switch${s.settings.short_replies ? ' on' : ''}`} aria-hidden="true" />
+          </button>
+          {s.hermes.reactions_seen === false ? (
+            <>
+              <p class="note">Your reactions are kept in Hermes, but it only passes them to the agent with reactions turned on.</p>
+              <div class="row" style={{ marginTop: '8px' }}>
+                <button class="btn" onClick={() => void run('reactions.enable')}>
+                  Turn on reactions in Hermes
+                </button>
+              </div>
+            </>
+          ) : s.hermes.reactions_seen ? (
+            <p class="note">Hermes passes your reactions to the agent.</p>
+          ) : null}
         </div>
         <div class="group">
           <h3>Lock screen</h3>
@@ -415,3 +453,89 @@ export function QrSheet({ url, title, hint }: { url: string; title?: string; hin
     </Sheet>
   )
 }
+
+/** Hold or right-click a message: react, reply, ask for more, and the like. */
+export function MessageMenu({ s, id }: { s: AppState; id: string }) {
+  const m = s.view?.messages.find((x) => x.id === id)
+  if (!m) return null
+  const mine = m.role === 'user'
+  const ready = s.link === 'ready'
+  const excerpt = plainText(m.text.replace(/^(> .*\n)+/, ''))
+  const short = excerpt.length > 90 ? excerpt.slice(0, 88).trimEnd() + '…' : excerpt
+  const reacted = new Set((m.reactions || []).filter((r) => r.author === 'you').map((r) => r.emoji))
+  const done = () => overlays.closeAll()
+  return (
+    <Sheet center label={mine ? 'Your message' : 'Reply from Hermes'}>
+      <div class="sheet-body msg-menu">
+        <p class="msg-menu-quote">{short || 'A picture or file'}</p>
+        <div class="reaction-row" role="group" aria-label="React">
+          {REACTIONS.map((e) => (
+            <button
+              key={e}
+              class={reacted.has(e) ? 'on' : ''}
+              aria-pressed={reacted.has(e)}
+              aria-label={`React ${e}`}
+              disabled={!ready}
+              onClick={() => {
+                done()
+                void run('react', { message_id: m.id, emoji: e })
+              }}
+            >
+              {e}
+            </button>
+          ))}
+        </div>
+        {!mine && !m.command ? (
+          <button class="menu-item" disabled={!ready || !!s.turn} onClick={() => {
+            done()
+            void run('expand', { message_id: m.id })
+          }}>
+            <Expand />
+            <span>
+              Longer answer
+              <small>Ask Hermes for the full version of this</small>
+            </span>
+          </button>
+        ) : null}
+        <button class="menu-item" onClick={() => {
+          done()
+          composerApi.setReply({ id: m.id, excerpt: excerpt.slice(0, 120) })
+        }}>
+          <Reply /> Reply
+        </button>
+        {mine ? (
+          <button class="menu-item" onClick={() => {
+            done()
+            composerApi.setText(m.text.replace(/^(> .*\n)+\n?/, ''))
+          }}>
+            <Edit /> Edit and send again
+          </button>
+        ) : null}
+        {!mine && s.features.speech ? (
+          <button class="menu-item" onClick={() => {
+            done()
+            speech.prime()
+            void run('speak', { message_id: m.id })
+          }}>
+            <Speaker /> Read aloud
+          </button>
+        ) : null}
+        <button class="menu-item" onClick={async () => {
+          done()
+          try {
+            await navigator.clipboard.writeText(m.text)
+            toast('Copied.', 'info')
+          } catch {
+            toast('The desk could not copy that.')
+          }
+        }}>
+          <Copy /> Copy text
+        </button>
+        {s.hermes.reactions_seen === false ? (
+          <p class="note">Hermes keeps your reactions, but only passes them to the agent with reactions turned on. You can turn that on in Settings.</p>
+        ) : null}
+      </div>
+    </Sheet>
+  )
+}
+

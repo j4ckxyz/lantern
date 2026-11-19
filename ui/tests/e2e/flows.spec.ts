@@ -432,3 +432,79 @@ test('a theme Hermes chose colours the desk, and Settings can reset it', async (
   await page.getByRole('button', { name: 'Reset colours' }).click()
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'))).not.toBe('#3fb6ff')
 })
+
+/** A finger held on an element (Playwright has no long-press of its own). */
+async function hold(page: import('@playwright/test').Page, selector: import('@playwright/test').Locator) {
+  const box = (await selector.boundingBox())!
+  const at = { clientX: box.x + box.width / 2, clientY: box.y + Math.min(box.height / 2, 20), pointerType: 'touch', isPrimary: true, bubbles: true }
+  await selector.dispatchEvent('pointerdown', at)
+  await page.waitForTimeout(650)
+  await selector.dispatchEvent('pointerup', at)
+}
+
+test('replies are short on the desk, and full when you hold Send', async ({ page }) => {
+  await openChat(page)
+  await say(page, 'something long')
+  const last = page.locator('.msg-agent').last()
+  await expect(last).toContainText('Want the details?')
+  await expect(last.locator('table')).toHaveCount(0)
+
+  await page.locator('textarea').fill('something long')
+  await page.locator('.send').click({ button: 'right' })
+  await expect(page.getByRole('menu', { name: 'Send' })).toBeVisible()
+  await page.getByRole('menuitem', { name: /Send for a full answer/ }).click()
+  await expect(page.locator('.msg-agent').last().locator('table')).toBeVisible({ timeout: 20_000 })
+})
+
+test('hold a reply to react; tap your reaction to take it back', async ({ page }) => {
+  await openChat(page)
+  const reply = page.locator('.msg-agent').last()
+  await hold(page, reply)
+  const menu = page.getByRole('dialog', { name: 'Reply from Hermes' })
+  await expect(menu).toBeVisible()
+  await menu.getByRole('button', { name: 'React 👍' }).click()
+  await expect(reply.locator('.reaction.you')).toHaveText('👍')
+  await reply.locator('.reaction.you').click()
+  await expect(reply.locator('.reaction')).toHaveCount(0)
+})
+
+test('right-click a reply for a longer answer', async ({ page }) => {
+  await openChat(page)
+  await say(page, 'plan a quiet weekend')
+  await page.locator('.msg-agent').last().click({ button: 'right' })
+  await page.getByRole('button', { name: /Longer answer/ }).click()
+  await expect(page.locator('.msg-user').last()).toHaveText('Longer answer, please')
+  // The full version of the same answer: the weekend, day by day.
+  await expect(page.locator('.msg-agent').last().getByRole('heading', { name: 'Saturday' })).toBeVisible({ timeout: 20_000 })
+})
+
+test('reply to a message with a quote, and edit one of yours', async ({ page }) => {
+  await openChat(page)
+  await page.locator('.msg-agent').last().click({ button: 'right' })
+  await page.getByRole('button', { name: 'Reply', exact: true }).click()
+  await expect(page.locator('.reply-chip')).toContainText('Replying to')
+  await page.locator('textarea').fill('what about Thursday?')
+  await page.keyboard.press('Enter')
+  const mine = page.locator('.msg-user').last()
+  await expect(mine.locator('.bubble-quote')).toContainText('three things today')
+  await expect(mine).toContainText('what about Thursday?')
+  await expect(page.locator('.reply-chip')).toHaveCount(0)
+
+  await mine.locator('.bubble').click({ button: 'right' })
+  await page.getByRole('button', { name: 'Edit and send again' }).click()
+  await expect(page.locator('textarea')).toHaveValue('what about Thursday?')
+})
+
+test('Settings: short replies can be turned off, and Hermes can be told about reactions', async ({ page }) => {
+  await openChat(page)
+  await page.keyboard.press('Control+,')
+  const short = page.getByRole('switch', { name: /Short replies on the desk/ })
+  await expect(short).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: 'Turn on reactions in Hermes' }).click()
+  await expect(page.getByText('Hermes passes your reactions to the agent.')).toBeVisible()
+  await short.click()
+  await expect(short).toHaveAttribute('aria-checked', 'false')
+  await page.keyboard.press('Escape')
+  await say(page, 'something long')
+  await expect(page.locator('.msg-agent').last().locator('table')).toBeVisible()
+})

@@ -54,6 +54,7 @@ PLAIN_PARAMS: Dict[str, set] = {
     "slash.exec": {"session_id", "command", "profile"},
     "command.dispatch": {"name", "arg", "session_id", "profile"},
     "reload.mcp": {"session_id", "confirm", "always", "rev"},
+    "message.react": {"session_id", "profile", "row_id", "newest_role", "emoji", "author"},
 }
 
 class _RpcFail(Exception):
@@ -76,6 +77,21 @@ CATALOG = {
                  "/shell": {"desktop": "terminal"}},
     "categories": [], "skills": {}, "skill_count": 0,
 }
+
+# What the fake puts on the desk's lock screen when asked (the shapes src/lantern/widgets.py checks).
+DEMO_WIDGETS = [
+    {"id": "home", "type": "weather", "title": "Manchester", "latitude": 53.48, "longitude": -2.24, "units": "C"},
+    {"id": "tokyo", "type": "clock", "title": "Tokyo", "zone": "Asia/Tokyo"},
+    {"id": "inbox", "type": "stat", "title": "Inbox", "data": {"value": 4, "unit": "unread", "caption": "2 from Sam", "trend": "up"}},
+    {"id": "nyc", "type": "clock", "title": "New York", "zone": "America/New_York"},
+    {"id": "mail", "type": "list", "title": "Latest email", "size": "wide", "data": {"items": [
+        {"text": "Sam Patel", "detail": "Website copy, final draft"},
+        {"text": "Parcelforce", "detail": "Your parcel is at the depot"},
+        {"text": "School office", "detail": "Parents' evening slots"}]}},
+]
+
+BRIEF_REPLY = ("Three things this week: **parents' evening** Tuesday at 18:00 (bring the reading log), the VAT "
+               "return on the 7th, and your 07:42 train on Friday.")
 
 LONG_REPLY = """## Your week at a glance
 
@@ -183,6 +199,8 @@ class FakeHermes:
         # profile -> name -> {"url", "token"}: MCP servers added through the dashboard API
         self.mcp_servers: Dict[str, Dict[str, Dict[str, str]]] = {}
         self.mcp_reloads = 0
+        self.styles: List[str] = []  # the desk's note on each turn: brief, full or none
+        self.config: Dict[str, Any] = {"display": {"message_reactions": False}}
         self.token_ttl = 12 * 3600
         self.rpc_log: List[tuple] = []
         self.connections: list = []
@@ -269,6 +287,8 @@ class FakeHermes:
         app.router.add_get("/api/ws", self._ws)
         app.router.add_get("/api/audio/speak-stream", self._speak_stream)
         app.router.add_post("/api/audio/speak", self._speak)
+        app.router.add_get("/api/config", self._config_get)
+        app.router.add_put("/api/config", self._config_put)
         app.router.add_get("/api/mcp/servers", self._mcp_list)
         app.router.add_post("/api/mcp/servers", self._mcp_add)
         app.router.add_delete("/api/mcp/servers/{name}", self._mcp_remove)
@@ -498,6 +518,29 @@ class FakeHermes:
         await ws.close()
         return ws
 
+    async def _config_get(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        return web.json_response(self.config)
+
+    async def _config_put(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        body = await request.json()
+
+        def merge(into: Dict[str, Any], new: Dict[str, Any]) -> None:
+            for k, v in new.items():
+                if isinstance(v, dict) and isinstance(into.get(k), dict):
+                    merge(into[k], v)
+                else:
+                    into[k] = v
+        merge(self.config, body.get("config") or {})
+        return web.json_response({"ok": True})
+
     # -- MCP servers, and calling them as Hermes's agent would ------------------------------------
 
     async def _mcp_list(self, request):
@@ -710,6 +753,26 @@ class FakeHermes:
             return {"status": "compressed", "removed": removed, "compressed": True}
         if method == "commands.catalog":
             return CATALOG
+        if method == "message.react":
+            live = self.live.get(p["session_id"])
+            if live is None:
+                raise LookupError("session not found")
+            rows = self.messages.get(live["stored"], [])
+            if p.get("row_id") is not None:
+                row = next((r for r in rows if r["id"] == p["row_id"]), None)
+            else:
+                row = next((r for r in reversed(rows) if r["role"] == (p.get("newest_role") or "assistant")), None)
+            if row is None:
+                raise LookupError("message not found")
+            mine = [r for r in row.get("reactions", []) if r["author"] == "user"]
+            others = [r for r in row.get("reactions", []) if r["author"] != "user"]
+            emoji = p.get("emoji")
+            if emoji and not any(r["emoji"] == emoji for r in mine):
+                mine = [{"emoji": emoji, "author": "user", "at": time.time(), "seen": False}]
+            else:
+                mine = []
+            row["reactions"] = others + mine
+            return {"row_id": row["id"], "reactions": row["reactions"]}
         if method == "reload.mcp":
             if not p.get("confirm"):
                 return {"status": "confirm_required", "message": "Reply /reload-mcp now to proceed"}
@@ -770,6 +833,9 @@ class FakeHermes:
 
     async def _turn(self, ws, runtime: str, stored: str, text: str) -> None:
         self._add(stored, "user", text)
+        # Like the model, read the desk's note on its own messages, and answer the words before it.
+        self.styles.append("brief" if "answer in a few short lines" in text else "full" if "full answer is fine" in text else "")
+        text = text.split("\n\n(Sent from my Lantern desk", 1)[0]
         low = text.lower()
         turn_id = uuid.uuid4().hex[:8]
         self.interrupted.discard(runtime)
@@ -798,6 +864,22 @@ class FakeHermes:
                 {"qid": "q1", "question": "Tea or coffee?", "choices": ["Tea", "Coffee"]},
                 {"qid": "q2", "question": "Anything to go with it?"}]})
             reply = "Noted: " + json.dumps(answer.get("answers"), sort_keys=True)
+        elif ("lock screen" in low or "colours" in low) and any(self.mcp_servers.values()):
+            # Like the model would: use the desk's own MCP tools, which change its screen.
+            calls = [("desk_status", {})]
+            if "lock screen" in low:
+                calls.append(("set_widgets", {"widgets": DEMO_WIDGETS}))
+            if "colours" in low:
+                calls.append(("set_theme", {"preset": "forest"}))
+            for n, (tool, arguments) in enumerate(calls):
+                name = f"mcp_lantern_desk_{tool}"
+                await self._event(ws, "tool.start", {"tool_id": f"d{n}", "name": name}, runtime)
+                result = await self.mcp_call(tool, arguments)
+                await asyncio.sleep(0.5)
+                await self._event(ws, "tool.complete", {"tool_id": f"d{n}", "name": name, "duration_s": 0.3,
+                                                        "error": bool(result.get("isError"))}, runtime)
+            reply = ("Done. Your lock screen has the weather in Manchester, Tokyo and New York, your inbox and the "
+                     "latest email." if "lock screen" in low else "Done: forest green, from your desk's own presets.")
         elif "error" in low:
             await self._stream(ws, runtime, "Let me try that", turn_id, repeat_one=False)
             await self._event(ws, "message.complete", {"text": "", "status": "error",
@@ -811,9 +893,10 @@ class FakeHermes:
             reply = f"[[audio_as_voice]]\nMEDIA:{self.home}/cache/audio/tts_reply.wav"
         elif "links" in low:
             reply = ("Two good reads: [the Touch Display 2 page](https://www.raspberrypi.com/products/touch-display-2/) "
-                     "and https://www.gov.je/Travel/ for ferry times.")
-        elif "long" in low:
-            reply = LONG_REPLY
+                     "and https://www.nationalrail.co.uk/ for train times.")
+        elif "long" in low or "full, detailed version" in low:
+            # Brief when the desk asked for brief; the whole thing otherwise (or when asked for in full).
+            reply = BRIEF_REPLY if self.styles and self.styles[-1] == "brief" else LONG_REPLY
         else:
             reply = f"You said: *{text}*. This is the **fake Hermes**, echoing."
         if "slow" in low:

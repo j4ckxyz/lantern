@@ -33,7 +33,7 @@ ToolHandler = Callable[[str, Dict[str, Any]], Awaitable[Tuple[Any, bool]]]
 
 INSTRUCTIONS = (
     "This is the owner's Lantern: a small desk device (a 5-inch landscape touchscreen) that talks to you. "
-    "Messages whose platform or source is 'lantern' were typed on it, so keep those replies short. "
+    "Messages typed on it end with a note in brackets, \"Sent from my Lantern desk\", saying how long to answer; follow it for that message only. "
     "When the owner is away from the conversation the desk shows a lock screen: a large clock and up to "
     "8 widgets you define as JSON with these tools (weather, clocks in other time zones, an inbox count, a "
     "short list, anything). Widgets can fetch their own data from a public JSON address, or you can push "

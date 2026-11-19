@@ -55,7 +55,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     test('long reply', async ({ page }) => {
       await openChat(page, { theme })
-      await say(page, 'something long')
+      await say(page, 'something long', { full: true })
       await page.locator('.md table').scrollIntoViewIfNeeded()
       await settle(page)
       await expect(page).toHaveScreenshot(`l-long-${theme}.png`)

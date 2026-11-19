@@ -60,6 +60,7 @@ ESSENTIAL: Dict[str, Set[str]] = {
     "session.mutate": {"session_id", "operation"},
     "session.delete": {"session_id"},
     "prompt.submit": {"session_id", "text"},
+    "message.react": {"session_id"},
     "approval.respond": {"session_id", "choice"},
     "clarify.respond": {"session_id", "prompt_id", "answer"},
     "slash.exec": {"session_id", "command"},
@@ -412,9 +413,13 @@ class Hermes:
         self._remember_fences(result)
         return result
 
-    async def resume(self, profile: str, stored_id: str) -> Dict[str, Any]:
+    async def resume(self, profile: str, stored_id: str, shared: bool = False) -> Dict[str, Any]:
+        """Open a stored chat live. A ``shared`` one (a profile's main chat, also open on the phone and
+        computer) is resumed as Hermes's own apps resume it: a live session takes its platform (and so
+        its system prompt) from whoever opens it first, and the desk must never make the phone's
+        answers desk-sized. The desk's own style travels with its own turns instead (``DESK_NOTE``)."""
         result = await self.gateway.call("session.resume", timeout=60, session_id=stored_id, profile=profile,
-                                         source="gui" if self.gateway.authority else SOURCE,
+                                         source="gui" if self.gateway.authority or shared else SOURCE,
                                          defer_history=True, omit_messages=True)
         self._remember_fences(result)
         return result
@@ -426,6 +431,39 @@ class Hermes:
             self.fences[sid] = {k: result.get(k, info.get(k)) for k in
                                 ("execution_generation", "revision", "subscription_id")}
             self.fences[sid]["stored"] = str(result.get("stored_session_id") or "")
+
+    async def react(self, profile: str, sid: str, emoji: Optional[str], row_id: Optional[int] = None,
+                    newest_role: str = "") -> List[Dict[str, Any]]:
+        """Set (or, with the same emoji again or None, clear) the person's reaction on a message
+        (``message.react``). Returns the message's reactions. Hermes tells the model on its next turn
+        when its ``display.message_reactions`` is on."""
+        params: Dict[str, Any] = {"session_id": sid, "profile": profile, "emoji": emoji, "author": "user"}
+        if row_id is not None:
+            params["row_id"] = row_id
+        else:
+            params["newest_role"] = newest_role or "assistant"
+        try:
+            result = await self.gateway.call("message.react", timeout=20, **params)
+        except Unsupported:
+            raise LanternError("This Hermes does not take reactions. A newer Hermes does.") from None
+        return [r for r in result.get("reactions") or [] if isinstance(r, dict)]
+
+    async def config(self, profile: str = "") -> Dict[str, Any]:
+        """Hermes's configuration (``GET /api/config``), or {} when it will not say."""
+        response = await self.http.raw("GET", "/api/config" + _profile_query(profile))
+        if response.status != 200:
+            return {}
+        body = response.json()
+        cfg = body.get("config") if isinstance(body, dict) and isinstance(body.get("config"), dict) else body
+        return cfg if isinstance(cfg, dict) else {}
+
+    async def set_config(self, changes: Dict[str, Any], profile: str = "") -> None:
+        """Merge ``changes`` into Hermes's configuration (``PUT /api/config`` deep-merges)."""
+        body: Dict[str, Any] = {"config": changes}
+        if profile and profile != "default":
+            body["profile"] = profile
+        response = await self.http.raw("PUT", "/api/config" + _profile_query(profile), body=body, timeout=30)
+        self.http.checked(response, "changing Hermes's settings")
 
     async def submit(self, profile: str, sid: str, text: str) -> Dict[str, Any]:
         params: Dict[str, Any] = {"session_id": sid, "text": text, "profile": profile}

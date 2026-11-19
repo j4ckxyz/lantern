@@ -39,6 +39,12 @@ export interface Message {
   error?: string
   /** Set on the output of a slash command: the command that produced it. */
   command?: string
+  reactions?: Reaction[]
+}
+
+export interface Reaction {
+  emoji: string
+  author: 'you' | 'hermes'
 }
 
 /** A slash command Hermes offers (from `commands.list`). */
@@ -132,6 +138,7 @@ export interface Settings {
   touch_calibration: number[] | null
   hermes_tools: boolean
   lock_after_s: number
+  short_replies: boolean
 }
 
 /** A lock-screen widget, as Hermes defined it (values already fetched where it fetches its own). */
@@ -197,6 +204,7 @@ export const DEFAULT_SETTINGS: Settings = {
   touch_calibration: null,
   hermes_tools: true,
   lock_after_s: 120,
+  short_replies: true,
 }
 
 export interface Hello {
@@ -221,6 +229,13 @@ export interface Hello {
   widgets?: Widget[]
   theme?: Theme
   mcp?: McpStatus
+  hermes?: HermesSettings
+}
+
+/** Settings of Hermes's own that matter to the desk. */
+export interface HermesSettings {
+  /** Whether Hermes tells the model about reactions (its display.message_reactions); null when unknown. */
+  reactions_seen: boolean | null
 }
 
 /** A voice message's progress, from whichever screen recorded it (`voice.*` operations). */
@@ -271,4 +286,5 @@ export type ServerEvent =
   | { type: 'widgets'; widgets: Widget[] }
   | { type: 'theme'; theme: Theme }
   | { type: 'mcp'; mcp: McpStatus }
+  | { type: 'hermes'; hermes: HermesSettings }
   | { type: 'result'; req: string | null; ok: boolean; error?: string; [key: string]: unknown }

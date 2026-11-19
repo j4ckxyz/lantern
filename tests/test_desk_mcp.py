@@ -20,6 +20,7 @@ def test_it_adds_itself_to_hermes_as_soon_as_it_is_signed_in(run, short_tmp, des
             status = await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
             url = status["mcp"]["url"]
             assert url.startswith("http://127.0.0.1:") and url.endswith("/mcp")
+            assert ":8771/" not in url  # LANTERN_MCP_PORT (0 in the tests) is the port it opens
             for profile in ("default", "sidequest-content"):
                 assert fake.mcp_servers[profile]["lantern-desk"]["url"] == url
             assert fake.mcp_reloads == 1  # open chats get the tools straight away
@@ -187,3 +188,18 @@ def test_themes_keep_the_desk_readable_and_black_at_the_edges():
     with pytest.raises(theme_mod.ThemeError, match="not font"):
         theme_mod.clean_theme({"font": "Comic Sans"})
     assert theme_mod.clean_theme({"preset": "rose", "accent": "#ff8fb0"})["accent"] == "#ff8fb0"
+
+
+def test_asked_on_the_desk_hermes_uses_its_tools_and_the_turn_shows_them_plainly(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
+            start = len(screen.events)
+            await screen.op("send", text="Put my inbox on the lock screen, and change the colours")
+            await screen.wait("turn.end", after=start)
+            labels = [t["label"] for e in screen.events[start:] if e["type"] == "turn.activity" for t in e["tools"]]
+            assert "Setting up the lock screen" in labels and "Changing the desk's colours" in labels
+            widgets = [e["widgets"] for e in screen.events[start:] if e["type"] == "widgets"][-1]
+            assert [w["id"] for w in widgets] == ["home", "tokyo", "inbox", "nyc", "mail"]
+            assert [e["theme"] for e in screen.events[start:] if e["type"] == "theme"][-1]["preset"] == "forest"
+    run(main())

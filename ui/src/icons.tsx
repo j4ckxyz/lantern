@@ -43,5 +43,9 @@ export const TrendUp = (p: P) => <Svg {...p}><path d="m4 16 6-6 4 4 6-7" /><path
 export const TrendDown = (p: P) => <Svg {...p}><path d="m4 8 6 6 4-4 6 7" /><path d="M15 17h5v-5" /></Svg>
 export const TrendFlat = (p: P) => <Svg {...p}><path d="M4 12h16" /><path d="m16 8 4 4-4 4" /></Svg>
 export const Lock = (p: P) => <Svg {...p}><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></Svg>
+export const Reply = (p: P) => <Svg {...p}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></Svg>
+export const Expand = (p: P) => <Svg {...p}><path d="M4 6h16" /><path d="M4 10h16" /><path d="M4 14h16" /><path d="M4 18h10" /></Svg>
+export const Copy = (p: P) => <Svg {...p}><rect x="8" y="8" width="12" height="12" rx="2.5" /><path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8" /></Svg>
+export const Edit = (p: P) => <Svg {...p}><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z" /><path d="m13.5 6.5 3 3" /></Svg>
 export const Keyboard = (p: P) => <Svg {...p}><rect x="2.5" y="6" width="19" height="12" rx="2.5" /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6" /></Svg>
 export const Image = (p: P) => <Svg {...p}><rect x="3" y="4" width="18" height="16" rx="2.5" /><circle cx="9" cy="10" r="1.8" /><path d="m21 16-5-5-9 9" /></Svg>

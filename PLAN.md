@@ -72,6 +72,19 @@ Asked for on 19 November 2026, after the first build:
   `lock_after_s` without use. Hermes must be able to reach the desk (Tailscale or the home
   network); the owner can turn all of it off in Settings, which removes the desk from Hermes.
 
+- **Short answers on the desk, more when asked** (19 November 2026). Each message typed on the
+  desk ends with a short note in brackets asking for a few short lines, key point first; the desk
+  hides the note when it shows its own messages. It is per message, not per chat, because the
+  main chat is shared: the desk resumes it with `source: gui` like Hermes's own apps, so other
+  clients' answers and the chat's system prompt are untouched. Side chats only the desk uses keep
+  the `lantern` source. Hold Send or `Ctrl+Enter` sends with a note that a full answer is fine;
+  **Longer answer** on a reply (`expand`) asks for the full version of that answer. Settings can
+  turn the short note off (`short_replies`).
+- **A message's menu** (19 November 2026). Hold a message (480 ms) or right-click it: six emoji
+  reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
+  only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply
+  (a quote in the message), Edit and send again, Read aloud and Copy text.
+
 ## 1. Decisions
 
 | Area | Decision | Why |
