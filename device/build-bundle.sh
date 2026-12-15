@@ -37,7 +37,7 @@ echo "==> Fetching dependencies for 64-bit ARM (Python 3.13, Raspberry Pi OS Tri
 
 echo "==> Adding the device files"
 mkdir -p "$STAGE/device"
-cp -R device/kiosk.sh device/install.sh device/systemd device/plymouth device/system "$STAGE/device/"
+cp -R device/kiosk.sh device/console.sh device/install.sh device/systemd device/plymouth device/system "$STAGE/device/"
 echo "$VERSION" >"$STAGE/VERSION"
 SUMS="$WORK/SHA256SUMS"
 (cd "$STAGE" && find . -type f -print0 | sort -z | xargs -0 sha256sum >"$SUMS")

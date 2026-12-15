@@ -25,11 +25,12 @@ lantern = "lantern.cli:main"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
-packages = ["lantern"]
+packages = ["lantern", "lantern.display"]
 
 [tool.setuptools.package-data]
-# The built screen UI is copied here by the release build (device/build-bundle.sh).
-lantern = ["ui/**/*"]
+# The built screen UI is copied here by the release build (device/build-bundle.sh). The small
+# display's fonts (Terminus Font, SIL OFL 1.1) live in fonts/.
+lantern = ["ui/**/*", "fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

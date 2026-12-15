@@ -21,6 +21,11 @@ ui/: Preact, TypeScript          bridge.py           the only holder of the sign
 - **`device/`**: what turns Raspberry Pi OS Lite into the appliance. It covers the installer, the
   systemd units, the kiosk launcher, the boot splash, the SD-card hardening and the bundle build.
 
+The desk can also run on a small SPI panel instead (`install.sh --small-display`): then
+`lantern display` (`src/lantern/display/`) takes Chromium's place, as one more client of the same
+protocol, drawing text straight into the framebuffer. `docs/small-display.md` covers the
+hardware.
+
 ## Layout
 
 | Path | What it is |
@@ -39,7 +44,9 @@ ui/: Preact, TypeScript          bridge.py           the only holder of the sign
 | `ui/src/components/Palette.tsx` | Hermes's slash commands in the message box |
 | `ui/src/input.ts` | Touch, mouse or keyboard: hover states for a mouse, and a pointer that hides itself |
 | `ui/` | The screen; `ui/README.md` says how to run it, its mock, and its screenshot tests. Landscape puts a panel (`Presence.tsx`) beside the chat; portrait has a top bar. The dark theme is true black so it meets the display's black glass; `styles/aura.css` is the state light behind the panel |
-| `device/` | `install.sh`, `build-bundle.sh`, `kiosk.sh`, `systemd/`, `plymouth/`, `system/` |
+| `src/lantern/display/` | `lantern display`, the small display. `app.py` follows the service (WebSocket or Unix socket) and runs the loop; `model.py` keeps what the events say; `painter.py` lays out and draws each screen; `text.py` turns Markdown into lines for a character grid; `canvas.py` packs pixels, turns the picture and writes PNGs; `fonts.py` reads PSF fonts; `outputs.py` writes to a framebuffer or a picture; `demo.py` has sample scenes. Pure Python, standard library only |
+| `src/lantern/fonts/` | Terminus PSF fonts for the small display, unchanged copies (OFL; `LICENSE.txt`) |
+| `device/` | `install.sh`, `build-bundle.sh`, `kiosk.sh`, `console.sh` (keeps the text console off a small panel), `systemd/`, `plymouth/`, `system/` |
 | `tests/` | The Python suite, against the fake Hermes and a pretend screen on the bridge |
 
 ## Running it
@@ -90,7 +97,9 @@ it with `-o faulthandler_timeout=20`.
 
 1. `make test` passes, and `cd ui && npm run build && npm run e2e` pass.
 2. If you touched the UI, look at the screenshots in both themes and at comfortable and large text,
-   in landscape (the desk's normal way round) and portrait.
+   in landscape (the desk's normal way round) and portrait. If you touched the small display,
+   look at its screens: `lantern display --demo <scene> --png x.png --size 320x240` (and
+   240x320, and `--theme light`), or `make display-shots`.
 3. If you touched `device/`, ShellCheck is clean, and you said plainly what has not been run on a
    Pi.
 4. `docs/tested.md` says what is true now. Do not mark something as working that you did not run.

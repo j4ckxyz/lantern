@@ -39,6 +39,9 @@ Asked for on 19 November 2026, after the first build:
 - **Without Tailscale.** Home-network and reverse-proxy Hermes setups are supported
   (`install.sh --no-tailscale`, and `prompts/setup-hermes.md` covers all three); Tailscale stays
   the recommended way.
+- **A small display** (asked for on 15 December 2026). The desk can run on a 2.8-inch SPI panel
+  instead of the Touch Display 2, with the conversation as text, voice in through a USB
+  microphone next and spoken replies later. Section 12.
 - **Endpoint audit** against Hermes v0.22.5's source. Fixes for session-authority sockets:
   deleting through `DELETE /api/sessions/{id}`, approvals quoting the generation they came with,
   `source: gui`, and closing a card answered on another device (`approval.settled`). Also speech
@@ -669,3 +672,51 @@ cd ui && npm install && npm run dev                              # Vite, proxied
 - **Chromium memory** on 2 GB is estimated, not yet measured; it is the first thing M0 checks
   on the Pi.
 - **The saved password** is a deliberate trade of security for convenience (section 7).
+
+## 12. The small display
+
+Asked for on 15 December 2026: Lantern on a small display attached to the Pi (2 GB, Raspberry Pi
+OS Lite 64-bit, headless, reached over SSH and Tailscale), with voice in through a USB microphone,
+text out on the screen, and audio out later. The panel is a **2.8-inch ILI9341 SPI module,
+240x320, sold by Fasizi**, used on its side at 320x240. Setup notes, wiring and the driver line:
+`docs/small-display.md`.
+
+| Area | Decision | Why |
+|---|---|---|
+| What draws | `lantern display`, a process of its own and one more client of the local API: the screen's WebSocket with this boot's token, as the `kiosk` account, or the Unix socket from a shell. It draws straight into the Linux framebuffer | No browser on 2 GB (Chromium is the largest cost in section 4.6). No protocol change, and the screen still holds no credential |
+| Dependencies | None new. Pixels are packed with the standard library (`array`, slices to turn the picture, `zlib` for PNG previews), and the framebuffer is found and described with `ioctl`s | Rule 8. Pillow, pygame, SDL or LVGL would each be a native dependency for a screen that only shows text |
+| Font | Terminus (SIL OFL 1.1): the bitmap PSF files Debian's console uses, bundled unchanged, 68 KB for regular and bold from 6x12 to 16x32 | Crisp at 320x240, where anti-aliased fonts blur. It covers Latin, Greek, Cyrillic, box drawing and the common symbols |
+| Layout | The largest size that gives at least 28 columns and 9 lines: 10x20 at 320x240 (30 by 9), with the header and status line in 8x16. The text size setting moves it a step. It lays out from 128x64 to 800x480, either way round | Readable at arm's length on a 2.8-inch panel |
+| What it shows | The latest exchange (your message, then the reply), Markdown laid out for a character grid, and the newest lines while a reply is written. Long replies turn their own pages. A status line, the setup, sign-in and phone-pairing steps, a clock when resting, then off, with quiet hours | There is no input on the device yet, so nothing may need scrolling |
+| Approvals | Shown, not answered: "Can't answer from this display yet" | Rule 4 still holds; answering needs an input (touch or a button) |
+| Drawing cost | Only rows that changed are written, at most 12 frames a second; when nothing happens, one redraw a minute for the clock. On a laptop: 2 to 3.5 ms a frame at 320x240 and 17 MB resident (still to be measured on the Pi) | Kind to the CPU and the SPI bus |
+| Driver | The kernel's `fbtft` (`dtoverlay=fbtft,spi0-0,ili9341,...`), given to the installer with `--overlay`. `mipi-dbi-spi`, the newer driver, also makes a framebuffer and works the same way | One config.txt line and no compiled code; any panel with a framebuffer driver works |
+| Install | `install.sh --small-display`: no cage, Chromium, Plymouth, PipeWire or emoji fonts; `alsa-utils` for the microphone; `lantern-display.service` instead of the kiosk, booting to `multi-user.target` | The smallest system that does the job. Run again, it keeps the mode and the overlay lines |
+
+**Voice in (next; not built).** In order:
+
+1. **Capture.** A USB microphone through ALSA, 16 kHz mono. `alsa-utils` is installed, so
+   `arecord` works today; reading the PCM device directly needs no new dependency either. The
+   `kiosk` account is already in the `audio` group, and `lantern` is not, so capture belongs
+   beside the display, which sends audio to the service over the local API.
+2. **When to listen.** Something has to start it: a button on a spare GPIO pin, a tap on the
+   panel's touch layer, or a wake word. A button is the simplest and the most private; a wake
+   word means always listening and a model in memory. To decide.
+3. **Transcription.** Hermes's own apps take voice input, so first read the Hermes source for
+   how (rule 1: only `dashboard.py` speaks Hermes, and only with the contract read). If Hermes
+   transcribes, the service gains one call. If not, local transcription (whisper.cpp's tiny or
+   base model) is a native dependency on a 2 GB Pi and needs its case made here first.
+4. **Protocol.** New operations in `docs/local-api.md` first (rule 5): sending audio, and
+   events for listening and the transcript. The display then shows "Listening" in the status
+   line and the transcript as your message.
+
+**Audio out (later).** The service already streams Hermes's speech to screens as binary
+WebSocket frames (section 4.8). The display process ignores them today; on a desk without
+PipeWire it could play them through ALSA (`aplay`, or the PCM device directly).
+
+**Open questions.**
+- Replies written for a 30-by-9 screen: a `platform_hints` entry for the small display, like the
+  desk's, would keep answers short.
+- The panel's touch layer (an XPT2046, driven as an ADS7846) could turn pages and answer
+  approvals ("once" or "deny" only).
+- Nothing here has run on a Pi or on the panel yet (`docs/tested.md`).

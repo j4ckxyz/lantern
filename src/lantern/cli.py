@@ -228,6 +228,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_display(args: argparse.Namespace) -> int:
+    from .display.app import main as display_main
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    logging.getLogger("websockets").setLevel(logging.WARNING)
+    return display_main(args)
+
+
 def cmd_fakehermes(args: argparse.Namespace) -> int:
     from .fakehermes import serve_forever
 
@@ -281,6 +290,28 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("doctor", help="check what the desk needs")
     p.set_defaults(fn=cmd_doctor)
+
+    from .display.demo import NAMES as SCENES
+
+    p = sub.add_parser("display", help="show the conversation on a small screen (a framebuffer), or in a picture",
+                       description="Draw the open chat on a small panel such as a 2.8 inch SPI TFT. Settings also "
+                                   "come from LANTERN_DISPLAY_FB, _ROTATE, _THEME and _TEXT_SIZE.")
+    p.add_argument("--fb", metavar="DEVICE", help="the framebuffer to draw on (default: the panel's own, found by itself)")
+    p.add_argument("--png", metavar="FILE", help="draw into a PNG instead, kept up to date")
+    p.add_argument("--size", metavar="WxH", help="the picture's size with --png (default 320x240)")
+    p.add_argument("--rotate", type=int, choices=(0, 90, 180, 270), help="turn the picture clockwise, if the "
+                   "panel's driver cannot")
+    p.add_argument("--theme", choices=("dark", "light", "mono"), help="default: the desk's theme setting; "
+                   "mono for a one-colour OLED")
+    p.add_argument("--text-size", choices=("compact", "comfortable", "large"), help="default: the desk's setting")
+    p.add_argument("--socket", metavar="PATH", help="use the service's Unix socket (default: its WebSocket, "
+                   "with this boot's token, as the touch screen does)")
+    p.add_argument("--demo", choices=SCENES, help="draw a sample screen without the service, then stop")
+    p.add_argument("--once", action="store_true", help="draw what the service shows now, print it, then stop")
+    p.add_argument("--list", action="store_true", help="list this machine's framebuffers, and which one is used")
+    p.add_argument("--which", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("-v", "--verbose", action="store_true")
+    p.set_defaults(fn=cmd_display)
 
     p = sub.add_parser("fakehermes", help="a stand-in Hermes for development (needs the dev extra)")
     p.add_argument("--host", default="127.0.0.1")

@@ -1,3 +1,13 @@
 #!/bin/sh
 # `lantern` for the device's admin: runs the command as the service's own account and settings.
+# `lantern display` runs as the screen's account instead, which may draw on the small display's
+# panel (and cannot read the sign-in), with that display's settings.
+if [ "${1:-}" = display ]; then
+    LANTERN_DISPLAY_FB="" LANTERN_DISPLAY_ROTATE="" LANTERN_DISPLAY_THEME="" LANTERN_DISPLAY_TEXT_SIZE=""
+    # shellcheck disable=SC1091
+    [ -r /etc/default/lantern-display ] && . /etc/default/lantern-display
+    exec sudo -u kiosk LANTERN_DISPLAY_FB="$LANTERN_DISPLAY_FB" LANTERN_DISPLAY_ROTATE="$LANTERN_DISPLAY_ROTATE" \
+        LANTERN_DISPLAY_THEME="$LANTERN_DISPLAY_THEME" LANTERN_DISPLAY_TEXT_SIZE="$LANTERN_DISPLAY_TEXT_SIZE" \
+        /opt/lantern/current/venv/bin/lantern "$@"
+fi
 exec sudo -u lantern LANTERN_HOME=/var/lib/lantern /opt/lantern/current/venv/bin/lantern "$@"
