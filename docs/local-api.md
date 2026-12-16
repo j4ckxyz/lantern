@@ -6,8 +6,12 @@ transports:
 
 | Transport | Where | Who |
 |---|---|---|
-| WebSocket | `ws://127.0.0.1:8765/ws` | The UI. Gated by a per-boot token (below) |
+| WebSocket | `ws://127.0.0.1:8765/ws` | The UI, and the small display (`lantern display`). Gated by a per-boot token (below) |
 | Unix socket | `$LANTERN_HOME/lantern.sock`, mode 0600, one JSON object per line | `lantern status`, `send`, `chat` and scripts |
+
+The small display (`docs/small-display.md`) is one more screen client with nothing of its own in
+this protocol: it reads the token from the kiosk's start URL file, sends no operations, and draws
+what the events describe. Binary frames (spoken audio) are ignored there for now.
 
 Nothing here carries a password or a Hermes token. The service never listens on a network
 interface.

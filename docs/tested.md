@@ -52,7 +52,7 @@ Not yet run live:
 
 Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
 
-- The Python suite: 73 tests, about 20 s. It covers:
+- The Python suite: 102 tests, about 28 s (29 of them for the small display, below). It covers:
   - sign-in, refresh and the saved password;
   - every operation in `docs/local-api.md`;
   - re-sent chunks dropped, media served with Range, approvals limited to "once" and "deny";
@@ -92,6 +92,41 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
   output, or leaves it for portrait, then starts the browser), and the installer's display step
   run into a scratch directory for 90 and 270 degrees.
 
+## The small display, on a development machine (15 December 2026)
+
+Linux (x86_64), Python 3.12. `lantern display` drew into a pretend framebuffer (a plain file of
+the right size), into memory and into PNG pictures; there was no panel.
+
+- **Following the service end to end:** against `lantern run` and the stand-in Hermes, over the
+  screen's WebSocket with this boot's token (read from a start URL file, as on the device) and
+  over the Unix socket. A message sent by another client appeared, with Hermes's reply. A wrong
+  token is refused, and the display then says "Starting Lantern".
+- **Drawing:** the bundled Terminus fonts load (both PSF versions); text in RGB565 matches pixel
+  for pixel; turning the picture by 90, 180 and 270 degrees puts every pixel where it belongs; the
+  framebuffer gets only the rows that changed (a whole first frame, then 3 rows, then none).
+- **Every sample screen** (13 scenes) at 320x240, 240x320, 480x320, 800x480 and 128x64, in the
+  dark, light and mono themes, without errors. The 320x240 and 240x320 screens, compact text,
+  480x320, 800x480 and 128x64 were looked at by eye.
+- **Behaviour:** the 2.8-inch layout (10x20 text, 30 columns by 9 lines; 8x16 for the header
+  and status line); a long reply turning its own pages and stopping on the last; the newest lines
+  in view while a reply is written; resting, then off, then woken by a new turn; quiet hours;
+  an approval shown but not answerable; the panel chosen over HDMI from a pretend
+  `/sys/class/graphics`, and waiting early in a boot for a panel's driver.
+- **The command:** `lantern display --demo code --png ...` writes a valid PNG.
+- **Cost:** 1.5 to 2.3 ms to draw a 320x240 frame and 2.3 to 3.3 ms with turning it and writing it
+  out; 1 to 14 rows written a frame while the status line animates; 17 MB resident. A Pi 4 will be
+  slower; not yet measured there.
+- **Packaging:** the wheel carries `lantern/display/` and the fonts, and `lantern display --demo`
+  works from a clean virtualenv with the wheel installed.
+- **The installer's `--small-display` edits** to `config.txt` and `cmdline.txt`, on copies of
+  Raspberry Pi OS's files: the `--overlay` lines in the marked block, run twice with nothing
+  doubled; run again without `--overlay`, the lines kept; switched back to the Touch Display 2 and
+  then to the small display again; the splash tokens removed. `--overlay` refuses anything but
+  one `dtoverlay=` or `dtparam=` line.
+- ShellCheck on `install.sh`, `console.sh` and `lantern-admin`: clean.
+- The `fbtft` and `ads7846` overlay parameters in `docs/small-display.md` were checked against
+  the Raspberry Pi kernel's overlays README (`rpi-6.12.y`), not on a Pi.
+
 ## Not run yet
 
 - **Anything on the Raspberry Pi 4 or the Touch Display 2.** The installer, the units, the splash,
@@ -102,3 +137,9 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
   place with the udev calibration matrix, and how the boot splash looks turned (it is a centred
   dot, so it should not matter).
 - A built release bundle installed from scratch.
+- **Anything of the small display on a Pi or on the panel.** Not run: the wiring, the `fbtft`
+  overlay line and its `rotate` and `bgr`, which framebuffer the panel becomes, writing to it,
+  the backlight going off (`FBIOBLANK`), `install.sh --small-display`, `lantern-display.service`
+  as the `kiosk` account with its sandboxing, `console.sh`, `lantern display` through the
+  `lantern` wrapper, the frame cost and memory on a Pi 4, the touch overlay, and a USB microphone
+  with `arecord`.

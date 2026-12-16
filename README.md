@@ -63,7 +63,8 @@ You need a Hermes you already run, and a way for the desk to reach it:
 [Tailscale](https://tailscale.com) (recommended: the easiest, and encrypted), your home network,
 or your own https address behind a reverse proxy. You also need:
 
-- a Raspberry Pi 4 (2 GB is plenty) with the Raspberry Pi Touch Display 2 (5"), and a microSD card;
+- a Raspberry Pi 4 (2 GB is plenty) with the Raspberry Pi Touch Display 2 (5"), or a small SPI
+  panel (see [below](#on-a-small-display)), and a microSD card;
 - optionally a Bluetooth keyboard and a speaker.
 
 1. **Get Hermes ready** (once). Paste [prompts/setup-hermes.md](prompts/setup-hermes.md) into a chat
@@ -92,6 +93,21 @@ your password across the internet unencrypted.
 
 To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+).
 
+### On a small display
+
+![The small display: a reply being written while Hermes searches the web](docs/images/small-display/working.png)
+
+Lantern also runs on a small panel wired to the Pi's pins, such as a 2.8-inch ILI9341 module
+(320x240). There is no browser: the conversation shows as text, drawn straight onto the panel,
+and you talk to Hermes over SSH with `lantern chat` for now. A USB microphone comes next.
+
+```sh
+sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
+    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90
+```
+
+[docs/small-display.md](docs/small-display.md) has the wiring, the driver line and what to check.
+
 ## Developing on a Mac (or any computer)
 
 ```sh
@@ -114,7 +130,9 @@ and [PLAN.md](PLAN.md) the plan and its milestones.
 Version 0.2, in development. The service and the screen are built, and both are tested against a
 stand-in Hermes. The connection, history, streaming, speech and compaction have been checked against
 a real Hermes 0.22.5. **Nothing has run on the Raspberry Pi or the Touch Display 2 yet.** That
-includes the installer, the kiosk, the splash, touch, memory and boot time.
+includes the installer, the kiosk, the splash, touch, memory and boot time. The small display is
+tested on a development machine against a pretend framebuffer, and has not run on a Pi or its
+panel either.
 [docs/tested.md](docs/tested.md) records exactly what has been run.
 
 Before you rely on it: Hermes has no device-sized credential, so the desk holds a full dashboard

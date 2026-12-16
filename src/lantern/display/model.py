@@ -1,0 +1,168 @@
+"""What the small display knows, kept up to date from the service's events (``docs/local-api.md``).
+
+The display is one more client of ``lantern run``, like the desk's touch screen: it reads the
+same ``hello`` snapshot and events, and never talks to Hermes itself.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from .. import config
+
+
+class Model:
+    def __init__(self) -> None:
+        self.service = False  # connected to `lantern run`
+        self.service_since = time.monotonic()  # when that last changed
+        self.state = "connecting"
+        self.error = ""
+        self.retry_at = 0.0
+        self.agent = "Hermes"
+        self._profile = "default"
+        self._rows: List[Dict[str, Any]] = []
+        self.messages: List[Dict[str, Any]] = []
+        self.turn: Optional[Dict[str, Any]] = None
+        self.prompt: Optional[Dict[str, Any]] = None
+        self.notice: Optional[Tuple[str, str, float]] = None  # text, level, until (monotonic)
+        self.pairing: Optional[Dict[str, Any]] = None
+        self.settings: Dict[str, Any] = dict(config.SETTINGS_DEFAULTS)
+        self.activity_at = time.monotonic()  # the last thing worth waking the screen for
+
+    # -- events -------------------------------------------------------------------------------
+
+    def connected(self, up: bool) -> None:
+        if up != self.service:
+            self.service, self.service_since = up, time.monotonic()
+        if not up:
+            self.turn = None
+            self.prompt = None
+
+    def apply(self, msg: Dict[str, Any]) -> bool:
+        """Take one event in. True when the screen may need drawing again."""
+        kind = msg.get("type")
+        now = time.monotonic()
+        if kind == "hello":
+            self.state = str(msg.get("state") or "connecting")
+            self.error = str(msg.get("error") or "")
+            self.retry_at = 0.0
+            self._profiles(msg.get("profiles"), (msg.get("view") or {}).get("profile"))
+            self.messages = list((msg.get("view") or {}).get("messages") or [])
+            self.turn = dict(msg["turn"]) if msg.get("turn") else None
+            self.prompt = msg.get("prompt") or None
+            self.settings.update(msg.get("settings") or {})
+            self.pairing = msg.get("pairing") or None
+            self.activity_at = now
+        elif kind == "link":
+            changed = msg.get("state") != self.state
+            self.state = str(msg.get("state") or self.state)
+            self.error = str(msg.get("error") or "")
+            self.retry_at = now + float(msg["retry_in"]) if msg.get("retry_in") else 0.0
+            if changed:
+                self.activity_at = now
+        elif kind == "profiles":
+            self._profiles(msg.get("profiles"), self._profile)
+        elif kind == "view":
+            view = msg.get("view") or {}
+            self._profiles(None, view.get("profile"))
+            self.messages = list(view.get("messages") or [])
+            self.activity_at = now
+        elif kind == "message":
+            message = msg.get("message") or {}
+            for n, old in enumerate(self.messages):
+                if old.get("id") == message.get("id"):
+                    self.messages[n] = message
+                    break
+            else:
+                self.messages.append(message)
+                del self.messages[:-200]  # the screen shows the last exchange; keep a little more
+            self.activity_at = now
+        elif kind == "turn.start":
+            self.turn = dict(msg.get("turn") or {})
+            self.activity_at = now
+        elif kind == "turn.delta":
+            self.turn = self.turn or {"id": "", "status": "", "tools": []}
+            self.turn["text"] = str(msg.get("text") or "")
+            self.activity_at = now
+        elif kind == "turn.activity":
+            self.turn = self.turn or {"id": "", "text": ""}
+            self.turn["status"] = str(msg.get("status") or "")
+            self.turn["tools"] = list(msg.get("tools") or [])
+            self.activity_at = now
+        elif kind == "turn.end":
+            self.turn = None
+            if msg.get("outcome") == "failure" and msg.get("error"):
+                self.notice = (str(msg["error"]), "error", now + 15)
+            self.activity_at = now
+        elif kind == "prompt":
+            self.prompt = msg.get("prompt") or None
+            self.activity_at = now
+        elif kind == "prompt.close":
+            if self.prompt and self.prompt.get("id") == msg.get("id"):
+                self.prompt = None
+                self.activity_at = now
+        elif kind == "notice":
+            ttl = float(msg.get("ttl_s") or 6)
+            self.notice = (str(msg.get("text") or ""), str(msg.get("level") or "info"), now + ttl)
+            self.activity_at = now
+        elif kind == "attention":
+            if quiet_hours(self.settings, time.time()):
+                return False  # a routine at night does not light the desk up
+            preview = str(msg.get("preview") or "").strip()
+            if preview:
+                self.notice = (f"New in {msg.get('profile') or 'another chat'}: {preview}", "info", now + 20)
+            self.activity_at = now
+        elif kind == "settings":
+            self.settings.update(msg.get("settings") or {})
+        elif kind == "pair":
+            pairing = msg.get("pairing") or {}
+            self.pairing = pairing if pairing.get("state") in ("waiting", "working") else None
+            self.activity_at = now
+        else:
+            return False  # speech, titles, results: nothing to draw
+        return True
+
+    def _profiles(self, rows: Any, open_profile: Any) -> None:
+        if isinstance(rows, list):
+            self._rows = rows
+        if open_profile:
+            self._profile = str(open_profile)
+        for row in self._rows:
+            if isinstance(row, dict) and row.get("name") == self._profile:
+                self.agent = str(row.get("display_name") or row.get("name") or "Hermes")
+
+    # -- what to show -------------------------------------------------------------------------
+
+    def exchange(self) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+        """The last thing said to Hermes and everything Hermes said since. A command's output (no
+        message of yours before it) stands on its own."""
+        replies: List[Dict[str, Any]] = []
+        for message in reversed(self.messages):
+            if message.get("role") == "user":
+                return message, list(reversed(replies))
+            replies.append(message)
+            if message.get("command"):
+                break
+        return None, list(reversed(replies))
+
+    def notice_now(self, now: float) -> Optional[Tuple[str, str]]:
+        if self.notice and self.notice[2] > now and self.notice[0]:
+            return self.notice[0], self.notice[1]
+        return None
+
+
+def quiet_hours(settings: Dict[str, Any], wall: float) -> bool:
+    """Whether ``wall`` (a Unix time) falls in the quiet hours, which may run past midnight."""
+    try:
+        start = [int(n) for n in str(settings.get("quiet_start") or "").split(":")]
+        end = [int(n) for n in str(settings.get("quiet_end") or "").split(":")]
+    except ValueError:
+        return False
+    if len(start) != 2 or len(end) != 2:
+        return False
+    local = time.localtime(wall)
+    minute, begin, finish = local.tm_hour * 60 + local.tm_min, start[0] * 60 + start[1], end[0] * 60 + end[1]
+    if begin == finish:
+        return False
+    return begin <= minute < finish if begin < finish else minute >= begin or minute < finish

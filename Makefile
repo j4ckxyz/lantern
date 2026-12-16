@@ -2,8 +2,9 @@
 
 PY ?= .venv/bin/python
 PI ?=
+INSTALL_ARGS ?=
 
-.PHONY: setup test lint copy-check ui ui-test bundle dev fake deploy
+.PHONY: setup test lint copy-check ui ui-test bundle dev fake deploy display-shots
 
 setup:            ## a development environment: Python venv and the UI's packages
 	python3 -m venv .venv && $(PY) -m pip install -q -e ".[dev]"
@@ -16,6 +17,7 @@ test: lint copy-check  ## everything that runs without hardware
 lint:
 	$(PY) -m pyflakes src tests
 	bash -n device/install.sh device/build-bundle.sh device/kiosk.sh
+	sh -n device/console.sh
 
 copy-check:       ## British English copy has no em dashes, anywhere a person reads
 	@! grep -rn --include='*.ts' --include='*.tsx' --include='*.css' --include='*.html' --include='*.md' --include='*.py' --include='*.sh' \
@@ -34,11 +36,18 @@ fake:             ## a stand-in Hermes on 127.0.0.1:9119 (user ada, password pw)
 dev:              ## the service in development mode; open the Vite dev server (cd ui && npm run dev)
 	LANTERN_HOME=/tmp/lantern-dev $(PY) -m lantern run --dev
 
+display-shots:    ## the small display's sample screens at 320x240, into docs/images/small-display
+	mkdir -p docs/images/small-display
+	for scene in reply long working approval setup pairing rest; do \
+		$(PY) -m lantern display --demo $$scene --theme dark --size 320x240 \
+			--png docs/images/small-display/$$scene.png >/dev/null 2>&1 || exit 1; \
+	done
+
 bundle:
 	bash device/build-bundle.sh
 
-deploy: bundle    ## make deploy PI=desk  (over Tailscale SSH; installs and restarts the desk)
+deploy: bundle    ## make deploy PI=desk [INSTALL_ARGS=--small-display]  (over Tailscale SSH)
 	@test -n "$(PI)" || (echo "usage: make deploy PI=<desk's tailnet name>" && false)
 	f=$$(ls -t dist/lantern-*-arm64.tar.zst | head -n1); \
 	scp "$$f" device/install.sh $(PI):/tmp/ && \
-	ssh $(PI) "sudo bash /tmp/install.sh --bundle /tmp/$$(basename $$f) --yes"
+	ssh $(PI) "sudo bash /tmp/install.sh --bundle /tmp/$$(basename $$f) --yes $(INSTALL_ARGS)"

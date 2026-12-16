@@ -1,0 +1,39 @@
+[Unit]
+Description=Lantern: the small display (the conversation as text on a framebuffer panel)
+After=lantern.service
+Wants=lantern.service
+# One screen at a time: this, or the touch screen's cage and Chromium.
+Conflicts=lantern-kiosk.service
+
+[Service]
+Type=simple
+# The screen's account: it can draw, and read this boot's screen address, but not the sign-in.
+User=kiosk
+Group=kiosk
+SupplementaryGroups=video lantern
+Environment=LANTERN_URL_FILE=/run/lantern/start-url
+EnvironmentFile=-/etc/default/lantern-display
+# When the panel is the text console's own framebuffer, keep the console from drawing over it.
+ExecStartPre=+-/opt/lantern/current/device/console.sh release
+ExecStart=/opt/lantern/current/venv/bin/lantern display
+ExecStopPost=+-/opt/lantern/current/device/console.sh restore
+Restart=always
+RestartSec=2
+
+# It needs the framebuffer and 127.0.0.1, nothing else.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=char-fb rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+# Lantern's small display (lantern-display.service), installed as /etc/default/lantern-display.
+# See docs/small-display.md. After a change: sudo systemctl restart lantern-display
+
+# Which framebuffer is the panel: a driver's name as `lantern display --list` shows it, such as
+# fb_ili9341 (steady, where /dev/fb numbers can swap between boots), or a device like /dev/fb1.
+# Empty: found by itself, a small panel's own before the Pi's HDMI.
+LANTERN_DISPLAY_FB=
+
+# Turn the picture clockwise by 0, 90, 180 or 270 degrees. Prefer the panel driver's own
+# rotate= in config.txt, which turns touch with it; use this only for a driver that cannot.
+LANTERN_DISPLAY_ROTATE=0
+
+# dark, light, or mono for a one-colour OLED. Empty: the desk's theme setting.
+LANTERN_DISPLAY_THEME=
+
+# compact, comfortable or large. Empty: the desk's text size setting.
+LANTERN_DISPLAY_TEXT_SIZE=
