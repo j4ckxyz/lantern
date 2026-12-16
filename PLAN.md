@@ -680,7 +680,10 @@ OS Lite 64-bit, headless, reached over SSH and Tailscale), with voice in through
 text out on the screen, and audio out later. The panel is a **2.8-inch ILI9341 SPI module,
 240x320, sold by Fasizi**, used on its side at 320x240. On 16 December 2026: it is the touch
 version (an XPT2046 resistive layer, with a stylus), the microphone is a RILL USB mini
-microphone, and there is no soldering and no keyboard. Setup notes, wiring and the driver lines:
+microphone, and there is no keyboard. Later the same day: the first desk's wiring, inside its
+case, puts RESET on GPIO 24 and DC on GPIO 25 with `rotate=270`, and on this board touch needs
+three short solder links (T_CLK, T_DIN and T_DO to SCK, SDI and SDO), since a Pi pin takes one
+jumper; without them the panel is display-only. Setup notes, wiring and the driver lines:
 `docs/small-display.md`.
 
 | Area | Decision | Why |
@@ -715,8 +718,8 @@ WebSocket frames (section 4.8). The display process ignores them today; on a des
 PipeWire it could play them through ALSA (`aplay`, or the PCM device directly).
 
 **Open questions.**
-- Replies written for a 30-by-10 screen: a `platform_hints` entry for the small display, like the
-  desk's, would keep answers short.
+- Replies written for a 30-column screen: `prompts/setup-hermes.md` now has a `platform_hints`
+  entry for the small display beside the desk's; whether it shapes replies is not yet checked.
 - Which OpenRouter model and provider answer fastest from the desk's network: to be measured on
   the Pi with `lantern talk` and the service's log.
 - Whether the RILL microphone needs its gain set (`alsamixer`) for speech at arm's length.

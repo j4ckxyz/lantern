@@ -105,12 +105,14 @@ your message. `lantern chat` over SSH works too.
 
 ```sh
 sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
-    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90 \
+    --overlay dtparam=spi=on \
+    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
     --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
 ```
 
-[docs/small-display.md](docs/small-display.md) has the wiring, the driver lines, calibrating the
-touch layer, voice messages and what to check. None of it has run on a Pi yet.
+Those lines are for the wiring in [docs/small-display.md](docs/small-display.md), which also has
+the three short solder links touch needs on that board, calibrating the touch layer, voice
+messages and what to check. None of it has run on a Pi yet.
 
 ## Developing on a Mac (or any computer)
 

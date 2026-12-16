@@ -6,7 +6,9 @@ first one is a **2.8-inch ILI9341 module with a resistive touch layer (XPT2046) 
 text. Tap to turn pages, answer Hermes's approvals with two big buttons, and **hold the screen to
 talk**: with a USB microphone and an OpenRouter key, what you say is sent to Hermes as your
 message ([Voice messages](#voice-messages)). There is no browser, so it suits a 2 GB Pi with
-room to spare. No soldering and no keyboard are needed.
+room to spare. No keyboard is needed, but touch on this board needs three short solder links
+([Touch needs three links](#touch-needs-three-links)); without them the panel shows the
+conversation and nothing more.
 
 > **Not run on a Pi yet.** Everything below was written from the panel's listing, the Raspberry Pi
 > kernel's overlay documentation, OpenRouter's documentation and the code. Drawing, touch
@@ -62,27 +64,35 @@ These are real output at the panel's size (`make display-shots` draws them, and 
 ## The panel
 
 The listing: *2.8 Inch ILI9341 240x320 SPI TFT LCD Display Touch Panel SPI Serial Port Module*.
-Modules sold like this have the ILI9341 controller on a 4-wire SPI bus, a resistive touch layer
-with its own controller on the same bus (an XPT2046, which Linux drives as an ADS7846), and an SD
-card slot on the back that Lantern does not use. Check the labels on your module's pins against
-the table below; the names vary a little (`DC` is sometimes `D/C` or `RS`, `SDI` is `MOSI`).
+It is the common red board laid out like LCDWiki's MSP2807: the ILI9341 controller on a 4-wire SPI
+bus, a resistive touch layer with its own controller (an XPT2046, which Linux drives as an
+ADS7846) brought out on the same 14-pin header, and an SD card slot on the back that Lantern does
+not use. The header, as printed on the board:
+
+| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| VCC | GND | CS | RESET | DC | SDI | SCK | LED | SDO | T_CLK | T_CS | T_DIN | T_DO | T_IRQ |
 
 ### Wiring
 
-Pin numbers are the physical pins on the Pi's 40-pin header; GPIO numbers are Broadcom's. Power
-the Pi off before wiring.
+This is the first desk's wiring, inside its case, and the one the driver lines below are written
+for. Pin numbers are the physical pins on the Pi's 40-pin header; GPIO numbers are Broadcom's.
+Power the Pi off before wiring.
 
 | Module pin | Pi | Header pin |
 |---|---|---|
 | VCC | 3.3 V | 1 |
 | GND | Ground | 6 |
 | CS | GPIO 8 (SPI0 CE0) | 24 |
-| RESET | GPIO 23 | 16 |
-| DC | GPIO 24 | 18 |
+| RESET | GPIO 24 | 18 |
+| DC | GPIO 25 | 22 |
 | SDI (MOSI) | GPIO 10 (SPI0 MOSI) | 19 |
 | SCK | GPIO 11 (SPI0 SCLK) | 23 |
 | LED | GPIO 18 | 12 |
-| SDO (MISO) | GPIO 9 (SPI0 MISO) | 21 (optional: the display only listens) |
+| SDO (MISO) | GPIO 9 (SPI0 MISO) | 21 |
+| T_CS | GPIO 7 (SPI0 CE1) | 26 |
+| T_IRQ | GPIO 17 | 11 |
+| T_CLK, T_DIN, T_DO | No wire to the Pi: linked to SCK, SDI and SDO on the module ([below](#touch-needs-three-links)) | |
 
 - **VCC:** 3.3 V works. These boards usually carry their own regulator and also take 5 V (pin 2)
   on VCC; the other pins stay at 3.3 V logic either way, so never wire a signal pin to 5 V.
@@ -93,31 +103,57 @@ the Pi off before wiring.
 - Keep the jumper wires short. Long or loose wires show up as speckles or a white screen; lower
   the SPI speed (below) if you see them.
 
-The touch layer shares the SPI bus, with its own chip select and an interrupt pin:
+### Touch needs three links
 
-| Module pin | Pi | Header pin |
-|---|---|---|
-| T_CLK | GPIO 11 (shared with SCK) | 23 |
-| T_CS | GPIO 7 (SPI0 CE1) | 26 |
-| T_DIN | GPIO 10 (shared with SDI) | 19 |
-| T_DO | GPIO 9 (shared with SDO) | 21 |
-| T_IRQ | GPIO 17 | 11 |
+The touch controller shares the SPI bus with the display, so its clock, data in and data out
+(T_CLK, T_DIN, T_DO) must reach the same three Pi pins as SCK, SDI and SDO. The Pi has one pin for
+each, and a female jumper fits one pin, so on this board that takes three short links on the
+module itself, soldered on the back of its header:
+
+| Link | Header positions |
+|---|---|
+| SCK to T_CLK | 7 to 10 |
+| SDI to T_DIN | 6 to 12 |
+| SDO to T_DO | 9 to 13 |
+
+Use short pieces of insulated wire (a jumper cut and stripped at both ends does), soldered pin to
+pin. No link joins neighbouring pins, so each one passes other pins on its way: keep the wire
+insulated, and check with a multimeter that each link joins only its two pins.
+
+- **Two links instead of three.** The display never sends anything back (`fbtft` only writes to
+  it), so the Pi's MISO wire (pin 21) can go to T_DO instead of SDO, with SDO left unconnected.
+  Then only SCK to T_CLK and SDI to T_DIN need joining.
+- **Without soldering.** Each joint needs a junction somewhere else: a mini breadboard (a
+  female-to-male jumper from the Pi's pin into one row, then two male-to-female jumpers from that
+  row, one to each module pin), or a GPIO splitter board that repeats the Pi's header. Both work
+  with the jumpers in a DuPont kit, but need a part the kit does not include, and room in the
+  case. A Y-splitter crimped into one female housing also works, with a crimping tool.
+- **Without the links** the panel is display-only. The conversation, the clock and the setup
+  screens all work, but there is no touch: no turning pages by hand, no approval buttons, and no
+  voice messages, since holding the screen is how you talk. Leave the `ads7846` line out then
+  (or set `LANTERN_DISPLAY_TOUCH=off`): with nothing on its clock and data pins, the touch driver
+  would only read noise.
 
 ### The driver
 
-One line in `/boot/firmware/config.txt` loads the kernel's `fbtft` driver for the ILI9341 on SPI0,
-chip select 0, with the pins above:
+Three lines in `/boot/firmware/config.txt`:
 
 ```
-dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90
+dtparam=spi=on
+dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270
+dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
 ```
 
-The installer writes it for you (below). It makes a framebuffer, `/dev/fb1` beside the HDMI
-output's `/dev/fb0` (or `/dev/fb0` on its own), named `fb_ili9341`.
+The first turns SPI0 on. The second loads the kernel's `fbtft` driver for the ILI9341 on SPI0,
+chip select 0 (CS), with RESET on GPIO 24, DC on GPIO 25 and the backlight on GPIO 18, turned to
+landscape. The third loads the touch layer's driver ([Touch](#touch)). The installer writes all
+three for you (below). The panel becomes a framebuffer, `/dev/fb1` beside the HDMI output's
+`/dev/fb0` (or `/dev/fb0` on its own), named `fb_ili9341`.
 
 - **`rotate`** turns the panel, counter-clockwise: 90 or 270 is landscape (320x240), one for each
-  way up; 0 or 180 is portrait (240x320), which Lantern also lays out for. Try 90; if the
-  picture is upside down for the way the panel stands, use 270.
+  way up; 0 or 180 is portrait (240x320), which Lantern also lays out for. 270 is right for the
+  first desk's case; if the picture is upside down for the way yours stands, use 90, then
+  calibrate the touch layer again.
 - **`bgr`**: these modules usually store blue first. If colours look wrong (Lantern's amber shows
   as blue), take `bgr` out.
 - **`speed`**: the SPI clock, 32 MHz unless you say otherwise. A full screen is 150 KB, so that is
@@ -125,21 +161,18 @@ output's `/dev/fb0` (or `/dev/fb0` on its own), named `fb_ili9341`.
   `speed=16000000`.
 - **`led_pin`**: leave it out if LED is wired to 3.3 V.
 
-The overlay is documented in the Raspberry Pi kernel's
+The overlays are documented in the Raspberry Pi kernel's
 [overlays README](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/arch/arm/boot/dts/overlays/README)
-(search for `Name:   fbtft`). `fbtft` lives in the kernel's staging area. The newer alternative is
-the `mipi-dbi-spi` overlay, which needs an initialisation file for the panel in
-`/lib/firmware`; Lantern draws on either, since both make a framebuffer, but only `fbtft` is
-described here.
+(search for `Name:   fbtft` and `Name:   ads7846`). `fbtft` lives in the kernel's staging area.
+The newer alternative is the `mipi-dbi-spi` overlay, which needs an initialisation file for the
+panel in `/lib/firmware`; Lantern draws on either, since both make a framebuffer, but only `fbtft`
+is described here.
 
 ### Touch
 
-A second line loads the kernel's `ads7846` driver for the touch layer, on chip select 1 with its
-interrupt on GPIO 17:
-
-```
-dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
-```
+The `ads7846` line loads the kernel's driver for the touch layer, on chip select 1 (T_CS) with its
+interrupt on GPIO 17 (T_IRQ). It needs the three links above. If touches are jumpy or missed, add
+`speed=1000000` to the end of that line, which reads the controller more slowly.
 
 It appears as an input device named `ADS7846 Touchscreen` (`lantern display --list` shows it).
 Lantern reads it straight from `/dev/input` with the standard library, and finds it by itself;
@@ -151,7 +184,7 @@ Lantern reads it straight from `/dev/input` with the standard library, and finds
 lantern display --calibrate
 ```
 
-The display pauses, shows three crosses one after another, and you press and hold the centre of
+The display pauses, shows three targets one after another, and you press and hold the centre of
 each. Then, for 15 seconds, each tap leaves a mark where the desk thinks it landed, to check.
 The result is saved in the desk's settings (`touch_calibration`), and the display starts again.
 It works out which way round the touch layer is, so there is no need for the driver's `swapxy`,
@@ -160,24 +193,27 @@ touch layer lines up with the picture, which on a turned panel it usually does n
 "Touch isn't calibrated yet".
 
 A resistive panel is noisy, so a touch counts only with enough pressure, starts after two steady
-readings, and ends only once the stylus has been off the glass for 60 ms.
+readings close together, and ends only once the stylus has been off the glass for 60 ms.
 
 ## Installing
 
 1. Flash Raspberry Pi OS Lite (64-bit) and set Wi-Fi, a user and your SSH key in Raspberry Pi
    Imager, as for the Touch Display 2 (the [README](../README.md#set-it-up) has the rest).
-2. Wire the panel as above, with the Pi off.
+2. Wire the panel as above, with the Pi off, and make the three touch links.
 3. Plug the USB microphone into one of the Pi's USB ports.
-4. Copy a release bundle to the Pi and install with `--small-display`, giving the driver line
-   and the touch line with `--overlay`, one each:
+4. Copy a release bundle to the Pi and install with `--small-display`, giving the three driver
+   lines with `--overlay`, one each:
 
    ```sh
    sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
-       --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90 \
+       --overlay dtparam=spi=on \
+       --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
        --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
    sudo tailscale up --ssh
    sudo reboot
    ```
+
+   Without the touch links, leave out the last `--overlay`.
 
 5. Give the desk your Hermes address over SSH: `lantern setup hermes.<your-tailnet>.ts.net`, and
    sign in when it asks. It then asks for an OpenRouter key for voice messages, which you can
@@ -246,15 +282,15 @@ needed.
 | White screen, nothing else | The driver did not start. Check `dmesg` and the overlay line; check CS, DC and RESET; lower `speed` |
 | Speckles, stripes, a half-drawn screen | Shorter wires, lower `speed` |
 | Wrong colours (blue shows orange) | Add or remove `bgr` |
-| Upside down | `rotate=270` instead of 90 (or 90 instead of 270) |
+| Upside down | `rotate=90` instead of 270 (or 270 instead of 90), then `lantern display --calibrate` again |
 | `lantern display --list` says no framebuffers | The overlay line is missing or misspelt (compare it with the overlays README); `dmesg` may say why |
 | The display draws on the HDMI monitor | Set `LANTERN_DISPLAY_FB=fb_ili9341` |
 | The console's text shows on the panel | Only happens when the panel is `/dev/fb0`. `lantern-display.service` takes the console off it (`device/console.sh`); check that the service is running |
 | "Starting Lantern", then "Lantern isn't running" | The service is down: `systemctl status lantern` |
 | "Waiting for an address" | Run `lantern setup <address>` |
 | Taps land in the wrong place, or turn the wrong page | `lantern display --calibrate` |
-| Touch does nothing | `lantern display --list` should show the touch panel; if not, check the `ads7846` line, T_CS and T_IRQ. `journalctl -u lantern-display -b` says which device it reads |
-| A tap turns two pages, or a hold starts by itself | A noisy panel: shorter wires; the stylus rather than a fingertip |
+| Touch does nothing | `lantern display --list` should show the touch panel; if not, check the `ads7846` line, T_CS and T_IRQ. If it is listed but taps do nothing, check the three links (T_CLK, T_DIN, T_DO). `journalctl -u lantern-display -b` says which device it reads |
+| A tap turns two pages, or a hold starts by itself | A noisy panel: shorter wires; the stylus rather than a fingertip; `speed=1000000` on the `ads7846` line |
 | "Ready" where you expect "Hold to talk" | No microphone found (`arecord -l`), or no OpenRouter key (`lantern doctor`) |
 
 The display waits up to a minute after boot for the panel's driver before it settles for HDMI,
