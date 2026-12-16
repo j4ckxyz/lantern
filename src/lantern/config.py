@@ -6,6 +6,8 @@ service runs as the ``lantern`` system user on the device, else ``~/.config/lant
     config.json       the Hermes address and this device's name
     credentials.json  the signed-in session (and, if chosen, the password); mode 0600
     settings.json     what the screen lets you change (text size, sounds, sleep, ...)
+    openrouter-key    the key for turning speech into text (voice messages); mode 0600, and only
+                      the service reads it: it never crosses the local API
     state.json        which chat was open, so a restart comes back to it
     lantern.sock      the local socket the `lantern` command uses
 """
@@ -13,6 +15,7 @@ service runs as the ``lantern`` system user on the device, else ``~/.config/lant
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import socket
@@ -22,6 +25,11 @@ from typing import Any, Dict, Optional
 DEFAULTS: Dict[str, Any] = {
     "url": "",   # https://hermes.your-tailnet.ts.net (the Hermes dashboard)
     "name": "",  # this device's name; defaults to the host name
+    # Speech to text through OpenRouter (voice messages). Kept here rather than in settings.json so
+    # that no client of the local API can move the recordings to another model or provider.
+    "stt_model": "openai/whisper-large-v3-turbo",
+    "stt_providers": ["groq", "deepinfra"],  # tried in this order, then any other (fallbacks on)
+    "stt_language": "en",
 }
 
 SETTINGS_DEFAULTS: Dict[str, Any] = {
@@ -41,18 +49,23 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # Off by default: the desk is one conversation with your agent, like talking to an assistant.
     # On, it shows profiles, side chats, New chat and compaction.
     "conversations": False,
+    "accent": "amber",  # the small display's highlight colour
+    "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
+    "touch_calibration": None,  # six numbers from `lantern display --calibrate`
 }
 
 _CHOICES = {
     "text_size": ("compact", "comfortable", "large"),
     "theme": ("dark", "light", "auto"),
     "touch_keyboard": ("auto", "always"),
+    "accent": ("amber", "green", "blue", "white"),
 }
 _BOOLS = ("sounds", "read_aloud", "conversations")
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
 _SECONDS = ("dim_after_s", "off_after_s")
 _TIMES = ("quiet_start", "quiet_end")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to arecord -D, never a shell
 
 
 def home() -> Path:
@@ -79,9 +92,11 @@ def load(base: Optional[Path] = None) -> Dict[str, Any]:
     cfg = dict(DEFAULTS)
     raw = read_json((base or home()) / "config.json", {})
     if isinstance(raw, dict):
-        cfg.update({k: v for k, v in raw.items() if k in DEFAULTS})
+        cfg.update({k: v for k, v in raw.items() if k in DEFAULTS and isinstance(v, type(DEFAULTS[k]))})
     if not cfg.get("name"):
         cfg["name"] = default_name()
+    if not cfg.get("stt_model"):
+        cfg["stt_model"] = DEFAULTS["stt_model"]
     return cfg
 
 
@@ -89,8 +104,20 @@ def save(cfg: Dict[str, Any], base: Optional[Path] = None) -> Path:
     directory = base or home()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "config.json"
-    write_private(path, json.dumps({k: cfg.get(k, "") for k in DEFAULTS}, indent=2, sort_keys=True) + "\n")
+    write_private(path, json.dumps({k: cfg.get(k, DEFAULTS[k]) for k in DEFAULTS}, indent=2, sort_keys=True) + "\n")
     return path
+
+
+def key_path(base: Optional[Path] = None) -> Path:
+    return (base or home()) / "openrouter-key"
+
+
+def read_key(base: Optional[Path] = None) -> str:
+    """The OpenRouter key, or "" when there is none. Only the service and ``lantern stt-key`` call this."""
+    try:
+        return key_path(base).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def clean_settings(raw: Any) -> Dict[str, Any]:
@@ -118,6 +145,16 @@ def clean_settings(raw: Any) -> Dict[str, Any]:
     name = raw.get("default_profile")
     if isinstance(name, str) and 0 < len(name.strip()) <= 64:
         out["default_profile"] = name.strip()
+    if isinstance(raw.get("mic"), str) and _MIC_RE.match(raw["mic"]):
+        out["mic"] = raw["mic"]
+    if "touch_calibration" in raw:
+        matrix = raw["touch_calibration"]
+        if matrix is None:
+            out["touch_calibration"] = None
+        elif isinstance(matrix, list) and len(matrix) == 6 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= 1e6
+                for v in matrix):
+            out["touch_calibration"] = [float(v) for v in matrix]
     return out
 
 

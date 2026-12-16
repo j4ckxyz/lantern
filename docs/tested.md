@@ -52,7 +52,8 @@ Not yet run live:
 
 Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
 
-- The Python suite: 102 tests, about 28 s (29 of them for the small display, below). It covers:
+- The Python suite: 138 tests, 35 to 55 s (65 of them for the small display, its touch and voice
+  messages, below). It covers:
   - sign-in, refresh and the saved password;
   - every operation in `docs/local-api.md`;
   - re-sent chunks dropped, media served with Range, approvals limited to "once" and "deny";
@@ -127,6 +128,46 @@ the right size), into memory and into PNG pictures; there was no panel.
 - The `fbtft` and `ads7846` overlay parameters in `docs/small-display.md` were checked against
   the Raspberry Pi kernel's overlays README (`rpi-6.12.y`), not on a Pi.
 
+## Touch and voice on the small display, on a development machine (16 December 2026)
+
+Linux (x86_64), Python 3.12. No panel, touch layer, microphone or OpenRouter key: touches were
+raw input events written into a pipe, the microphone a stand-in that plays a recorded tone, and
+OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
+
+- **Touch reports:** `input_event` records parsed with `struct`, also when split across reads; a
+  touch starting after two steady readings and ending 60 ms after the pen lifts, with a flicker of
+  contact in between kept as one touch; light pressure ignored; the panel found by name in a
+  pretend `/sys/class/input`.
+- **Calibration:** three taps on a turned and mirrored layer give a matrix that maps any point
+  back to within a millionth of a pixel; taps in a line are refused. `Display.calibrate` read
+  three taps from the pipe and the matrix was saved through `settings.set`.
+- **What a touch means:** taps on either half turn pages; a hold of 250 ms records and letting go
+  sends; a tap or a swipe throws its audio away on the display; sliding away cancels; a tap while
+  transcribing cancels; the touch that wakes the screen does nothing else, nor does one in the
+  0.3 s after; a button answers only when pressed and released on it, not in the 0.3 s after it
+  appears.
+- **End to end with the service and the stand-in Hermes:** holding the display (touch through the
+  pipe) recorded, showed Listening, sent the audio as it came, and the transcript appeared as the
+  user's message, with Hermes's reply; a quick tap sent nothing anywhere; the display's Allow once
+  button answered an approval, and a press in its first 0.3 s did not.
+- **The service's voice operations:** the request to OpenRouter carries the model, `language`,
+  `data_collection: "deny"`, the provider order and a valid 16 kHz mono WAV with the silence
+  trimmed; a second message reuses the kept-alive connection; refused without a key, while Hermes
+  answers, and for oversized parts; cancelling while listening or transcribing sends nothing to
+  Hermes; silence gives "I didn't catch that." without calling OpenRouter; a slow answer gives up
+  with a plain message; a refused key and an unreachable OpenRouter say so; `voice.check` sends a
+  fresh `hello` once a key is saved. **The key appeared in no event, result or log line, and
+  neither did the transcript**, with every logger at DEBUG.
+- **The key on the command line:** `lantern stt-key` reads standard input, writes the file at mode
+  0600, prints nothing of the key, refuses the key as an argument, and `--clear` removes it.
+- **The microphone:** the USB card found from a copy of a Pi's `/proc/asound` (by its card name,
+  ahead of HDMI audio), the setting taking precedence; a missing `arecord` says what to install.
+  `arecord` itself was not run.
+- **The screens** (20 sample scenes, among them approval buttons, pressed, listening,
+  transcribing, a voice error and calibration) at every size and theme without errors; 320x240
+  and 240x320 looked at by eye at 2x in the dark and light themes.
+- ShellCheck on `install.sh`, `console.sh` and `lantern-admin`: clean.
+
 ## Not run yet
 
 - **Anything on the Raspberry Pi 4 or the Touch Display 2.** The installer, the units, the splash,
@@ -140,6 +181,16 @@ the right size), into memory and into PNG pictures; there was no panel.
 - **Anything of the small display on a Pi or on the panel.** Not run: the wiring, the `fbtft`
   overlay line and its `rotate` and `bgr`, which framebuffer the panel becomes, writing to it,
   the backlight going off (`FBIOBLANK`), `install.sh --small-display`, `lantern-display.service`
-  as the `kiosk` account with its sandboxing, `console.sh`, `lantern display` through the
-  `lantern` wrapper, the frame cost and memory on a Pi 4, the touch overlay, and a USB microphone
-  with `arecord`.
+  as the `kiosk` account with its sandboxing (now with `input` and `audio`, `char-input` and
+  `char-alsa`), `console.sh`, `lantern display` through the `lantern` wrapper, the frame cost and
+  memory on a Pi 4.
+- **Touch on the real panel.** Not run: the `ads7846` overlay line, whether the XPT2046 reports
+  pressure as expected with `pmax=255` and `xohms=80` (the pressure threshold and debounce are
+  guesses until then), `EVIOCGABS` on the device, `lantern display --calibrate` with a stylus,
+  how steady taps and holds are on a resistive layer, and the wrapper stopping and restarting the
+  display around calibration.
+- **Voice on the device.** Not run: the RILL USB microphone, `arecord` from the `kiosk` account
+  in the sandboxed unit, how long it takes to start (logged as "microphone open"), its levels at
+  arm's length, `lantern talk`, and **any call to the real OpenRouter**: no key was used, so the
+  default model and provider order are unmeasured, and the request has only been checked
+  against OpenRouter's documentation and a stand-in.

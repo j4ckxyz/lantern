@@ -98,15 +98,19 @@ To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+).
 ![The small display: a reply being written while Hermes searches the web](docs/images/small-display/working.png)
 
 Lantern also runs on a small panel wired to the Pi's pins, such as a 2.8-inch ILI9341 module
-(320x240). There is no browser: the conversation shows as text, drawn straight onto the panel,
-and you talk to Hermes over SSH with `lantern chat` for now. A USB microphone comes next.
+with a resistive touch layer (320x240). There is no browser: the conversation shows as text,
+drawn straight onto the panel. Tap to turn pages and to answer approvals, and with a USB
+microphone and an OpenRouter key, hold the screen to talk: what you say is sent to Hermes as
+your message. `lantern chat` over SSH works too.
 
 ```sh
 sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
-    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90
+    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90 \
+    --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
 ```
 
-[docs/small-display.md](docs/small-display.md) has the wiring, the driver line and what to check.
+[docs/small-display.md](docs/small-display.md) has the wiring, the driver lines, calibrating the
+touch layer, voice messages and what to check. None of it has run on a Pi yet.
 
 ## Developing on a Mac (or any computer)
 

@@ -5,9 +5,12 @@ tests. The clock is fixed, so the pictures come out the same every time."""
 from __future__ import annotations
 
 import time
-from typing import Callable, Dict, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, Tuple
 
 from .model import Model
+
+if TYPE_CHECKING:
+    from .painter import Painter
 
 NOW = 10_000.0  # a monotonic moment for the scene
 WALL = time.mktime((2026, 12, 15, 9, 41, 0, 0, 0, -1))  # 09:41 on Tuesday 15 December 2026, local time
@@ -34,13 +37,19 @@ PORT = ("Use `ss`, which comes with the system:\n\n"
         "The last column names the process and its PID. To stop it: `kill <pid>`.")
 
 
+CALIBRATION = [0.0, -0.0882, 340.0, 0.0662, 0.0, -14.0]  # a panel turned a quarter, as the Pi sees it
+
+
 def _model(state: str = "ready") -> Model:
+    """A desk with the usual hardware: a calibrated touch panel and a USB microphone."""
     model = Model()
     model.service = True
     model.service_since = NOW - 600
     model.state = state
     model.agent = "Hermes"
     model.activity_at = NOW
+    model.touch = model.mic = model.voice_available = True
+    model.settings["touch_calibration"] = list(CALIBRATION)
     return model
 
 
@@ -106,6 +115,43 @@ def _approval() -> Model:
     return model
 
 
+def _pressed() -> Model:
+    return _approval()  # with "Allow once" held down: see prepare()
+
+
+def _elsewhere() -> Model:
+    model = _approval()
+    model.touch = False  # a panel without touch: the approval waits for another device
+    return model
+
+
+def _page() -> Model:
+    return _long()  # its second page: see prepare()
+
+
+def _listening() -> Model:
+    model = _reply()
+    model.voice = {"id": "v1", "state": "listening", "since": NOW - 4.2, "level": 0.32}
+    return model
+
+
+def _transcribing() -> Model:
+    model = _reply()
+    model.voice = {"id": "v1", "state": "transcribing", "since": NOW - 0.4, "level": 0.0}
+    return model
+
+
+def _voice_error() -> Model:
+    model = _reply()
+    model.voice = {"id": "v1", "state": "error", "since": NOW - 1, "error": "Can't reach OpenRouter right now.",
+                   "until": NOW + 7}
+    return model
+
+
+def _calibrate() -> Model:
+    return _model()  # the crosshairs: see prepare()
+
+
 def _offline() -> Model:
     model = _reply()
     model.state = "offline"
@@ -145,13 +191,36 @@ def _empty() -> Model:
 
 
 SCENES: Dict[str, Callable[[], Model]] = {
-    "reply": _reply, "long": _long, "code": _code, "thinking": _thinking, "working": _working,
-    "media": _media, "approval": _approval, "offline": _offline, "setup": _setup, "pairing": _pairing,
-    "rest": _rest, "starting": _starting, "empty": _empty,
+    "reply": _reply, "long": _long, "page": _page, "code": _code, "thinking": _thinking, "working": _working,
+    "media": _media, "approval": _approval, "pressed": _pressed, "elsewhere": _elsewhere,
+    "listening": _listening, "transcribing": _transcribing, "voice-error": _voice_error,
+    "offline": _offline, "setup": _setup, "pairing": _pairing, "rest": _rest, "starting": _starting,
+    "empty": _empty, "calibrate": _calibrate,
 }
 NAMES = tuple(SCENES)
 
 
 def scene(name: str) -> Tuple[Model, float, float]:
     """``(model, now, wall)`` for a sample screen."""
-    return SCENES[name](), NOW, WALL
+    model = SCENES[name]()
+    if model.prompt is not None:
+        model.prompt_at = NOW - 5
+    return model, NOW, WALL
+
+
+def draw(name: str, painter: "Painter") -> Model:
+    """Draw a sample screen with ``painter``, as it would look on the desk."""
+    model, now, wall = scene(name)
+    if name == "calibrate":
+        from .touch import targets
+
+        point = targets(painter.width, painter.height)[1]
+        painter.calibration(point, "Tap the cross: 2 of 3", "Press the centre and hold.")
+        return model
+    if name == "page":
+        painter.paint(model, now - 1, wall)
+        painter.turn_page(1, now - 1)
+    if name == "pressed":
+        painter.pressed = "once"
+    painter.paint(model, now, wall)
+    return model

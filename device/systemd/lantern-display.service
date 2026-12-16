@@ -1,5 +1,5 @@
 [Unit]
-Description=Lantern: the small display (the conversation as text on a framebuffer panel)
+Description=Lantern: the small display (the conversation as text on a framebuffer panel, with touch and voice)
 After=lantern.service
 Wants=lantern.service
 # One screen at a time: this, or the touch screen's cage and Chromium.
@@ -7,10 +7,11 @@ Conflicts=lantern-kiosk.service
 
 [Service]
 Type=simple
-# The screen's account: it can draw, and read this boot's screen address, but not the sign-in.
+# The screen's account: it can draw, read the touch panel, record from the microphone while the
+# screen is held, and read this boot's screen address, but not the sign-in or the OpenRouter key.
 User=kiosk
 Group=kiosk
-SupplementaryGroups=video lantern
+SupplementaryGroups=video input audio lantern
 Environment=LANTERN_URL_FILE=/run/lantern/start-url
 EnvironmentFile=-/etc/default/lantern-display
 # When the panel is the text console's own framebuffer, keep the console from drawing over it.
@@ -20,13 +21,15 @@ ExecStopPost=+-/opt/lantern/current/device/console.sh restore
 Restart=always
 RestartSec=2
 
-# It needs the framebuffer and 127.0.0.1, nothing else.
+# It needs the framebuffer, the touch panel, the microphone and 127.0.0.1, nothing else.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 DevicePolicy=closed
 DeviceAllow=char-fb rw
+DeviceAllow=char-input r
+DeviceAllow=char-alsa rw
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

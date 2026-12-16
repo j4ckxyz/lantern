@@ -678,7 +678,9 @@ cd ui && npm install && npm run dev                              # Vite, proxied
 Asked for on 15 December 2026: Lantern on a small display attached to the Pi (2 GB, Raspberry Pi
 OS Lite 64-bit, headless, reached over SSH and Tailscale), with voice in through a USB microphone,
 text out on the screen, and audio out later. The panel is a **2.8-inch ILI9341 SPI module,
-240x320, sold by Fasizi**, used on its side at 320x240. Setup notes, wiring and the driver line:
+240x320, sold by Fasizi**, used on its side at 320x240. On 16 December 2026: it is the touch
+version (an XPT2046 resistive layer, with a stylus), the microphone is a RILL USB mini
+microphone, and there is no soldering and no keyboard. Setup notes, wiring and the driver lines:
 `docs/small-display.md`.
 
 | Area | Decision | Why |
@@ -686,37 +688,36 @@ text out on the screen, and audio out later. The panel is a **2.8-inch ILI9341 S
 | What draws | `lantern display`, a process of its own and one more client of the local API: the screen's WebSocket with this boot's token, as the `kiosk` account, or the Unix socket from a shell. It draws straight into the Linux framebuffer | No browser on 2 GB (Chromium is the largest cost in section 4.6). No protocol change, and the screen still holds no credential |
 | Dependencies | None new. Pixels are packed with the standard library (`array`, slices to turn the picture, `zlib` for PNG previews), and the framebuffer is found and described with `ioctl`s | Rule 8. Pillow, pygame, SDL or LVGL would each be a native dependency for a screen that only shows text |
 | Font | Terminus (SIL OFL 1.1): the bitmap PSF files Debian's console uses, bundled unchanged, 68 KB for regular and bold from 6x12 to 16x32 | Crisp at 320x240, where anti-aliased fonts blur. It covers Latin, Greek, Cyrillic, box drawing and the common symbols |
-| Layout | The largest size that gives at least 28 columns and 9 lines: 10x20 at 320x240 (30 by 9), with the header and status line in 8x16. The text size setting moves it a step. It lays out from 128x64 to 800x480, either way round | Readable at arm's length on a 2.8-inch panel |
-| What it shows | The latest exchange (your message, then the reply), Markdown laid out for a character grid, and the newest lines while a reply is written. Long replies turn their own pages. A status line, the setup, sign-in and phone-pairing steps, a clock when resting, then off, with quiet hours | There is no input on the device yet, so nothing may need scrolling |
-| Approvals | Shown, not answered: "Can't answer from this display yet" | Rule 4 still holds; answering needs an input (touch or a button) |
+| Layout | The largest size that gives at least 28 columns and 9 lines: 10x20 at 320x240 (30 by 10), with one slim top bar in 8x16: the status on the left, the time on the right. No rules; spacing instead. The text size setting moves it a step. It lays out from 128x64 to 800x480, either way round | Readable at arm's length on a 2.8-inch panel, with as many lines as it can hold |
+| Colour | Neutral greys and one accent, amber by default, from a new `accent` setting (`amber`, `green`, `blue`, `white`). Warnings coral, errors red. The touch screen does not read `accent` yet | Blue and purple read as generic; one warm colour on true black suits the desk |
+| What it shows | The latest exchange (your message in two lines at most, then the reply), Markdown laid out for a character grid, and the newest lines while a reply is written. Long replies turn their own pages, ending between blocks or list items, or at least after a sentence, where they can, with a quiet scroll mark. The setup, sign-in and phone-pairing steps, a clock when resting, then off, with quiet hours | A reply on a 2.8-inch screen must be readable without touching it |
+| Touch | The XPT2046 through the kernel's `ads7846` driver, read from `/dev/input` with `struct` (no `evdev` package). A pressure threshold, two steady readings to start a touch and 60 ms up to end one. A three-point affine calibration (`lantern display --calibrate`), saved as the `touch_calibration` setting, takes care of rotation and mirroring. Tap right or left half: next or previous page; any touch pauses paging | Standard library only (rule 8); three points cover every way the layer can be mounted |
+| Approvals | Two buttons, Deny and Allow once, half the width and at least 56 px tall, with a pressed state. A press counts only if released on the same button, and not in the 0.3 s after the buttons appear or the screen wakes (the waking touch does nothing else) | Rule 4 still holds in the service; a wake tap must never approve anything |
 | Drawing cost | Only rows that changed are written, at most 12 frames a second; when nothing happens, one redraw a minute for the clock. On a laptop: 2 to 3.5 ms a frame at 320x240 and 17 MB resident (still to be measured on the Pi) | Kind to the CPU and the SPI bus |
 | Driver | The kernel's `fbtft` (`dtoverlay=fbtft,spi0-0,ili9341,...`), given to the installer with `--overlay`. `mipi-dbi-spi`, the newer driver, also makes a framebuffer and works the same way | One config.txt line and no compiled code; any panel with a framebuffer driver works |
 | Install | `install.sh --small-display`: no cage, Chromium, Plymouth, PipeWire or emoji fonts; `alsa-utils` for the microphone; `lantern-display.service` instead of the kiosk, booting to `multi-user.target` | The smallest system that does the job. Run again, it keeps the mode and the overlay lines |
 
-**Voice in (next; not built).** In order:
+**Voice in (decided and built 16 December 2026; not yet run on a Pi).**
 
-1. **Capture.** A USB microphone through ALSA, 16 kHz mono. `alsa-utils` is installed, so
-   `arecord` works today; reading the PCM device directly needs no new dependency either. The
-   `kiosk` account is already in the `audio` group, and `lantern` is not, so capture belongs
-   beside the display, which sends audio to the service over the local API.
-2. **When to listen.** Something has to start it: a button on a spare GPIO pin, a tap on the
-   panel's touch layer, or a wake word. A button is the simplest and the most private; a wake
-   word means always listening and a model in memory. To decide.
-3. **Transcription.** Hermes's own apps take voice input, so first read the Hermes source for
-   how (rule 1: only `dashboard.py` speaks Hermes, and only with the contract read). If Hermes
-   transcribes, the service gains one call. If not, local transcription (whisper.cpp's tiny or
-   base model) is a native dependency on a 2 GB Pi and needs its case made here first.
-4. **Protocol.** New operations in `docs/local-api.md` first (rule 5): sending audio, and
-   events for listening and the transcript. The display then shows "Listening" in the status
-   line and the transcript as your message.
+| Area | Decision | Why |
+|---|---|---|
+| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most | The panel has touch, so no button or wake word is needed; nothing listens unless the screen is held |
+| Capture | Beside the display (the `kiosk` account is in `audio`), with `arecord` at 16 kHz mono S16_LE, started on touch-down so the first word is not clipped, and stopped on release. The first USB card is found in `/proc/asound`; the `mic` setting or `LANTERN_DISPLAY_MIC` overrides it | No new dependency; the device is only open while the screen is held |
+| Hand-off | New operations `voice.start`, `voice.audio`, `voice.end`, `voice.cancel` and `voice.check`, and a `voice` event (`docs/local-api.md`). Audio goes to the service as it is recorded, about 100 ms at a time | Rule 5. The service is the only holder of credentials, so it makes the call |
+| Transcription | OpenRouter's `POST /api/v1/audio/transcriptions`, called by the service itself with a key only it can read. Hermes has no documented endpoint for it, and rule 1 rules out relying on an undocumented one. The transcript goes to Hermes through the same path as a typed message | A small HTTPS call instead of a local model on 2 GB |
+| Model | `openai/whisper-large-v3-turbo`, providers in the order Groq, DeepInfra, with fallbacks on; `language: "en"`. Changeable with `lantern stt-model`, kept in `config.json` so no local API client can change where recordings go | Turbo is Whisper Large v3 with a much smaller decoder, made for speed, and strong on English. OpenRouter serves it through Groq (hardware built for low latency), DeepInfra and Prime Intellect. Smaller models such as NVIDIA's Parakeet TDT 0.6B v3 (Prime Intellect, Together) may be quicker still and are worth trying. Not yet measured: OpenRouter's model list gives no latency for these endpoints, and no key was used in development. The service logs the timings of every message, to measure it on the Pi |
+| Latency | WAV with silence trimmed from both ends; one kept-alive HTTPS connection, opened as recording starts; the language given; a 15 s limit with a plain message | Most of the wait is the provider's; the rest is kept off the path |
+| Security | The key in `openrouter-key`, mode 0600, set with `lantern setup` or `lantern stt-key` (from the terminal or standard input, never an argument). Never sent to a screen, the pairing page or the local API; never logged, nor the audio or the words. Audio in memory only, dropped when the request ends. `data_collection: "deny"`. The OpenRouter address is not a setting | Hermes can reach email; voice must add as little as possible |
+| Lock | There is no lock yet. The lock planned in section 1 is a PIN on Settings only, with chat open, and voice only sends chat, so it gets round nothing. **If a lock that closes chat is ever built, `voice.start` must be refused while it is on**, and `settings.set` from the small display (its calibration) must follow the same rule as other settings | Voice must never be a way past the lock |
 
 **Audio out (later).** The service already streams Hermes's speech to screens as binary
 WebSocket frames (section 4.8). The display process ignores them today; on a desk without
 PipeWire it could play them through ALSA (`aplay`, or the PCM device directly).
 
 **Open questions.**
-- Replies written for a 30-by-9 screen: a `platform_hints` entry for the small display, like the
+- Replies written for a 30-by-10 screen: a `platform_hints` entry for the small display, like the
   desk's, would keep answers short.
-- The panel's touch layer (an XPT2046, driven as an ADS7846) could turn pages and answer
-  approvals ("once" or "deny" only).
-- Nothing here has run on a Pi or on the panel yet (`docs/tested.md`).
+- Which OpenRouter model and provider answer fastest from the desk's network: to be measured on
+  the Pi with `lantern talk` and the service's log.
+- Whether the RILL microphone needs its gain set (`alsamixer`) for speech at arm's length.
+- Nothing here has run on a Pi, on the panel or with a real OpenRouter key yet (`docs/tested.md`).

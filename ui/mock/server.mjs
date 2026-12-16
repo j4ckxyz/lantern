@@ -95,6 +95,7 @@ const SETTINGS = {
   brightness: 0.8, dim_after_s: 120, off_after_s: 600, quiet_start: '23:00', quiet_end: '07:00', touch_keyboard: 'auto',
   default_profile: 'default',
   conversations: false,
+  accent: 'amber', mic: '', touch_calibration: null,
 }
 
 const LONG = `## Setting up the desk display
@@ -223,7 +224,7 @@ wss.on('connection', (ws, req) => {
       account: world.state === 'ready' ? { username: 'ada', remembered: true } : null,
       profiles: world.state === 'setup' ? [] : world.profiles,
       view: world.state === 'setup' ? null : world.view,
-      turn: null, prompt: null, settings: world.settings, dev: true,
+      turn: null, prompt: null, settings: world.settings, dev: true, voice: { available: false, error: '' },
     })
 
   hello()
