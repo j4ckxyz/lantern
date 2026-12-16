@@ -276,7 +276,7 @@ def draw(name: str, painter: "Painter") -> Model:
             marks = [(x + dx, y + dy) for (x, y), (dx, dy) in zip(points, [(2, -1), (-1, 2), (1, 1)])]
             painter.calibration(None, "Tap anywhere to check", "Each tap leaves a mark. Done in 9 s.", marks, (3, 3))
         return model
-    if name in ("page", "approval-long"):
+    if name == "page":
         painter.paint(model, now - 1, wall)
         painter.turn_page(1, now - 1)
     if name == "pressed":

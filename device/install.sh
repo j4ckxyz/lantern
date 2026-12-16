@@ -345,7 +345,7 @@ main() {
   2. Reboot: sudo reboot. The small display says what to do next. Give the desk your Hermes
      address here: lantern setup hermes.<your-tailnet>.ts.net
      (or run lantern pair and do it from your phone). Then try: lantern send hello
-  3. With a touch panel: lantern display --calibrate, then tap the three crosses.
+  3. With a touch panel: lantern display --calibrate, then press the three targets.
   4. Voice messages (hold the screen and speak) need a USB microphone and an OpenRouter key:
      lantern stt-key, then paste the key when asked. Try it with: lantern talk
   5. Nothing on the panel? lantern display --list shows the framebuffers, touch panel and

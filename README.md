@@ -98,8 +98,9 @@ To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+).
 ![The small display: a reply being written while Hermes searches the web](docs/images/small-display/working.png)
 
 Lantern also runs on a small panel wired to the Pi's pins, such as a 2.8-inch ILI9341 module
-with a resistive touch layer (320x240). There is no browser: the conversation shows as text,
-drawn straight onto the panel. Tap to turn pages and to answer approvals, and with a USB
+with a resistive touch layer (320x240). There is no browser: the conversation is drawn straight
+onto the panel like a small app, your message in a bubble and the reply on a card, with a dock
+that says what a touch does. Tap to turn pages and to answer approvals, and with a USB
 microphone and an OpenRouter key, hold the screen to talk: what you say is sent to Hermes as
 your message. `lantern chat` over SSH works too.
 

@@ -168,6 +168,45 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   and 240x320 looked at by eye at 2x in the dark and light themes.
 - ShellCheck on `install.sh`, `console.sh` and `lantern-admin`: clean.
 
+## The small display's app layout, on a development machine (16 December 2026, later)
+
+Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, touch layer, microphone or OpenRouter
+key.
+
+- **Every sample screen** (27 scenes) drawn at 320x240, 240x320, 480x320, 800x480 and 128x64, in
+  the dark, light and mono themes, at compact, comfortable and large text: no errors, and **no
+  text cut off** anywhere (the tests now fail if any is, `Painter.overflow`). Looked at by eye at
+  2x: every scene at 320x240 dark; the main ones at 320x240 light and mono, at 240x320, compact
+  and large; and 800x480 and 128x64.
+- **Layout:** 10x20 replies, 30 columns and 9 lines on a full page at 320x240 between a 20 px
+  bar and a 22 px dock (compact: 38 by 11; portrait: 28 by 16); pages break between blocks,
+  never after a heading, and not a third empty to keep a heading with its text.
+- **Motion:** a page turn is three frames of about 190 rows, then nothing until the next page is
+  due; a new exchange rises for three frames; the working dots change 5 rows five times a
+  second; a still screen asks for no frame until the clock's minute.
+- **Cost:** 1.4 to 3 ms to draw a 320x240 frame in RGB565 (0.4 ms resting), 18 MB resident. A
+  Pi 4 will be slower; not yet measured there.
+- **End to end:** `lantern display --png` following `lantern run` and the stand-in Hermes over
+  the screen's WebSocket with the boot token: the last exchange, then a new message as a bubble,
+  the bubble of dots while Hermes worked, the tool in the dock, and the reply on its card. The
+  Python suite covers the rest against the service (a conversation, a hold sent as a voice
+  message, a quick tap sending nothing, the Allow once button, calibration saved).
+- **Behaviour:** the hold-to-talk pill lights as a finger lands and goes out at the hold; the
+  slide-to-cancel fraction follows the finger and back; a tap beside an approval's buttons turns
+  its pages without recording; the typing bubble, the "not calibrated" note with a conversation
+  on screen, the dock's offline countdown and elapsed time.
+- **Fixes from reviewing the touch and voice code** (each with a test): a lost service connection
+  no longer leaves Listening or Transcribing on screen; a voice message whose connection closes
+  says so instead of failing silently; two readings must now agree to start a touch; calibration
+  stops with a sentence if the touch device goes away.
+- **ShellCheck 0.12.0**, as CI installs it, on every device script: clean after the SC2337 fix
+  (CI installs the newest ShellCheck, which flagged three lines after the merge although earlier
+  runs here were clean). The installer's `config.txt` edit run twice on copies of Raspberry Pi
+  OS's files with the three new lines: one marked block, the lines kept on a run without
+  `--overlay`.
+- The Python suite: 151 tests, about 40 s. The UI (not changed here): Vitest 31, the build, and
+  Playwright 106, all passing.
+
 ## Not run yet
 
 - **Anything on the Raspberry Pi 4 or the Touch Display 2.** The installer, the units, the splash,
@@ -178,9 +217,13 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   place with the udev calibration matrix, and how the boot splash looks turned (it is a centred
   dot, so it should not matter).
 - A built release bundle installed from scratch.
-- **Anything of the small display on a Pi or on the panel.** Not run: the wiring, the `fbtft`
-  overlay line and its `rotate` and `bgr`, which framebuffer the panel becomes, writing to it,
-  the backlight going off (`FBIOBLANK`), `install.sh --small-display`, `lantern-display.service`
+- **Anything of the small display on a Pi or on the panel.** Not run: the wiring (RESET on GPIO
+  24, DC on GPIO 25) and the three touch links, the `fbtft` overlay line and its `rotate=270` and
+  `bgr`, which framebuffer the panel becomes, writing to it, how the cards, the amber bubble and
+  the 8x16 text look on the real ILI9341 at arm's length (its viewing angles flatten dark greys),
+  whether a page sliding in looks smooth over SPI, the backlight going off (`FBIOBLANK`: the
+  `fbtft` ILI9341 driver may not support blanking, in which case the off screen is black but
+  still lit), `install.sh --small-display`, `lantern-display.service`
   as the `kiosk` account with its sandboxing (now with `input` and `audio`, `char-input` and
   `char-alsa`), `console.sh`, `lantern display` through the `lantern` wrapper, the frame cost and
   memory on a Pi 4.

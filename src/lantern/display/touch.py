@@ -7,7 +7,7 @@ with nothing but ``struct``. A resistive panel is noisy, so:
 - a touch begins after two readings in a row that agree (within a few per cent of the panel's
   range), at their median, and ends only after the pen has been up for a moment, so a flicker of
   contact is not a second tap;
-- raw readings become pixels through a calibration (three taps on crosshairs, saved in the
+- raw readings become pixels through a calibration (three taps on targets, saved in the
   settings), which also takes care of the panel being turned or mirrored.
 """
 
@@ -121,7 +121,7 @@ def stretch(x_range: Tuple[int, int], y_range: Tuple[int, int], width: int, heig
 
 
 def targets(width: int, height: int) -> List[Tuple[int, int]]:
-    """Where the three calibration crosshairs go: far apart, and not in a line."""
+    """Where the three calibration targets go: far apart, and not in a line."""
     return [(width * 15 // 100, height * 20 // 100), (width * 85 // 100, height * 50 // 100),
             (width * 35 // 100, height * 85 // 100)]
 

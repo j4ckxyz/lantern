@@ -498,13 +498,13 @@ class Painter:
         top = y + (font.height - size) // 2
         lit = int(now * 5) % 3
         x = lay.gutter + 2
-        if turn.get("text") or turn.get("tools") or turn.get("status"):  # thinking has its own dots
+        if turn.get("text"):  # before the reply starts, its bubble of dots is the one that moves
             for n in range(3):
                 c.disc(x + n * (size + 3), top, size, t.accent if n == lit else t.accent_dim, t.bg)
             x += 3 * (size + 3) + font.width // 2
         started = turn.get("started")
         seconds = ""
-        if isinstance(started, (int, float)) and started > 0 and wall >= started:
+        if isinstance(started, (int, float)) and started > 0 and wall - started >= 2:
             seconds = f"{int(wall - started)} s"
             self._text(right - len(seconds) * font.width, y, seconds, font, t.text3, t.bg, right=right)
         room = max(0, (right - x) // font.width - (len(seconds) + 1 if seconds else 0))

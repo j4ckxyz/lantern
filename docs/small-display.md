@@ -2,11 +2,12 @@
 
 Lantern can run on a small SPI panel wired to the Pi's pins, instead of the Touch Display 2. The
 first one is a **2.8-inch ILI9341 module with a resistive touch layer (XPT2046) and a stylus,
-240x320, sold by Fasizi**, used on its side at 320x240. The desk shows the conversation on it as
-text. Tap to turn pages, answer Hermes's approvals with two big buttons, and **hold the screen to
-talk**: with a USB microphone and an OpenRouter key, what you say is sent to Hermes as your
-message ([Voice messages](#voice-messages)). There is no browser, so it suits a 2 GB Pi with
-room to spare. No keyboard is needed, but touch on this board needs three short solder links
+240x320, sold by Fasizi**, used on its side at 320x240. The desk shows the conversation on it
+like a small app: your message in a bubble, Hermes's reply on a card, a bar along the top and a
+dock along the bottom. Tap to turn pages, answer Hermes's approvals with two big buttons, and
+**hold the screen to talk**: with a USB microphone and an OpenRouter key, what you say is sent to
+Hermes as your message ([Voice messages](#voice-messages)). There is no browser, so it suits a
+2 GB Pi with room to spare. No keyboard is needed, but touch on this board needs three short solder links
 ([Touch needs three links](#touch-needs-three-links)); without them the panel shows the
 conversation and nothing more.
 
@@ -22,44 +23,67 @@ conversation and nothing more.
 
 | | | |
 |---|---|---|
-| ![A reply](images/small-display/reply.png) | ![A reply being written, with the tool Hermes is running](images/small-display/working.png) | ![A long reply, its first page](images/small-display/long.png) |
-| A reply, under what you asked | Hermes at work: the tool it is running, in the top bar | A long reply turns its own pages; the mark on the right shows how far through it is |
-| ![An approval with two buttons](images/small-display/approval.png) | ![Holding the screen to talk](images/small-display/listening.png) | ![Turning speech into text](images/small-display/transcribing.png) |
-| An approval: Deny or Allow once | Holding the screen: listening, with the level and the seconds | Let go: the words come back and are sent as your message |
-| ![Setting up](images/small-display/setup.png) | ![Setting up from a phone](images/small-display/pairing.png) | ![Resting on the clock](images/small-display/rest.png) |
-| Before setup: what to type over SSH | `lantern pair`: the address and code for your phone | Resting: the clock, then off |
+| ![A reply](images/small-display/reply.png) | ![A reply being written, with the tool Hermes is running](images/small-display/working.png) | ![A long reply, its second page](images/small-display/page.png) |
+| Your message in a bubble, the reply on a card. The dock says what a hold does | Hermes at work: the tool it is running, in the dock | A long reply turns its own pages; arrows at the edge and dots in the dock say where you are |
+| ![An approval with two buttons](images/small-display/approval.png) | ![Holding the screen to talk](images/small-display/listening.png) | ![Sliding away to cancel](images/small-display/sliding.png) |
+| An approval: Deny or Allow once | Holding the screen: the microphone swells with your voice, the seconds, the sound so far | Sliding away: the track fills, and past it the recording is thrown away |
+| ![Turning speech into text](images/small-display/transcribing.png) | ![Before any conversation, with touch not yet calibrated](images/small-display/uncalibrated.png) | ![Resting on the clock](images/small-display/rest.png) |
+| Let go: the words come back and are sent as your message | First boot: what to do, and how to calibrate touch | Resting: the clock, then off |
 
-These are real output at the panel's size (`make display-shots` draws them, and a few more).
+More in [images/small-display](images/small-display): thinking, media, setup, pairing,
+calibrating, offline, a voice error, and the light theme and portrait. These are real output at
+the panel's size (`make display-shots` draws them).
 
-- **One slim bar along the top:** what is happening on the left (Thinking, Writing, Searching the
-  web, Offline, Hold to talk) after a dot that is amber when the desk is connected and coral
-  when it is not; the time on the right. No rules, just space, so the conversation gets ten lines.
-- **The latest exchange:** your last message (two lines at most, a little dimmer, with an amber
-  bar beside it) and Hermes's reply below it. While a reply is being written, the newest lines
-  stay in view.
+- **The bar along the top:** a dot that is the accent colour when the desk is connected
+  (breathing while it connects) and coral when it is not; who you are talking to; a short word
+  for what is happening (Ready, Thinking, Writing, Working, Asking, Listening, Offline); and the
+  time.
+- **The conversation:** your last message in a tinted bubble on the right (two lines at most,
+  a little smaller), Hermes's reply below it on a full-width card. Markdown is laid out for a
+  character grid: headings in the accent colour, lists with hanging indents and coloured bullets,
+  code on a darker band, a bar beside quotes, tables row by row, and a small picture beside
+  anything the agent sent that this screen cannot show (open it on your phone). While Hermes
+  thinks, a bubble of three dots waits for the reply; while it writes, the newest lines stay in
+  view.
+- **The dock along the bottom** says what a touch does now: **Hold to talk** on a pill that lights
+  the moment a finger lands; what Hermes is doing and for how long while it works; while you
+  talk, "Let go to send" and a track that fills as you slide away to cancel; "Tap to cancel"
+  while the words come back; or why voice is off (no microphone, or no OpenRouter key yet).
 - **Long replies page themselves:** each page stays up long enough to read (3 seconds and a third
   of a second a word, between 6 and 45 seconds), and the last page stays. Pages end between
   paragraphs or list items where they can, or at least after a sentence, and a heading always
-  starts a page with its text.
+  starts a page with its text. An arrow at the card's edge says there is another page that way,
+  and dots in the dock say which page this is. A page slides in, and a new message rises into
+  place, over a quarter of a second; otherwise nothing moves.
 - **Touch:** tap the right half of the screen for the next page, the left half for the one
   before. Any touch stops the pages turning by themselves until the next reply.
-- **Approvals:** two buttons along the bottom, Deny and Allow once, each half the width and at
-  least 56 pixels tall, lit while pressed. They count only if you lift your finger or stylus on
-  the same button, and not until 0.3 seconds after they appear. Allow once and Deny are the only
-  answers, and the service enforces that, whatever a screen sends. Without touch, the bar says
+- **Approvals:** two buttons in place of the dock, Deny (with a cross) and Allow once (with a
+  tick), each half the width and at least 56 pixels tall, outlined while pressed. They count only
+  if you lift your finger or stylus on the same button, and not until 0.3 seconds after they
+  appear (they show dimmed until then). A tap elsewhere on an approval turns its pages, so a long
+  command can be read in full first; it never records. Allow once and Deny are the only
+  answers, and the service enforces that, whatever a screen sends. Without touch, the dock says
   "Answer this on another device".
+- **Not calibrated yet:** until `lantern display --calibrate` has run, a note above the
+  conversation says so, with the command.
 - **Resting:** after two minutes with nothing new, it shows a large clock; after ten, the panel
   goes off. Between 23:00 and 07:00 it goes off at two minutes instead of resting. A new message
   or a touch wakes it, and **the touch that wakes it does nothing else**: touches are ignored for
   0.3 seconds after waking, so a tap on a dark screen can never answer an approval. These are
   the desk's own settings (`dim_after_s`, `off_after_s`, `quiet_start`, `quiet_end` in
   `/var/lib/lantern/settings.json`).
-- **Colour:** neutral greys with one accent, amber by default. The desk's `accent` setting
-  changes it (`amber`, `green`, `blue` or `white`); warnings stay coral and errors red.
-- Text uses Terminus, a bitmap font made for screens like this, sized to fit: about 30 columns
-  by 10 lines at 320x240, with Markdown (headings, lists, code, tables, quotes) laid out for it.
-  Emoji are left out; other characters the font lacks become their plain letter (é stays é, but
-  a letter with an unusual accent loses it) or, failing that, `?`.
+- **Colour:** true black with cards a step lighter, neutral greys and one accent, amber by
+  default. The desk's `accent` setting changes it (`amber`, `green`, `blue` or `white`); warnings
+  stay coral and errors red. `light` is a light grey screen with white cards; `mono`, for a
+  one-colour panel, draws outlines instead of fills.
+- Text uses Terminus, a bitmap font made for screens like this: 10x20 for replies (30 columns,
+  9 lines on a full page at 320x240), 8x16 for your message, the bars and the dock. Compact
+  text is 8x16 throughout (38 columns by 11 lines); large is 12x24. Emoji are left out; other
+  characters the font lacks become their plain letter (é stays é, but a letter with an unusual
+  accent loses it) or, failing that, `?`.
+- **Cost:** only the rows that changed are written to the panel, at most twelve frames a second
+  and only while something moves (the working dots change a few rows five times a second; a
+  page turn is three frames). Otherwise the screen is redrawn once a minute, for the clock.
 
 ## The panel
 
@@ -96,8 +120,9 @@ Power the Pi off before wiring.
 
 - **VCC:** 3.3 V works. These boards usually carry their own regulator and also take 5 V (pin 2)
   on VCC; the other pins stay at 3.3 V logic either way, so never wire a signal pin to 5 V.
-- **LED** is the backlight. On GPIO 18 the driver can switch it, so the panel goes properly dark
-  when the desk is off. Most of these boards switch the backlight through a transistor, which a
+- **LED** is the backlight. On GPIO 18 the driver can switch it, so the panel can go properly
+  dark when the desk is off (whether `fbtft` turns it off when Lantern blanks the screen is still
+  to be checked on a Pi; if not, the screen is black but lit). Most of these boards switch the backlight through a transistor, which a
   GPIO pin can drive; if yours has none, wire LED to 3.3 V instead and leave `led_pin` out below
   (the screen then shows black, backlit, when off).
 - Keep the jumper wires short. Long or loose wires show up as speckles or a white screen; lower
@@ -219,7 +244,7 @@ readings close together, and ends only once the stylus has been off the glass fo
    sign in when it asks. It then asks for an OpenRouter key for voice messages, which you can
    skip and give later with `lantern stt-key`. Or run `lantern pair` and do it from your phone:
    the address and code appear on the panel.
-6. Calibrate the touch layer: `lantern display --calibrate`, then press the three crosses.
+6. Calibrate the touch layer: `lantern display --calibrate`, then press the three targets.
 7. Hold the screen, say something, and let go. Or over SSH: `lantern chat`, or
    `lantern send "What's on today?"`. The reply appears on the panel as it is written.
 
@@ -266,7 +291,7 @@ turns:
 
 ```sh
 sudo systemctl stop lantern-display
-lantern display --demo reply       # or long, page, working, approval, listening, transcribing, setup, pairing, rest
+lantern display --demo reply       # or long, page, working, approval, listening, sliding, setup, rest, calibrate
 sudo systemctl start lantern-display
 ```
 
@@ -334,12 +359,14 @@ how long Hermes took to start answering, and the answer.
 
 ### Using it
 
-- **Hold** anywhere on the conversation for a quarter of a second: the screen says Listening,
-  with a level meter and the seconds so far. A shorter tap turns the page instead, and its audio
-  never leaves the display.
+- **Hold** anywhere on the conversation: the dock's pill lights at once, and after a quarter of a
+  second the screen says Listening, with a microphone that swells with your voice, the seconds
+  so far and the sound as a waveform. A shorter tap turns the page instead, and its audio never
+  leaves the display.
 - **Let go** to send. The screen says Transcribing, then your words appear as your message.
-- **Slide away** (across most of the screen) while holding to throw the recording away, or **tap**
-  while it is transcribing to cancel. Nothing is sent to Hermes.
+- **Slide away** while holding to throw the recording away: the dock fills as you slide, and at
+  four tenths of the screen's width the recording is gone. Slide back before that to keep it.
+  **Tap** while it is transcribing to cancel. Nothing is sent to Hermes.
 - A minute is the most; at a minute it sends what it has.
 - Voice is off while Hermes is answering, during an approval, before setup, and while the desk is
   offline. A missing microphone, a missing key, an unreachable OpenRouter or a slow answer each

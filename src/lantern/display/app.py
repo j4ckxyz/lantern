@@ -440,7 +440,7 @@ class Display:
 
     async def calibrate(self, fd: int, pressure: Optional[Tuple[int, int]], check_s: float = 15.0,
                         ranges: Tuple[Optional[Tuple[int, int]], Optional[Tuple[int, int]]] = (None, None)) -> touch.Matrix:
-        """Three crosshairs to tap; then the taps land as marks, to check. Returns the matrix."""
+        """Three targets to press; then the taps land as marks, to check. Returns the matrix."""
         reader = touch.Reader(pressure, *ranges)
         touches: "asyncio.Queue[Tuple[str, int, int]]" = asyncio.Queue()
         loop = asyncio.get_running_loop()
