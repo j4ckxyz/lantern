@@ -1,43 +1,61 @@
 # The small display
 
 Lantern can run on a small SPI panel wired to the Pi's pins, instead of the Touch Display 2. The
-first one is a **2.8-inch ILI9341 module, 240x320, sold by Fasizi**, used on its side at 320x240.
-The desk shows the conversation on it as text. For now you talk to Hermes over SSH; a USB
-microphone is the next step (see [Voice, next](#voice-next)). There is no browser, so it suits a
-2 GB Pi with room to spare.
+first one is a **2.8-inch ILI9341 module with a resistive touch layer (XPT2046) and a stylus,
+240x320, sold by Fasizi**, used on its side at 320x240. The desk shows the conversation on it as
+text. Tap to turn pages, answer Hermes's approvals with two big buttons, and **hold the screen to
+talk**: with a USB microphone and an OpenRouter key, what you say is sent to Hermes as your
+message ([Voice messages](#voice-messages)). There is no browser, so it suits a 2 GB Pi with
+room to spare. No soldering and no keyboard are needed.
 
 > **Not run on a Pi yet.** Everything below was written from the panel's listing, the Raspberry Pi
-> kernel's overlay documentation and the code. The drawing itself is tested on a development
-> machine against a pretend framebuffer, but no panel has been wired up and no Pi has run the
-> installer in this mode. [tested.md](tested.md) has the details. Expect to adjust the wiring
-> notes once it has been done.
+> kernel's overlay documentation, OpenRouter's documentation and the code. Drawing, touch
+> handling and voice messages are tested on a development machine against a pretend
+> framebuffer, a pretend touch panel, a pretend microphone and a stand-in OpenRouter, but no
+> panel has been wired up, no microphone recorded, and no Pi has run the installer in this mode.
+> [tested.md](tested.md) has the details. Expect to adjust the wiring and touch notes once it has
+> been done.
 
 ## What it shows
 
 | | | |
 |---|---|---|
-| ![A reply](images/small-display/reply.png) | ![A reply being written, with the tool Hermes is running](images/small-display/working.png) | ![A long reply, page 1 of 3](images/small-display/long.png) |
-| A reply, under what was asked | Hermes at work: the tool it is running, at the bottom | A long reply turns its own pages (1/3) |
+| ![A reply](images/small-display/reply.png) | ![A reply being written, with the tool Hermes is running](images/small-display/working.png) | ![A long reply, its first page](images/small-display/long.png) |
+| A reply, under what you asked | Hermes at work: the tool it is running, in the top bar | A long reply turns its own pages; the mark on the right shows how far through it is |
+| ![An approval with two buttons](images/small-display/approval.png) | ![Holding the screen to talk](images/small-display/listening.png) | ![Turning speech into text](images/small-display/transcribing.png) |
+| An approval: Deny or Allow once | Holding the screen: listening, with the level and the seconds | Let go: the words come back and are sent as your message |
 | ![Setting up](images/small-display/setup.png) | ![Setting up from a phone](images/small-display/pairing.png) | ![Resting on the clock](images/small-display/rest.png) |
 | Before setup: what to type over SSH | `lantern pair`: the address and code for your phone | Resting: the clock, then off |
 
-These are real output at the panel's size (`make display-shots` draws them).
+These are real output at the panel's size (`make display-shots` draws them, and a few more).
 
-- **The latest exchange:** your last message (up to three lines) and Hermes's reply below it.
-  While a reply is being written, the newest lines stay in view.
+- **One slim bar along the top:** what is happening on the left (Thinking, Writing, Searching the
+  web, Offline, Hold to talk) after a dot that is amber when the desk is connected and coral
+  when it is not; the time on the right. No rules, just space, so the conversation gets ten lines.
+- **The latest exchange:** your last message (two lines at most, a little dimmer, with an amber
+  bar beside it) and Hermes's reply below it. While a reply is being written, the newest lines
+  stay in view.
 - **Long replies page themselves:** each page stays up long enough to read (3 seconds and a third
-  of a second a word, between 6 and 45 seconds), with `2/4` in the corner, and the last page
-  stays.
-- **The status line** says what Hermes is doing: thinking, writing, running a tool, offline and
-  retrying, waiting for setup.
+  of a second a word, between 6 and 45 seconds), and the last page stays. Pages end between
+  paragraphs or list items where they can, or at least after a sentence, and a heading always
+  starts a page with its text.
+- **Touch:** tap the right half of the screen for the next page, the left half for the one
+  before. Any touch stops the pages turning by themselves until the next reply.
+- **Approvals:** two buttons along the bottom, Deny and Allow once, each half the width and at
+  least 56 pixels tall, lit while pressed. They count only if you lift your finger or stylus on
+  the same button, and not until 0.3 seconds after they appear. Allow once and Deny are the only
+  answers, and the service enforces that, whatever a screen sends. Without touch, the bar says
+  "Answer this on another device".
 - **Resting:** after two minutes with nothing new, it shows a large clock; after ten, the panel
   goes off. Between 23:00 and 07:00 it goes off at two minutes instead of resting. A new message
-  wakes it. These are the desk's own settings (`dim_after_s`, `off_after_s`, `quiet_start`,
-  `quiet_end` in `/var/lib/lantern/settings.json`).
-- **Approvals and questions** from the agent are shown, but cannot be answered from this display
-  or from the `lantern` command yet.
+  or a touch wakes it, and **the touch that wakes it does nothing else**: touches are ignored for
+  0.3 seconds after waking, so a tap on a dark screen can never answer an approval. These are
+  the desk's own settings (`dim_after_s`, `off_after_s`, `quiet_start`, `quiet_end` in
+  `/var/lib/lantern/settings.json`).
+- **Colour:** neutral greys with one accent, amber by default. The desk's `accent` setting
+  changes it (`amber`, `green`, `blue` or `white`); warnings stay coral and errors red.
 - Text uses Terminus, a bitmap font made for screens like this, sized to fit: about 30 columns
-  by 9 lines at 320x240, with Markdown (headings, lists, code, tables, quotes) laid out for it.
+  by 10 lines at 320x240, with Markdown (headings, lists, code, tables, quotes) laid out for it.
   Emoji are left out; other characters the font lacks become their plain letter (é stays é, but
   a letter with an unusual accent loses it) or, failing that, `?`.
 
@@ -75,7 +93,7 @@ the Pi off before wiring.
 - Keep the jumper wires short. Long or loose wires show up as speckles or a white screen; lower
   the SPI speed (below) if you see them.
 
-The touch layer is optional, and Lantern does not use it yet (see [Touch](#touch-optional)):
+The touch layer shares the SPI bus, with its own chip select and an interrupt pin:
 
 | Module pin | Pi | Header pin |
 |---|---|---|
@@ -100,8 +118,8 @@ output's `/dev/fb0` (or `/dev/fb0` on its own), named `fb_ili9341`.
 - **`rotate`** turns the panel, counter-clockwise: 90 or 270 is landscape (320x240), one for each
   way up; 0 or 180 is portrait (240x320), which Lantern also lays out for. Try 90; if the
   picture is upside down for the way the panel stands, use 270.
-- **`bgr`**: these modules usually store blue first. If colours look wrong (Lantern's blue state
-  light shows orange), take `bgr` out.
+- **`bgr`**: these modules usually store blue first. If colours look wrong (Lantern's amber shows
+  as blue), take `bgr` out.
 - **`speed`**: the SPI clock, 32 MHz unless you say otherwise. A full screen is 150 KB, so that is
   about 25 frames a second, more than text needs. If the picture is speckled or stays white, add
   `speed=16000000`.
@@ -114,38 +132,60 @@ the `mipi-dbi-spi` overlay, which needs an initialisation file for the panel in
 `/lib/firmware`; Lantern draws on either, since both make a framebuffer, but only `fbtft` is
 described here.
 
-### Touch (optional)
+### Touch
 
-To have the touch layer working for later, add a second line:
+A second line loads the kernel's `ads7846` driver for the touch layer, on chip select 1 with its
+interrupt on GPIO 17:
 
 ```
 dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
 ```
 
-It appears as an input device (`evtest` shows it). Turned panels usually also need `swapxy`,
-`invx` or `invy` before touch lines up with the picture. Lantern's small display does not read
-touch yet; tapping to turn pages and to answer approvals is the obvious use.
+It appears as an input device named `ADS7846 Touchscreen` (`lantern display --list` shows it).
+Lantern reads it straight from `/dev/input` with the standard library, and finds it by itself;
+`LANTERN_DISPLAY_TOUCH` (below) can name it or turn touch off.
+
+**Calibrate it once**, with the stylus:
+
+```sh
+lantern display --calibrate
+```
+
+The display pauses, shows three crosses one after another, and you press and hold the centre of
+each. Then, for 15 seconds, each tap leaves a mark where the desk thinks it landed, to check.
+The result is saved in the desk's settings (`touch_calibration`), and the display starts again.
+It works out which way round the touch layer is, so there is no need for the driver's `swapxy`,
+`invx` or `invy`; run it again if you change `rotate=`. Until it is done, the display assumes the
+touch layer lines up with the picture, which on a turned panel it usually does not, and says
+"Touch isn't calibrated yet".
+
+A resistive panel is noisy, so a touch counts only with enough pressure, starts after two steady
+readings, and ends only once the stylus has been off the glass for 60 ms.
 
 ## Installing
 
 1. Flash Raspberry Pi OS Lite (64-bit) and set Wi-Fi, a user and your SSH key in Raspberry Pi
    Imager, as for the Touch Display 2 (the [README](../README.md#set-it-up) has the rest).
 2. Wire the panel as above, with the Pi off.
-3. Copy a release bundle to the Pi and install with `--small-display`, giving the driver line
-   (and the touch line, if you want it) with `--overlay`:
+3. Plug the USB microphone into one of the Pi's USB ports.
+4. Copy a release bundle to the Pi and install with `--small-display`, giving the driver line
+   and the touch line with `--overlay`, one each:
 
    ```sh
    sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
-       --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90
+       --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90 \
+       --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
    sudo tailscale up --ssh
    sudo reboot
    ```
 
-4. Give the desk your Hermes address over SSH: `lantern setup hermes.<your-tailnet>.ts.net`, and
-   sign in when it asks. Or run `lantern pair` and do it from your phone: the address and code
-   appear on the panel.
-5. Talk to it: `lantern chat` (or `lantern send "What's on today?"`). The reply appears on the
-   panel as it is written.
+5. Give the desk your Hermes address over SSH: `lantern setup hermes.<your-tailnet>.ts.net`, and
+   sign in when it asks. It then asks for an OpenRouter key for voice messages, which you can
+   skip and give later with `lantern stt-key`. Or run `lantern pair` and do it from your phone:
+   the address and code appear on the panel.
+6. Calibrate the touch layer: `lantern display --calibrate`, then press the three crosses.
+7. Hold the screen, say something, and let go. Or over SSH: `lantern chat`, or
+   `lantern send "What's on today?"`. The reply appears on the panel as it is written.
 
 What `--small-display` changes from the Touch Display 2 install:
 
@@ -155,8 +195,9 @@ What `--small-display` changes from the Touch Display 2 install:
   2's. Run the installer again without `--overlay` and it keeps them; with `--overlay`, the new
   lines replace them.
 - **cmdline.txt** gets the same quiet boot, without the splash.
-- **`lantern-display.service`** runs instead of the kiosk, as the same `kiosk` account: it can draw
-  and read this boot's screen address, but not the sign-in. The machine boots without a
+- **`lantern-display.service`** runs instead of the kiosk, as the same `kiosk` account: it can draw,
+  read the touch panel, record from the microphone while the screen is held, and read this boot's
+  screen address, but not the sign-in or the OpenRouter key. The machine boots without a
   graphical session (`multi-user.target`), and as before there is no console login on a screen.
 - **`/etc/default/lantern-display`** holds the display's own settings (below).
 - Running the installer again keeps the small display. `--touch-display` goes back to the Touch
@@ -171,13 +212,15 @@ What `--small-display` changes from the Touch Display 2 install:
 | `LANTERN_DISPLAY_FB` | Which framebuffer: a driver's name such as `fb_ili9341` (steady across boots, where `/dev/fb` numbers can swap), or a device such as `/dev/fb1`. Empty: found by itself, a small panel's own before the HDMI output's |
 | `LANTERN_DISPLAY_ROTATE` | Turns the picture clockwise in software: 0, 90, 180 or 270. Prefer the driver's `rotate=`, which turns touch too. `install.sh --small-display --rotate 90` sets it |
 | `LANTERN_DISPLAY_THEME` | `dark` (true black, for the panel's black glass), `light`, or `mono` for a one-colour panel. Empty: the desk's theme |
-| `LANTERN_DISPLAY_TEXT_SIZE` | `compact` (about 38 columns by 12 lines at 320x240), `comfortable` (30 by 9) or `large`. Empty: the desk's text size |
+| `LANTERN_DISPLAY_TEXT_SIZE` | `compact` (about 38 columns by 13 lines at 320x240), `comfortable` (30 by 10) or `large`. Empty: the desk's text size |
+| `LANTERN_DISPLAY_TOUCH` | The touch panel: a device such as `/dev/input/event0`, a name such as `ADS7846 Touchscreen`, or `off`. Empty: found by itself |
+| `LANTERN_DISPLAY_MIC` | The microphone, as an ALSA device such as `plughw:CARD=Device,DEV=0` (`arecord -L` lists them). Empty: the desk's `mic` setting, else the first USB microphone |
 
 ## Checking it
 
 ```sh
 cat /proc/fb                       # the framebuffers: "1 fb_ili9341" is the panel
-lantern display --list             # the same, and which one the display draws on
+lantern display --list             # the same, which one it draws on, the touch panel and microphone
 dmesg | grep -i -E 'fbtft|ili9341' # the driver starting, or why it did not
 systemctl status lantern-display   # the display itself; journalctl -u lantern-display -b for its log
 ```
@@ -187,7 +230,7 @@ turns:
 
 ```sh
 sudo systemctl stop lantern-display
-lantern display --demo reply       # or long, code, working, approval, offline, setup, pairing, rest
+lantern display --demo reply       # or long, page, working, approval, listening, transcribing, setup, pairing, rest
 sudo systemctl start lantern-display
 ```
 
@@ -208,21 +251,97 @@ needed.
 | The display draws on the HDMI monitor | Set `LANTERN_DISPLAY_FB=fb_ili9341` |
 | The console's text shows on the panel | Only happens when the panel is `/dev/fb0`. `lantern-display.service` takes the console off it (`device/console.sh`); check that the service is running |
 | "Starting Lantern", then "Lantern isn't running" | The service is down: `systemctl status lantern` |
-| "Waiting for a Hermes address" | Run `lantern setup <address>` |
+| "Waiting for an address" | Run `lantern setup <address>` |
+| Taps land in the wrong place, or turn the wrong page | `lantern display --calibrate` |
+| Touch does nothing | `lantern display --list` should show the touch panel; if not, check the `ads7846` line, T_CS and T_IRQ. `journalctl -u lantern-display -b` says which device it reads |
+| A tap turns two pages, or a hold starts by itself | A noisy panel: shorter wires; the stylus rather than a fingertip |
+| "Ready" where you expect "Hold to talk" | No microphone found (`arecord -l`), or no OpenRouter key (`lantern doctor`) |
 
 The display waits up to a minute after boot for the panel's driver before it settles for HDMI,
 and waits for any framebuffer at all for as long as it takes, so a slow driver is not an error.
 
-## Voice, next
+## Voice messages
 
-The plan is voice in through a USB microphone, replies as text on this panel, and spoken replies
-later. Nothing of it is built yet. To check a microphone now (`alsa-utils` is installed):
+Hold the screen, say something, and let go. What you said is turned into text and sent to Hermes
+as your message, exactly as if you had typed it, and the reply appears as usual. Voice goes in;
+replies stay as text for now.
+
+### What you need
+
+- **A USB microphone.** The first is a RILL USB mini microphone, the kind that sits flush in a
+  USB port. Any USB microphone that Linux sees as a sound card works; the display finds the first
+  one by itself.
+- **An OpenRouter key.** Lantern turns speech into text with
+  [OpenRouter's speech-to-text endpoint](https://openrouter.ai/docs/guides/overview/multimodal/stt),
+  which you pay for by the second of audio (Whisper Large v3 Turbo is a few hundredths of a cent
+  for a short message). Make a key at openrouter.ai, then on the desk:
+
+  ```sh
+  lantern stt-key        # paste the key when asked; it is not shown
+  lantern doctor         # "OpenRouter key for voice messages"
+  ```
+
+  The key is read from the terminal or from standard input, never from the command line, so it
+  stays out of the shell's history and out of `ps`.
+
+To check the microphone on its own:
 
 ```sh
-arecord -l                                            # list capture devices: note the card number
+arecord -l                                            # the USB microphone, usually card 1
 arecord -D plughw:1,0 -f S16_LE -r 16000 -c 1 -d 5 /tmp/test.wav   # five seconds from card 1
+lantern talk                                          # record, press Enter, see the words and timings
+lantern talk --file /tmp/test.wav                     # or send a recording
 ```
 
-Copy `test.wav` off the Pi to listen to it. Most USB microphones appear as card 1, since card 0 is
-the Pi's own HDMI or headphone audio. [PLAN.md](../PLAN.md#12-the-small-display) has the plan for
-the rest.
+`lantern talk` prints what was heard, how long the words took to come back after you stopped,
+how long Hermes took to start answering, and the answer.
+
+### Using it
+
+- **Hold** anywhere on the conversation for a quarter of a second: the screen says Listening,
+  with a level meter and the seconds so far. A shorter tap turns the page instead, and its audio
+  never leaves the display.
+- **Let go** to send. The screen says Transcribing, then your words appear as your message.
+- **Slide away** (across most of the screen) while holding to throw the recording away, or **tap**
+  while it is transcribing to cancel. Nothing is sent to Hermes.
+- A minute is the most; at a minute it sends what it has.
+- Voice is off while Hermes is answering, during an approval, before setup, and while the desk is
+  offline. A missing microphone, a missing key, an unreachable OpenRouter or a slow answer each
+  get a plain sentence on the screen.
+
+### Speed
+
+From letting go to the words appearing is mostly OpenRouter's time. To keep the rest small:
+
+- recording starts the moment a finger lands, so the first word is not clipped, and the audio
+  goes to the service as it is recorded, so nothing is left to send when you let go;
+- silence is trimmed from both ends before it is sent;
+- one HTTPS connection to OpenRouter is kept open, and opened (TLS and all) as you start talking;
+- the language is given (`en`) rather than detected, and the fastest providers are asked for
+  first, with OpenRouter free to fall back to others;
+- the request gives up after 15 seconds.
+
+The default model is `openai/whisper-large-v3-turbo`, asking Groq first, then DeepInfra. To
+change it: `lantern stt-model openai/whisper-large-v3 --providers deepinfra,groq`, or
+`--language ""` to have the language detected. The service's log has the timings for each
+message: `journalctl -u lantern | grep voice:` (how long the audio was, how much was sent, how
+long OpenRouter took, whether the connection was reused, the cost; never the words).
+
+### Privacy and security
+
+Hermes can reach your email, so voice is built to add as little as possible:
+
+- **The key** is in `/var/lib/lantern/openrouter-key`, mode 0600, owned by the service's account.
+  The display, the touch screen, the pairing page and the local API never see it, and it is never
+  logged.
+- **The audio** is recorded only while the screen is held. It is kept in memory, never written to
+  the SD card, and dropped as soon as OpenRouter has answered (or the message is cancelled).
+  Neither the audio nor the words are logged.
+- **OpenRouter** is asked not to send it to providers that keep or train on data
+  (`data_collection: "deny"`). The request goes from the service straight to OpenRouter over
+  HTTPS; the address cannot be changed from the local API.
+- **The lock.** Lantern has no lock yet. The one planned (a PIN on Settings) leaves chat open,
+  and voice only sends chat messages, so it would not get round it; if a lock that closes chat is
+  ever added, voice must stop with it ([PLAN.md](../PLAN.md#12-the-small-display)).
+
+Replies are not spoken yet. [PLAN.md](../PLAN.md#12-the-small-display) has the plan for that.

@@ -38,7 +38,7 @@ dev:              ## the service in development mode; open the Vite dev server (
 
 display-shots:    ## the small display's sample screens at 320x240, into docs/images/small-display
 	mkdir -p docs/images/small-display
-	for scene in reply long working approval setup pairing rest; do \
+	for scene in reply long page working approval pressed listening transcribing voice-error setup pairing rest empty calibrate; do \
 		$(PY) -m lantern display --demo $$scene --theme dark --size 320x240 \
 			--png docs/images/small-display/$$scene.png >/dev/null 2>&1 || exit 1; \
 	done

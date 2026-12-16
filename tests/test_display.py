@@ -195,10 +195,10 @@ def test_every_scene_draws_at_every_size_and_theme(size):
 
 def test_the_layout_suits_the_28_inch_panel():
     lay = Layout(320, 240)
-    assert (lay.font.width, lay.font.height, lay.cols, lay.rows) == (10, 20, 30, 9)
+    assert (lay.font.width, lay.font.height, lay.cols, lay.rows) == (10, 20, 30, 10)  # one slim bar: a row more
     assert (lay.small.width, lay.small.height) == (8, 16)
     compact = Layout(320, 240, "compact")
-    assert (compact.font.width, compact.cols, compact.rows) == (8, 38, 12)
+    assert (compact.font.width, compact.cols, compact.rows) == (8, 38, 13)
     assert (compact.small.width, compact.small.height) == (8, 16)  # never smaller chrome than 8x16 here
 
 
@@ -254,10 +254,12 @@ def test_quiet_hours_switch_the_screen_off_instead_of_resting():
     assert painter.mode == "off"
 
 
-def test_an_approval_shows_the_command_and_says_it_cannot_be_answered_here():
-    painter, _ = paint("approval")
-    assert "rm -rf ~/Downloads/old-builds" in painter.shown
-    assert painter._status(_, demo.NOW)[0] == "Can't answer from this display yet"
+def test_an_approval_shows_the_command_and_without_touch_says_to_answer_elsewhere():
+    painter, model = paint("approval")
+    assert "rm -rf ~/Downloads/old-builds" in painter.shown and "[Allow once]" in painter.shown
+    painter, model = paint("elsewhere")
+    assert "rm -rf ~/Downloads/old-builds" in painter.shown and not painter.buttons
+    assert painter._status(model, demo.NOW)[0] == "Answer this on another device"
 
 
 # -- the model -----------------------------------------------------------------------------------

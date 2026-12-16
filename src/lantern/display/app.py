@@ -1,114 +1,133 @@
-"""``lantern display``: the conversation on a small screen.
+"""``lantern display``: the conversation on a small screen, with its touch panel and microphone.
 
 It runs beside the service as a process of its own. On the device that is the screen's ``kiosk``
-account, which cannot read the sign-in. It connects to ``lantern run`` the way the desk's touch
-screen does, over the WebSocket on 127.0.0.1 with this boot's token, and draws what it hears.
-From a shell it can use the service's Unix socket instead.
+account, which cannot read the sign-in or the OpenRouter key. It connects to ``lantern run`` the
+way the desk's touch screen does, over the WebSocket on 127.0.0.1 with this boot's token, and
+draws what it hears. From a shell it can use the service's Unix socket instead.
+
+With a touch panel, a tap turns the page, the two buttons answer an approval, and a hold records
+a voice message: the microphone is opened as the finger lands and closed as it lifts, and the
+audio goes to the service as it is recorded (``docs/local-api.md``, "Voice messages").
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
-import json
 import logging
 import math
 import os
 import signal
+import statistics
 import time
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, Optional, Tuple
-from urllib.parse import parse_qs, quote, urlsplit
+from typing import Any, Dict, List, Optional, Tuple
 
-from .. import config
 from ..errors import LanternError
-from . import demo
+from ..stt import MAX_SECONDS, BYTES_PER_SECOND, TIMEOUT_S, level
+from . import demo, mic, touch
+from .link import DEFAULT_URL_FILE, Link, screen_url
 from .model import Model
 from .outputs import Framebuffer, Output, PngFile, framebuffers, is_main, pick
-from .painter import THEMES, TEXT_SIZES, Painter
+from .painter import ARM_S, THEMES, TEXT_SIZES, Painter
 
 log = logging.getLogger("lantern.display")
 
-DEFAULT_URL_FILE = "/run/lantern/start-url"
-SOCKET_LIMIT = 8 * 1024 * 1024
+__all__ = ["DEFAULT_URL_FILE", "Display", "main", "screen_url"]
+
 BOOT_GRACE = 60.0  # seconds after boot that a small panel's driver has to turn up
 FASTEST = 1 / 12  # at most twelve frames a second: plenty for text, and kind to an SPI bus
+PART = BYTES_PER_SECOND  # audio goes to the service a second at a time at most (well under 64 KB)
+MIC_CHECK_S = 5.0  # how often to look for a microphone that was plugged in or out
 
 
-def screen_url(url_file: str) -> Optional[str]:
-    """The screen's WebSocket address, from the start URL the service writes for this boot."""
-    try:
-        start = Path(url_file).read_text().strip().splitlines()[0]
-    except (OSError, IndexError):
-        return None
-    parts = urlsplit(start)
-    token = (parse_qs(parts.query).get("t") or [""])[0]
-    if not token or not parts.netloc:
-        return None
-    return f"ws://{parts.netloc}/ws?t={quote(token)}"
+class Capture:
+    """One voice message from the display's side: recording from touch-down, sent once held."""
+
+    def __init__(self, device: str):
+        self.recorder = mic.Recorder(device)
+        self.state = "waiting"  # waiting for hold or tap; holding; released; dropped; cancelled; sent
+        self.buffer = bytearray()  # recorded and not sent yet
+        self.recorded = 0
+        self.id = ""
+        self.changed = asyncio.Event()
+
+    def set(self, state: str) -> None:
+        if self.state in ("waiting", "holding") or (state == "cancelled" and self.state != "dropped"):
+            self.state = state
+        self.changed.set()
 
 
 class Display:
     def __init__(self, output: Output, rotate: int = 0, theme: str = "", text_size: str = "",
-                 socket_path: Optional[str] = None, url_file: Optional[str] = None):
+                 socket_path: Optional[str] = None, url_file: Optional[str] = None, mic_device: str = ""):
         self.output = output
         self.rotate = rotate % 360
         width, height = (output.height, output.width) if self.rotate in (90, 270) else (output.width, output.height)
+        self.width, self.height = width, height
         self.painter = Painter(width, height, output.fmt, theme, text_size)
         self.model = Model()
         self.socket_path = socket_path
         self.url_file = url_file
+        self.mic_device = mic_device  # LANTERN_DISPLAY_MIC: overrides the setting
+        self.link: Optional[Link] = None
         self.wake = asyncio.Event()
         self._off = False
+        # Touch: the panel's file, its reader, and how raw readings become pixels.
+        self._touch_fd: Optional[int] = None
+        self._reader: Optional[touch.Reader] = None
+        self._stretch: Optional[touch.Matrix] = None
+        self.gestures = touch.Gestures(width, height)
+        self.capture: Optional[Capture] = None
+        self._mic_checked = -math.inf
+        self._tasks: List["asyncio.Future[Any]"] = []
 
     # -- the service ----------------------------------------------------------------------------
-
-    async def _messages(self) -> AsyncIterator[Dict[str, Any]]:
-        url = None if self.socket_path else screen_url(self.url_file or DEFAULT_URL_FILE)
-        if url:
-            from websockets.asyncio.client import connect
-
-            async with connect(url, max_size=None, open_timeout=10, ping_interval=20) as ws:
-                async for raw in ws:
-                    if isinstance(raw, str):  # binary frames are spoken audio: not for this screen
-                        yield json.loads(raw)
-            return
-        path = self.socket_path or str(config.socket_path())
-        reader, writer = await asyncio.open_unix_connection(path, limit=SOCKET_LIMIT)
-        try:
-            while True:
-                line = await reader.readline()
-                if not line:
-                    return
-                with contextlib.suppress(ValueError):
-                    yield json.loads(line)
-        finally:
-            writer.close()
 
     async def listen(self) -> None:
         """Follow the service for as long as this runs, reconnecting whenever it goes away."""
         while True:
             try:
-                async for msg in self._messages():
-                    if not self.model.service:
-                        self.model.connected(True)
-                        log.info("connected to the service")
-                    if isinstance(msg, dict) and self.model.apply(msg):
-                        self.wake.set()
+                async with Link(self.socket_path, self.url_file) as link:
+                    self.link = link
+                    async for msg in link.events():
+                        if not self.model.service:
+                            self.model.connected(True)
+                            log.info("connected to the service")
+                        if self.model.apply(msg):
+                            self.wake.set()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # not running yet, restarting, a bad token: try again shortly
                 log.debug("no service: %s", exc)
+            finally:
+                self.link = None
             if self.model.service:
                 log.info("lost the service; trying again")
             self.model.connected(False)
+            if self.capture is not None:
+                self.capture.set("cancelled")
             self.wake.set()
             await asyncio.sleep(2)
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.ensure_future(coro)
+        self._tasks.append(task)
+        task.add_done_callback(self._done)
+
+    def _done(self, task: "asyncio.Future[Any]") -> None:
+        with contextlib.suppress(ValueError):
+            self._tasks.remove(task)
+        if not task.cancelled() and task.exception() is not None:
+            log.debug("a request to the service failed: %s", task.exception())
 
     # -- drawing --------------------------------------------------------------------------------
 
     def draw(self, now: Optional[float] = None, wall: Optional[float] = None) -> float:
+        now = time.monotonic() if now is None else now
+        self._look_for_mic(now)
         wait = self.painter.paint(self.model, now, wall)
         off = self.painter.mode == "off"
         if not off and self._off:
@@ -119,27 +138,47 @@ class Display:
         self._off = off
         return wait
 
+    def _look_for_mic(self, now: float) -> None:
+        if now - self._mic_checked < MIC_CHECK_S or not self.model.touch:
+            return
+        self._mic_checked = now
+        self.model.mic = self._mic() is not None
+
+    def _mic(self) -> Optional[str]:
+        return mic.find(self.mic_device or str(self.model.settings.get("mic") or ""))
+
     async def run(self) -> None:
         listener = asyncio.ensure_future(self.listen())
         try:
             while True:
                 wait = self.draw()
                 self.wake.clear()
+                due = self._touch_due()
+                if due is not None:
+                    wait = min(wait, max(0.0, due - time.monotonic()))
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self.wake.wait(), timeout=wait)
-                await asyncio.sleep(FASTEST)  # let a burst of streamed text become one frame
+                self._tick(time.monotonic())
+                if not self.gestures.touching:
+                    await asyncio.sleep(FASTEST)  # let a burst of streamed text become one frame
         finally:
             listener.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await listener
+            if self.capture is not None:
+                self.capture.set("cancelled")
+            for task in list(self._tasks):
+                task.cancel()
+            self.detach_touch()
 
     async def once(self, timeout: float = 5) -> bool:
         """Draw what the service shows now, once. False when the service did not answer."""
         async def first() -> None:
-            async for msg in self._messages():
-                self.model.connected(True)
-                self.model.apply(msg)
-                return
+            async with Link(self.socket_path, self.url_file) as link:
+                async for msg in link.events():
+                    self.model.connected(True)
+                    self.model.apply(msg)
+                    return
 
         try:
             await asyncio.wait_for(first(), timeout)
@@ -152,6 +191,292 @@ class Display:
     def blank(self) -> None:
         """Leave the panel black, so it never shows a conversation that is no longer live."""
         self.output.show(bytes(len(self.painter.frame(self.rotate))))
+
+    # -- touch ----------------------------------------------------------------------------------
+
+    def attach_touch(self, fd: int, pressure: Optional[Tuple[int, int]] = None,
+                     x_range: Optional[Tuple[int, int]] = None, y_range: Optional[Tuple[int, int]] = None) -> None:
+        """Read touches from ``fd`` (the panel's event device, opened non-blocking)."""
+        self._touch_fd = fd
+        self._reader = touch.Reader(pressure)
+        self._stretch = touch.stretch(x_range or (0, 4095), y_range or (0, 4095), self.width, self.height)
+        self.model.touch = True
+        self._mic_checked = -math.inf
+        asyncio.get_running_loop().add_reader(fd, self._readable)
+
+    def detach_touch(self) -> None:
+        fd, self._touch_fd = self._touch_fd, None
+        if fd is None:
+            return
+        with contextlib.suppress(Exception):
+            asyncio.get_running_loop().remove_reader(fd)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+        self.model.touch = False
+
+    def _readable(self) -> None:
+        assert self._touch_fd is not None and self._reader is not None
+        try:
+            data = os.read(self._touch_fd, 64 * touch.EVENT.size)
+        except BlockingIOError:
+            return
+        except OSError as exc:  # unplugged, or the driver went away
+            log.warning("the touch panel stopped answering: %s", exc)
+            self.detach_touch()
+            self.wake.set()
+            return
+        now = time.monotonic()
+        self.feed(self._reader.feed(data, now), now)
+        if self._reader.deadline() is not None:
+            self.wake.set()  # the pen lifted: the touch ends in a moment, and the loop must be awake for it
+
+    def _touch_due(self) -> Optional[float]:
+        times = [t for t in (self._reader.deadline() if self._reader else None, self.gestures.deadline())
+                 if t is not None]
+        return min(times) if times else None
+
+    def _tick(self, now: float) -> None:
+        if self._reader is not None:
+            self.feed(self._reader.tick(now), now)
+        self.act(self.gestures.tick(now), now)
+
+    def matrix(self) -> touch.Matrix:
+        saved = self.model.settings.get("touch_calibration")
+        if isinstance(saved, list) and len(saved) == 6:
+            return [float(v) for v in saved]
+        return self._stretch or touch.stretch((0, 4095), (0, 4095), self.width, self.height)
+
+    def feed(self, events: List[Tuple[str, int, int]], now: float) -> None:
+        """Raw touches in, turned into pixels and then into what they mean."""
+        if not events:
+            return
+        matrix = self.matrix()
+        for kind, raw_x, raw_y in events:
+            x, y = touch.apply(matrix, raw_x, raw_y)
+            if kind == "down":  # against the frame last drawn: what the finger sees is what it touches
+                self.act(self.gestures.down(x, y, now, self._screen(now)), now)
+            elif kind == "move":
+                self.act(self.gestures.move(x, y, now), now)
+            else:
+                self.act(self.gestures.up(x, y, now), now)
+
+    def _screen(self, now: float) -> touch.Screen:
+        model, painter = self.model, self.painter
+        voice = str(model.voice_now(now).get("state") or "")
+        can_talk = (model.touch and model.voice_available and model.state == "ready" and model.turn is None
+                    and model.prompt is None and not model.pairing and self.link is not None
+                    and self.capture is None and painter.mode == "chat" and self._mic() is not None)
+        return touch.Screen(painter.mode, dict(painter.buttons), painter.armed_at, painter.buttons_armed_at,
+                            voice, can_talk)
+
+    def act(self, actions: List[touch.Action], now: float) -> None:
+        for action in actions:
+            name = action[0]
+            if name == "wake":
+                self.model.activity_at = now
+                self.painter.armed_at = now + ARM_S  # the touch that woke it answers nothing
+            elif name == "press":
+                self.painter.pressed = action[1]
+            elif name == "answer":
+                prompt = self.model.prompt
+                if prompt and prompt.get("kind") == "approval" and self.link is not None:
+                    log.info("approval answered on the screen: %s", action[1])
+                    self._spawn(self.link.send("answer", id=prompt.get("id"), choice=action[1]))
+                    self.model.activity_at = now
+            elif name == "pause":
+                self.painter.pause_paging()
+                self.model.activity_at = now
+            elif name == "page":
+                self.painter.turn_page(int(action[1]), now)
+                self.model.activity_at = now
+            elif name == "record":
+                device = self._mic()
+                if device:
+                    self.capture = Capture(device)
+                    self._spawn(self._talk(self.capture))
+            elif name == "hold" and self.capture is not None:
+                self.capture.set("holding")
+                self.model.voice = {"id": "", "state": "listening", "since": now, "level": 0.0}
+            elif name == "send" and self.capture is not None:
+                self.capture.set("released")
+            elif name == "drop" and self.capture is not None:
+                self.capture.set("dropped")
+            elif name == "cancel":
+                self._cancel()
+        if actions:
+            self.wake.set()
+
+    def _cancel(self) -> None:
+        capture = self.capture
+        voice_id = (capture.id if capture else "") or str(self.model.voice.get("id") or "")
+        if capture is not None:
+            capture.set("cancelled")
+        if voice_id and self.link is not None:
+            self._spawn(self.link.send("voice.cancel", id=voice_id))
+        self.model.voice = {}
+
+    # -- a voice message ------------------------------------------------------------------------
+
+    async def _talk(self, capture: Capture) -> None:
+        recorder = capture.recorder
+        reading: Optional["asyncio.Future[None]"] = None
+        failed: Optional[mic.MicError] = None
+        try:
+            try:
+                await recorder.start()
+                reading = asyncio.ensure_future(self._read(capture))
+            except mic.MicError as exc:
+                failed = exc
+            while capture.state == "waiting":
+                await self._changed(capture, reading)
+            if capture.state != "holding":
+                return  # a tap or a swipe: what was recorded never leaves the display
+            if failed is not None:
+                raise failed
+            if reading is not None and reading.done() and reading.exception() is not None:
+                raise reading.exception()  # type: ignore[misc]
+            link = self.link
+            if link is None:
+                raise LanternError("Not connected to Lantern.")
+            started = time.monotonic()
+            answer = await link.request("voice.start", timeout=10)
+            capture.id = str(answer.get("id") or "")
+            if self.model.voice.get("state") == "listening" and not self.model.voice.get("id"):
+                self.model.voice["id"] = capture.id
+            log.info("voice: microphone open %.0f ms after the touch, the service ready %.0f ms after the hold",
+                     (recorder.first_audio_after or 0) * 1000, (time.monotonic() - started) * 1000)
+            while capture.state == "holding" and not (reading is None or reading.done()):
+                await self._flush(capture, link)
+                await self._changed(capture, reading)
+            if capture.state == "cancelled":
+                await link.send("voice.cancel", id=capture.id)
+                return
+            await recorder.stop()
+            if reading is not None:
+                await reading  # the last of the audio, or the microphone's failure
+            await self._flush(capture, link)
+            if capture.state == "cancelled":
+                await link.send("voice.cancel", id=capture.id)
+                return
+            capture.state = "sent"
+            ended = time.monotonic()
+            self.model.voice = {"id": capture.id, "state": "transcribing", "since": ended, "level": 0.0}
+            self.wake.set()
+            await link.request("voice.end", id=capture.id, timeout=TIMEOUT_S + 15)
+            log.info("voice: sent as a message %.2f s after letting go", time.monotonic() - ended)
+        except asyncio.CancelledError:
+            raise
+        except mic.MicError as exc:
+            self._voice_error(capture, str(exc))
+        except asyncio.TimeoutError:
+            self._voice_error(capture, "Lantern didn't answer in time. Try again.")
+        except LanternError as exc:
+            if capture.state != "cancelled" and str(exc) != "Cancelled.":
+                self._voice_error(capture, str(exc))
+        finally:
+            await recorder.stop()
+            if reading is not None and not reading.done():
+                reading.cancel()
+            capture.buffer.clear()
+            if self.capture is capture:
+                self.capture = None
+            self.wake.set()
+
+    async def _read(self, capture: Capture) -> None:
+        limit = MAX_SECONDS * BYTES_PER_SECOND - BYTES_PER_SECOND // 2
+        async for chunk in capture.recorder.chunks():
+            if capture.state in ("dropped", "cancelled"):
+                continue
+            capture.buffer += chunk
+            capture.recorded += len(chunk)
+            if self.model.voice.get("state") == "listening":
+                self.model.voice["level"] = level(chunk)
+                self.wake.set()
+            if capture.recorded >= limit:  # a minute is the most: send what there is
+                capture.set("released")
+                await capture.recorder.stop()
+            capture.changed.set()
+
+    @staticmethod
+    async def _changed(capture: Capture, reading: Optional["asyncio.Future[None]"]) -> None:
+        waiter = asyncio.ensure_future(capture.changed.wait())
+        waits = {waiter} | ({reading} if reading is not None and not reading.done() else set())
+        try:
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            waiter.cancel()
+        capture.changed.clear()
+
+    @staticmethod
+    async def _flush(capture: Capture, link: Link) -> None:
+        while capture.buffer and capture.state != "cancelled":
+            part = bytes(capture.buffer[:PART])
+            del capture.buffer[:PART]
+            await link.send("voice.audio", id=capture.id, pcm=base64.b64encode(part).decode("ascii"))
+
+    def _voice_error(self, capture: Capture, text: str) -> None:
+        now = time.monotonic()
+        self.model.voice = {"id": capture.id, "state": "error", "since": now, "error": text, "until": now + 8}
+        self.wake.set()
+
+    # -- calibration ----------------------------------------------------------------------------
+
+    async def calibrate(self, fd: int, pressure: Optional[Tuple[int, int]], check_s: float = 15.0) -> touch.Matrix:
+        """Three crosshairs to tap; then the taps land as marks, to check. Returns the matrix."""
+        reader = touch.Reader(pressure)
+        touches: "asyncio.Queue[Tuple[str, int, int]]" = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+
+        def readable() -> None:
+            with contextlib.suppress(BlockingIOError):
+                for item in reader.feed(os.read(fd, 64 * touch.EVENT.size), time.monotonic()):
+                    touches.put_nowait(item)
+
+        async def next_touch() -> List[Tuple[int, int]]:
+            samples: List[Tuple[int, int]] = []
+            while True:
+                try:
+                    kind, x, y = await asyncio.wait_for(touches.get(), timeout=0.02)
+                except asyncio.TimeoutError:
+                    for item in reader.tick(time.monotonic()):
+                        touches.put_nowait(item)
+                    continue
+                if kind in ("down", "move"):
+                    samples.append((x, y))
+                elif samples:
+                    return samples
+
+        def show(target: Optional[Tuple[int, int]], title: str, hint: str,
+                 marks: Optional[List[Tuple[int, int]]] = None) -> None:
+            self.painter.calibration(target, title, hint, marks)
+            self.output.show(self.painter.frame(self.rotate))
+
+        loop.add_reader(fd, readable)
+        try:
+            points = touch.targets(self.width, self.height)
+            hint = "Press the centre and hold."
+            while True:
+                raws = []
+                for n, point in enumerate(points):
+                    show(point, f"Tap the cross: {n + 1} of 3", hint)
+                    samples = await next_touch()
+                    raws.append((statistics.median(x for x, _ in samples), statistics.median(y for _, y in samples)))
+                matrix = touch.solve(points, raws)
+                if matrix is not None:
+                    break
+                hint = "Those taps were too close together. Once more."
+            marks: List[Tuple[int, int]] = []
+            ends = time.monotonic() + check_s
+            while time.monotonic() < ends:
+                left = math.ceil(ends - time.monotonic())
+                show(None, "Tap anywhere to check", f"Each tap leaves a mark. Done in {left} s.", marks)
+                with contextlib.suppress(asyncio.TimeoutError):
+                    samples = await asyncio.wait_for(next_touch(), timeout=min(1.0, max(0.05, ends - time.monotonic())))
+                    x, y = touch.apply(matrix, samples[-1][0], samples[-1][1])
+                    marks.append((int(x), int(y)))
+            return matrix
+        finally:
+            loop.remove_reader(fd)
 
 
 # -- the command ------------------------------------------------------------------------------------
@@ -217,6 +542,27 @@ def _output(args: argparse.Namespace, wait: bool = False) -> Output:
     return Framebuffer(path)
 
 
+def touch_device(setting: str = "") -> Optional[Dict[str, str]]:
+    """The touch panel: LANTERN_DISPLAY_TOUCH names a device (/dev/input/event0), a device's name
+    (ADS7846 Touchscreen), or ``off``; empty finds it by itself."""
+    setting = setting or os.environ.get("LANTERN_DISPLAY_TOUCH", "")
+    if setting == "off":
+        return None
+    if setting.startswith("/"):
+        return {"path": setting, "name": setting} if os.path.exists(setting) else None
+    found = touch.find()
+    if setting and found and found["name"] != setting:
+        return None
+    return found
+
+
+def _open_touch(found: Dict[str, str]) -> Tuple[int, Optional[Tuple[int, int]], Optional[Tuple[int, int]],
+                                                Optional[Tuple[int, int]]]:
+    fd = touch.open_device(found["path"])
+    return (fd, touch.absinfo(fd, touch.ABS_PRESSURE), touch.absinfo(fd, touch.ABS_X),
+            touch.absinfo(fd, touch.ABS_Y))
+
+
 def main(args: argparse.Namespace) -> int:
     if args.list:
         found = framebuffers()
@@ -227,6 +573,10 @@ def main(args: argparse.Namespace) -> int:
         for fb in found:
             mark = "  <- the display draws here" if fb["path"] == chosen else ""
             print(f"{fb['path']}  {fb['name'] or '?'}  {fb['width']}x{fb['height']}  {fb['bits']}-bit{mark}")
+        panel = touch_device()
+        print(f"touch: {panel['path']}  {panel['name']}" if panel else "touch: none found")
+        device = mic.find(os.environ.get("LANTERN_DISPLAY_MIC", ""))
+        print(f"microphone: {device}" if device else "microphone: none found")
         return 0
     if args.which:
         print(_choose(args, forever=False) or "")
@@ -242,16 +592,17 @@ def main(args: argparse.Namespace) -> int:
     if text_size and text_size not in TEXT_SIZES:
         raise LanternError(f"LANTERN_DISPLAY_TEXT_SIZE takes {', '.join(TEXT_SIZES)}.")
 
+    if getattr(args, "calibrate", False):
+        return _calibrate(args, rotate)
     output = _output(args, wait=not (args.demo or args.once))
     log.info("drawing on %s (%s, %dx%d, %s)%s", getattr(output, "path", args.png), output.name or "?",
              output.width, output.height, output.fmt.name, f", turned {rotate} degrees" if rotate else "")
     display = Display(output, rotate, theme, text_size, socket_path=args.socket,
-                      url_file=os.environ.get("LANTERN_URL_FILE"))
+                      url_file=os.environ.get("LANTERN_URL_FILE"), mic_device=os.environ.get("LANTERN_DISPLAY_MIC", ""))
     try:
         if args.demo:
-            model, now, wall = demo.scene(args.demo)
-            display.model = model
-            display.draw(now, wall)
+            display.model = demo.draw(args.demo, display.painter)
+            display.output.show(display.painter.frame(display.rotate))
             print("\n".join(display.painter.shown))
             return 0
         if args.once:
@@ -270,6 +621,15 @@ async def _forever(display: Display) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError, RuntimeError):
             loop.add_signal_handler(sig, task.cancel)
+    found = touch_device() if isinstance(display.output, Framebuffer) or os.environ.get("LANTERN_DISPLAY_TOUCH") else None
+    if found:
+        try:
+            fd, pressure, x_range, y_range = _open_touch(found)
+        except OSError as exc:
+            log.warning("can't read the touch panel %s: %s", found["path"], exc)
+        else:
+            display.attach_touch(fd, pressure, x_range, y_range)
+            log.info("touch: %s (%s)", found["path"], found["name"])
     try:
         await task
     except asyncio.CancelledError:
@@ -278,3 +638,38 @@ async def _forever(display: Display) -> None:
         with contextlib.suppress(Exception):
             display.blank()
 
+
+def _calibrate(args: argparse.Namespace, rotate: int) -> int:
+    found = touch_device()
+    if not found:
+        raise LanternError("No touch panel found. Is the ads7846 line in /boot/firmware/config.txt? "
+                           "(docs/small-display.md)")
+    output = _output(args, wait=False)
+    display = Display(output, rotate, socket_path=args.socket, url_file=os.environ.get("LANTERN_URL_FILE"))
+
+    async def run() -> touch.Matrix:
+        fd, pressure, _, _ = _open_touch(found)
+        try:
+            matrix = await display.calibrate(fd, pressure)
+        finally:
+            os.close(fd)
+        rounded = [round(v, 6) for v in matrix]
+        try:
+            async with Link(args.socket, os.environ.get("LANTERN_URL_FILE")) as link:
+                await link.call("settings.set", changes={"touch_calibration": rounded})
+        except (OSError, LanternError, asyncio.TimeoutError) as exc:
+            print(f"Calibrated, but not saved ({exc or 'Lantern did not answer'}). Is the service running?")
+            print(f"touch_calibration: {rounded}")
+            raise LanternError("not saved") from None
+        return rounded
+
+    try:
+        matrix = asyncio.run(run())
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        with contextlib.suppress(Exception):
+            display.blank()
+        output.close()
+    print(f"Saved. touch_calibration: {matrix}")
+    return 0

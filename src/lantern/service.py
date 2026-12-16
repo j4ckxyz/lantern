@@ -9,6 +9,7 @@ delay that the screen can show as a countdown.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -31,11 +32,13 @@ from .pairing import PORT as PAIR_PORT, Pairing
 from .dashboard import SpeechFallback, Hermes
 from .errors import LanternError, NeedsSignIn
 from .links import Blocked, Fetcher
+from .stt import BYTES_PER_SECOND, MAX_SECONDS, OpenRouter, SttError, to_wav, trim_silence
 
 log = logging.getLogger("lantern.service")
 
 SETUP, SIGNIN, CONNECTING, OFFLINE, READY = "setup", "signin", "connecting", "offline", "ready"
 SOCKET_LIMIT = 4 * 1024 * 1024
+NO_VOICE_KEY = "Voice needs an OpenRouter key. Over SSH, run: lantern stt-key"
 
 
 class _Client:
@@ -75,6 +78,21 @@ class _Client:
             return
 
 
+class _Voice:
+    """One voice message being recorded or turned into text. The audio stays in memory only."""
+
+    def __init__(self, client: Optional[_Client]):
+        self.id = f"v{uuid.uuid4().hex[:10]}"
+        self.client = client
+        self.pcm = bytearray()
+        self.ending = False
+        self.cancelled = False
+        self.task: Optional["asyncio.Future[Any]"] = None
+
+    def forget(self) -> None:
+        self.pcm = bytearray()
+
+
 class Service:
     def __init__(self, home: Optional[Path] = None, port: int = 8765, dev: bool = False, token: str = ""):
         from . import net
@@ -100,6 +118,11 @@ class Service:
         self._unix = None
         self._speech: Optional[Tuple[str, asyncio.Event, asyncio.Task]] = None
         self.pairing: Optional[Pairing] = None
+        self.stt = OpenRouter(lambda: config.read_key(self.home), self.cfg["stt_model"], self.cfg["stt_providers"],
+                              self.cfg["stt_language"])
+        self._voice: Optional[_Voice] = None
+        self._voice_sent_at = 0.0  # when a transcript went to Hermes, to time its first words
+        self._voice_available = False  # as the last hello said
         self._setup_auth()
 
     def _setup_auth(self) -> None:
@@ -135,6 +158,9 @@ class Service:
         if self.hermes is not None:
             await self.hermes.gateway.close()
         await self.bridge.stop()
+        if self._voice is not None:
+            self._voice_cancel(self._voice.id)
+        self.stt.close()
         if self._unix is not None:
             self._unix.close()
             self._unix = None
@@ -214,11 +240,15 @@ class Service:
             "account": {"username": self.auth.username if self.auth else "",
                         "remembered": self.auth.remembered if self.auth else False},
             "profiles": c.profiles, "view": c.public_view(), "turn": c.public_turn(), "prompt": c.public_prompt(),
-            "settings": dict(self.settings), "dev": self.dev,
+            "settings": dict(self.settings), "dev": self.dev, "voice": self._voice_status(),
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
         }
 
     def broadcast(self, msg: Dict[str, Any]) -> None:
+        if self._voice_sent_at and msg.get("type") in ("turn.delta", "turn.end"):
+            if msg.get("type") == "turn.delta":
+                log.info("voice: Hermes's first words %.2f s after the transcript", time.monotonic() - self._voice_sent_at)
+            self._voice_sent_at = 0.0
         for client in list(self.clients):
             client.send(msg)
 
@@ -276,11 +306,13 @@ class Service:
         finally:
             self.clients.discard(client)
             pump.cancel()
+            if self._voice is not None and self._voice.client is client and not self._voice.ending:
+                self._voice_cancel(self._voice.id)  # recording for a screen that went away
 
     async def _handle(self, client: _Client, msg: Dict[str, Any]) -> None:
         op, req = str(msg.get("op") or ""), msg.get("req")
         try:
-            result = await self._op(op, msg)
+            result = await self._op(op, msg, client)
         except Exception as exc:  # every op gets an answer, never a silent hang
             if not isinstance(exc, (LanternError, ConnectionError, asyncio.TimeoutError, ValueError, KeyError, TypeError)):
                 log.exception("op %s failed", op)
@@ -299,7 +331,7 @@ class Service:
             raise LanternError({SETUP: "Set up the Hermes address first.", SIGNIN: "Sign in to Hermes first."}
                                .get(self.state, "Not connected to Hermes right now."))
 
-    async def _op(self, op: str, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    async def _op(self, op: str, msg: Dict[str, Any], client: Optional[_Client] = None) -> Optional[Dict[str, Any]]:
         c = self.conversation
         if op == "status":
             return {"status": self.snapshot()}
@@ -392,6 +424,24 @@ class Service:
         if op == "speak.stop":
             self._stop_speaking()
             return None
+        # A voice message's parts are handled without waiting on anything before they take effect, so
+        # they apply in the order they arrived.
+        if op == "voice.start":
+            return self._voice_start(client)
+        if op == "voice.audio":
+            self._voice_audio(str(msg.get("id") or ""), msg.get("pcm"))
+            return None
+        if op == "voice.end":
+            return await self._voice_end(str(msg.get("id") or ""))
+        if op == "voice.cancel":
+            self._voice_cancel(str(msg.get("id") or ""))
+            return None
+        if op == "voice.check":
+            before = self._voice_available
+            voice = self._voice_status()
+            if voice["available"] != before:
+                self.broadcast(self.snapshot())
+            return {"voice": voice}
         self._ready()
         if op == "send":
             return {"id": await c.send(str(msg.get("text") or ""))}
@@ -418,6 +468,114 @@ class Service:
         if op == "speak":
             return {"id": self.speak(str(msg.get("message_id") or ""))}
         raise LanternError(f"Unknown operation: {op or '(none)'}.")
+
+    # -- voice messages ---------------------------------------------------------------------------
+
+    def _voice_status(self) -> Dict[str, Any]:
+        available = self._voice_available = bool(config.read_key(self.home))
+        return {"available": available, "error": "" if available else NO_VOICE_KEY}
+
+    def _voice_start(self, client: Optional[_Client]) -> Dict[str, Any]:
+        self._ready()
+        if not config.read_key(self.home):
+            raise LanternError(NO_VOICE_KEY)
+        if self.conversation.turn:
+            raise LanternError("Hermes is still answering. Wait a moment, or stop it.")
+        if self._voice is not None:
+            self._voice_cancel(self._voice.id)
+        cfg = config.load(self.home)  # `lantern stt-model` may have changed it since the start
+        self.stt.model, self.stt.providers, self.stt.language = cfg["stt_model"], cfg["stt_providers"], cfg["stt_language"]
+        voice = self._voice = _Voice(client)
+        self.broadcast({"type": "voice", "id": voice.id, "state": "listening"})
+        asyncio.ensure_future(self._warm())
+        return {"id": voice.id}
+
+    async def _warm(self) -> None:
+        took = await asyncio.to_thread(self.stt.warm)
+        if took:
+            log.info("voice: connection to OpenRouter opened in %.0f ms, while recording", took * 1000)
+
+    def _voice_audio(self, voice_id: str, pcm: Any) -> None:
+        voice = self._voice
+        if voice is None or voice.id != voice_id or voice.ending:
+            raise LanternError("That recording has ended.")
+        if not isinstance(pcm, str) or len(pcm) > 65536:
+            raise LanternError("Send the recording in smaller parts.")
+        try:
+            data = base64.b64decode(pcm, validate=True)
+        except ValueError:
+            raise LanternError("That audio could not be read.") from None
+        if len(voice.pcm) + len(data) > MAX_SECONDS * BYTES_PER_SECOND:
+            self._voice_fail(voice, "That was over a minute. Keep it shorter.")
+        voice.pcm += data
+
+    def _voice_fail(self, voice: _Voice, error: str) -> None:
+        """Give up on ``voice``: every screen hears why, and the audio is dropped."""
+        voice.forget()
+        if self._voice is voice:
+            self._voice = None
+        self.broadcast({"type": "voice", "id": voice.id, "state": "error", "error": error})
+        raise SttError(error)
+
+    def _voice_cancel(self, voice_id: str) -> None:
+        voice = self._voice
+        if voice is None or voice.id != voice_id:
+            return
+        voice.cancelled = True
+        voice.forget()
+        if voice.task is not None:
+            voice.task.cancel()
+        self._voice = None
+        self.broadcast({"type": "voice", "id": voice.id, "state": "cancelled"})
+
+    async def _voice_end(self, voice_id: str) -> Dict[str, Any]:
+        voice = self._voice
+        if voice is None or voice.id != voice_id or voice.ending:
+            raise LanternError("That recording has ended.")
+        voice.ending = True
+        if self.state != READY:
+            self._voice_fail(voice, "Not connected to Hermes right now.")
+        recorded = len(voice.pcm) / BYTES_PER_SECOND
+        pcm = trim_silence(bytes(voice.pcm))
+        voice.forget()
+        if not pcm:
+            self._voice_fail(voice, "I didn't catch that.")
+        kept = len(pcm) / BYTES_PER_SECOND
+        wav = to_wav(pcm)
+        del pcm
+        self.broadcast({"type": "voice", "id": voice.id, "state": "transcribing"})
+        started = time.monotonic()
+        voice.task = asyncio.ensure_future(asyncio.to_thread(self.stt.transcribe, wav))
+        try:
+            text, facts = await asyncio.wait_for(voice.task, timeout=self.stt.timeout + 5)
+        except asyncio.CancelledError:
+            if voice.cancelled:
+                raise LanternError("Cancelled.") from None
+            raise
+        except asyncio.TimeoutError:
+            self._voice_fail(voice, "Turning that into text took too long. Try again.")
+        except SttError as exc:
+            log.info("voice: %.1f s recorded, %.1f s sent, not transcribed after %.2f s", recorded, kept,
+                     time.monotonic() - started)
+            self._voice_fail(voice, str(exc))
+        finally:
+            del wav  # the audio is gone as soon as the request is over
+        if voice.cancelled or self._voice is not voice:
+            raise LanternError("Cancelled.")
+        log.info("voice: %.1f s recorded, %.1f s sent, transcribed in %.2f s (%s, HTTP %s in %.2f s on a %s connection%s)",
+                 recorded, kept, time.monotonic() - started, self.stt.model, facts.get("status"), facts.get("seconds", 0),
+                 "kept-alive" if facts.get("reused") else "new",
+                 f", ${facts['cost']:.6f}" if isinstance(facts.get("cost"), (int, float)) else "")
+        if not text:
+            self._voice_fail(voice, "I didn't catch that.")
+        try:
+            message_id = await self.conversation.send(text)
+        except LanternError as exc:
+            self._voice_fail(voice, str(exc))
+        self._voice = None
+        self._voice_sent_at = time.monotonic()
+        self.broadcast({"type": "voice", "id": voice.id, "state": "transcript", "text": text, "message_id": message_id})
+        return {"text": text, "message_id": message_id}
 
     async def configure(self, raw: str) -> None:
         """Point the desk at a Hermes (first run, or a corrected address) and start connecting."""

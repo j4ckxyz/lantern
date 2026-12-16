@@ -9,12 +9,13 @@ transports:
 | WebSocket | `ws://127.0.0.1:8765/ws` | The UI, and the small display (`lantern display`). Gated by a per-boot token (below) |
 | Unix socket | `$LANTERN_HOME/lantern.sock`, mode 0600, one JSON object per line | `lantern status`, `send`, `chat` and scripts |
 
-The small display (`docs/small-display.md`) is one more screen client with nothing of its own in
-this protocol: it reads the token from the kiosk's start URL file, sends no operations, and draws
-what the events describe. Binary frames (spoken audio) are ignored there for now.
+The small display (`docs/small-display.md`) is one more screen client: it reads the token from the
+kiosk's start URL file and draws what the events describe. From its touch panel it answers
+approvals (`answer`), saves its touch calibration (`settings.set`) and sends what you say
+(`voice.*`, below). Binary frames (spoken audio) are ignored there for now.
 
-Nothing here carries a password or a Hermes token. The service never listens on a network
-interface.
+Nothing here carries a password, a Hermes token or the OpenRouter key used for voice. The service
+never listens on a network interface.
 
 ## HTTP on 127.0.0.1:8765
 
@@ -80,8 +81,12 @@ out):
  "turn": Turn | null,
  "prompt": Prompt | null,
  "settings": {...},
+ "voice": {"available": true, "error": ""},
  "dev": false}
 ```
+
+`voice.available` says whether the service can turn speech into text (it has an OpenRouter key);
+when it cannot, `error` says what to do, in a sentence.
 
 `state` is one of:
 
@@ -114,6 +119,7 @@ out):
 | `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM |
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
 | `speech.clip` | `id`, `message_id`, `url` | The whole reply as one clip (`/media/<id>`), for a Hermes voice that cannot stream; play it instead of PCM frames. `speech.end` follows straight away |
+| `voice` | `id`, `state`, `text?`, `message_id?`, `error?` | Where a voice message is (below). `state` is `listening`, `transcribing`, `transcript` (with `text` and the `message_id` it was sent as), `cancelled` or `error` (with `error`, a sentence) |
 
 A turn reads `turn.start` → (`turn.delta` | `turn.activity` | `prompt`)* → `message` → `turn.end`.
 Commentary before the answer arrives as a `message` with `interim: true`.
@@ -143,6 +149,11 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `retry` | | | Try to connect now instead of waiting |
 | `status` | | `status` | The `hello` snapshot again |
 | `alive` | | | The UI is responsive. The kiosk watchdog restarts Chromium after 30 s without one |
+| `voice.start` | | `id` | Begin a voice message. Refused while not `ready`, while Hermes is answering, or without an OpenRouter key. A newer one cancels an older one |
+| `voice.audio` | `id`, `pcm` | | Some of the recording: base64 of signed 16-bit little-endian mono PCM at 16 kHz, at most 64 KB of base64 a message and 60 s in all |
+| `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed; the answer comes when that is done |
+| `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
+| `voice.check` | | `voice` | Look for the OpenRouter key again (`lantern stt-key` sends this after saving or clearing it). When that changes whether voice is available, every client gets a fresh `hello` |
 
 ### Settings
 
@@ -161,3 +172,26 @@ Kept by the service in `$LANTERN_HOME/settings.json`, so they survive restarts a
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |
+| `accent` | `amber`, `green`, `blue`, `white`: the highlight colour. The small display uses it; the touch screen does not yet | `amber` |
+| `mic` | an ALSA capture device such as `plughw:CARD=Device,DEV=0`, or `""` for the first USB microphone | `""` |
+| `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
+
+## Voice messages
+
+The small display records while you hold the screen (`lantern talk` does the same from a shell):
+
+```text
+→ {"op": "voice.start", "req": "1"}          ← {"type": "voice", "id": "v1", "state": "listening"}
+                                              ← {"type": "result", "req": "1", "ok": true, "id": "v1"}
+→ {"op": "voice.audio", "id": "v1", "pcm": "..."}   (every 100 ms or so, while recording)
+→ {"op": "voice.end", "id": "v1", "req": "2"} ← {"type": "voice", "id": "v1", "state": "transcribing"}
+                                              ← {"type": "message", "message": {"role": "user", "text": "...", ...}}
+                                              ← {"type": "voice", "id": "v1", "state": "transcript", "text": "...", "message_id": "u..."}
+                                              ← {"type": "result", "req": "2", "ok": true, "text": "...", "message_id": "u..."}
+```
+
+The service trims silence from both ends, sends the audio to OpenRouter's speech-to-text endpoint
+with the key only it can read, and keeps the audio in memory until that request finishes. If
+there was nothing but silence, the answer is an `error` ("I didn't catch that.") and nothing is
+sent. Recording, sending and transcribing take at most 60 s, 64 KB a message and 15 s
+respectively; past those the answer is an `error` too.

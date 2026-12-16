@@ -124,6 +124,12 @@ export interface Settings {
   touch_keyboard: 'auto' | 'always'
   default_profile: string
   conversations: boolean
+  /** The highlight colour. The small display uses it; this screen does not yet. */
+  accent: 'amber' | 'green' | 'blue' | 'white'
+  /** The small display's microphone (an ALSA device), "" for the first USB one. */
+  mic: string
+  /** The small display's touch panel calibration, saved by `lantern display --calibrate`. */
+  touch_calibration: number[] | null
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -141,6 +147,9 @@ export const DEFAULT_SETTINGS: Settings = {
   touch_keyboard: 'auto',
   default_profile: 'default',
   conversations: false,
+  accent: 'amber',
+  mic: '',
+  touch_calibration: null,
 }
 
 export interface Hello {
@@ -159,7 +168,12 @@ export interface Hello {
   settings: Partial<Settings>
   dev: boolean
   pairing?: Pairing | null
+  /** Whether the service can take voice messages (it has an OpenRouter key), and if not, why. */
+  voice?: { available: boolean; error: string }
 }
+
+/** A voice message's progress, from whichever screen recorded it (`voice.*` operations). */
+export type VoiceState = 'listening' | 'transcribing' | 'transcript' | 'cancelled' | 'error'
 
 /** Setting the desk up from a phone: a one-time page on the local network (`pair.start`). */
 export interface Pairing {
@@ -191,4 +205,5 @@ export type ServerEvent =
   | { type: 'speech.end'; id: string; reason: 'done' | 'stopped' | 'error'; error?: string }
   | { type: 'speech.clip'; id: string; message_id: string; url: string }
   | { type: 'pair'; pairing: Pairing }
+  | { type: 'voice'; id: string; state: VoiceState; text?: string; message_id?: string; error?: string }
   | { type: 'result'; req: string | null; ok: boolean; error?: string; [key: string]: unknown }

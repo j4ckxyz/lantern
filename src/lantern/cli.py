@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import asyncio
+import contextlib
 import getpass
 import json
 import logging
@@ -90,7 +91,14 @@ def cmd_setup(args: argparse.Namespace) -> int:
         config.save(cfg)
         say(f"Hermes address set: {cfg['url']}")
     if not args.no_signin:
-        return cmd_signin(args)
+        code = cmd_signin(args)
+        if code:
+            return code
+    if sys.stdin.isatty() and not config.read_key():
+        key = getpass.getpass("OpenRouter key for voice messages (optional; not shown; Enter to skip): ").strip()
+        if key:
+            return _save_key(key)
+        say("No voice messages for now. To turn them on later: lantern stt-key")
     return 0
 
 
@@ -218,6 +226,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .bridge import ui_dir
 
     check(ui_dir() is not None, f"screen UI built: {ui_dir() or '(missing)'}", "Build it: cd ui && npm install && npm run build")
+    voice_key = bool(config.read_key())
+    check(voice_key, "OpenRouter key for voice messages" if voice_key else "no OpenRouter key: voice messages are off",
+          "Optional. To turn them on: lantern stt-key")
     if _service_running():
         with connect() as h:
             status = h.request("status")["status"]
@@ -226,6 +237,70 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         check(False, "service running", "Start it: sudo systemctl start lantern (or: lantern run)")
     say("all good" if ok else "something needs attention (see above)")
     return 0 if ok else 1
+
+
+def cmd_stt_key(args: argparse.Namespace) -> int:
+    """Save the OpenRouter key for voice messages. It is read from the terminal (not shown) or from
+    standard input, never from the command line, so it stays out of the shell's history and ps."""
+    path = config.key_path()
+    if args.clear:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+        say("The OpenRouter key is gone. Voice messages are off.")
+    else:
+        if sys.stdin.isatty():
+            key = getpass.getpass("OpenRouter key (not shown as you type or paste it): ")
+        else:
+            key = sys.stdin.readline()
+        key = key.strip()
+        if not key:
+            return fail("no key given. Paste it when asked, or: lantern stt-key < file-with-the-key")
+        return _save_key(key)
+    _voice_check()
+    return 0
+
+
+def _save_key(key: str) -> int:
+    if len(key) > 512 or not key.isprintable() or any(ch.isspace() for ch in key):
+        return fail("that doesn't look like an OpenRouter key (one line, no spaces).")
+    path = config.key_path()
+    config.home().mkdir(parents=True, exist_ok=True)
+    config.write_private(path, key + "\n")
+    say(f"Saved, readable only by this account ({path}). Voice messages are on.")
+    _voice_check()
+    return 0
+
+
+def _voice_check() -> None:
+    """Tell the service the key changed, so the screens show "Hold to talk" (or stop) now."""
+    if _service_running():
+        with contextlib.suppress(LanternError), connect() as h:
+            h.request("voice.check")
+
+
+def cmd_stt_model(args: argparse.Namespace) -> int:
+    cfg = config.load()
+    if args.model:
+        cfg["stt_model"] = args.model
+    if args.providers is not None:
+        cfg["stt_providers"] = [p.strip() for p in args.providers.split(",") if p.strip()]
+    if args.language is not None:
+        cfg["stt_language"] = args.language.strip()
+    if args.model or args.providers is not None or args.language is not None:
+        config.save(cfg)
+    providers = ", ".join(cfg["stt_providers"]) or "(OpenRouter's choice)"
+    say(f"model:     {cfg['stt_model']}")
+    say(f"providers: {providers}, then any other")
+    say(f"language:  {cfg['stt_language'] or '(detected)'}")
+    return 0
+
+
+def cmd_talk(args: argparse.Namespace) -> int:
+    from .display.talk import main as talk_main
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,
+                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    return talk_main(args)
 
 
 def cmd_display(args: argparse.Namespace) -> int:
@@ -308,10 +383,33 @@ def main(argv: Optional[List[str]] = None) -> int:
                    "with this boot's token, as the touch screen does)")
     p.add_argument("--demo", choices=SCENES, help="draw a sample screen without the service, then stop")
     p.add_argument("--once", action="store_true", help="draw what the service shows now, print it, then stop")
-    p.add_argument("--list", action="store_true", help="list this machine's framebuffers, and which one is used")
+    p.add_argument("--calibrate", action="store_true", help="tap three crosshairs to line the touch panel up "
+                   "with the picture, and save it (stop lantern-display first; lantern-admin does)")
+    p.add_argument("--list", action="store_true", help="list this machine's framebuffers, touch panel and microphone")
     p.add_argument("--which", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=cmd_display)
+
+    p = sub.add_parser("stt-key", help="save the OpenRouter key for voice messages (read from the terminal "
+                       "or standard input, never the command line)")
+    p.add_argument("--clear", action="store_true", help="forget the key, and turn voice messages off")
+    p.set_defaults(fn=cmd_stt_key)
+
+    p = sub.add_parser("stt-model", help="the speech-to-text model voice messages use, and its providers")
+    p.add_argument("model", nargs="?", help="an OpenRouter speech-to-text model, like openai/whisper-large-v3-turbo")
+    p.add_argument("--providers", metavar="A,B", help="providers to try first, in order (empty: OpenRouter's choice)")
+    p.add_argument("--language", metavar="CODE", help="what you speak, like en (empty: detected, a little slower)")
+    p.set_defaults(fn=cmd_stt_model)
+
+    p = sub.add_parser("talk", help="send a voice message from the desk's microphone (or a WAV file), "
+                       "and print the words, the timings and the answer")
+    p.add_argument("--file", metavar="WAV", help="send this 16 kHz mono recording instead")
+    p.add_argument("--seconds", type=float, help="record for this long (default: until Enter)")
+    p.add_argument("--mic", metavar="DEVICE", help="the ALSA device to record from (default: the first USB microphone)")
+    p.add_argument("--socket", metavar="PATH", help="use the service's Unix socket (default: as the screen does)")
+    p.add_argument("--timeout", type=float, default=600, help="how long to wait for the answer")
+    p.add_argument("-v", "--verbose", action="store_true")
+    p.set_defaults(fn=cmd_talk)
 
     p = sub.add_parser("fakehermes", help="a stand-in Hermes for development (needs the dev extra)")
     p.add_argument("--host", default="127.0.0.1")

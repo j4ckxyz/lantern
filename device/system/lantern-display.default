@@ -15,3 +15,11 @@ LANTERN_DISPLAY_THEME=
 
 # compact, comfortable or large. Empty: the desk's text size setting.
 LANTERN_DISPLAY_TEXT_SIZE=
+
+# The touch panel: a device like /dev/input/event0, a device's name (ADS7846 Touchscreen, as
+# `lantern display --list` shows it), or off. Empty: found by itself.
+LANTERN_DISPLAY_TOUCH=
+
+# The microphone for voice messages, as an ALSA device like plughw:CARD=Device,DEV=0 (arecord -L
+# lists them). Empty: the desk's mic setting, else the first USB microphone.
+LANTERN_DISPLAY_MIC=

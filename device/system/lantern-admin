@@ -1,13 +1,30 @@
 #!/bin/sh
-# `lantern` for the device's admin: runs the command as the service's own account and settings.
-# `lantern display` runs as the screen's account instead, which may draw on the small display's
-# panel (and cannot read the sign-in), with that display's settings.
-if [ "${1:-}" = display ]; then
-    LANTERN_DISPLAY_FB="" LANTERN_DISPLAY_ROTATE="" LANTERN_DISPLAY_THEME="" LANTERN_DISPLAY_TEXT_SIZE=""
-    # shellcheck disable=SC1091
-    [ -r /etc/default/lantern-display ] && . /etc/default/lantern-display
-    exec sudo -u kiosk LANTERN_DISPLAY_FB="$LANTERN_DISPLAY_FB" LANTERN_DISPLAY_ROTATE="$LANTERN_DISPLAY_ROTATE" \
-        LANTERN_DISPLAY_THEME="$LANTERN_DISPLAY_THEME" LANTERN_DISPLAY_TEXT_SIZE="$LANTERN_DISPLAY_TEXT_SIZE" \
-        /opt/lantern/current/venv/bin/lantern "$@"
-fi
+# `lantern` for the device's admin: runs the command as the service's own account and settings,
+# which is the only account that can read the sign-in and the OpenRouter key (`lantern stt-key`).
+# `lantern display` and `lantern talk` run as the screen's account instead, which may draw on the
+# small display's panel, read its touch panel and record from the microphone, but cannot read the
+# sign-in or the key.
+case "${1:-}" in
+    display|talk)
+        LANTERN_DISPLAY_FB="" LANTERN_DISPLAY_ROTATE="" LANTERN_DISPLAY_THEME="" LANTERN_DISPLAY_TEXT_SIZE=""
+        LANTERN_DISPLAY_TOUCH="" LANTERN_DISPLAY_MIC=""
+        # shellcheck disable=SC1091
+        [ -r /etc/default/lantern-display ] && . /etc/default/lantern-display
+        set -- sudo -u kiosk LANTERN_DISPLAY_FB="$LANTERN_DISPLAY_FB" LANTERN_DISPLAY_ROTATE="$LANTERN_DISPLAY_ROTATE" \
+            LANTERN_DISPLAY_THEME="$LANTERN_DISPLAY_THEME" LANTERN_DISPLAY_TEXT_SIZE="$LANTERN_DISPLAY_TEXT_SIZE" \
+            LANTERN_DISPLAY_TOUCH="$LANTERN_DISPLAY_TOUCH" LANTERN_DISPLAY_MIC="$LANTERN_DISPLAY_MIC" \
+            /opt/lantern/current/venv/bin/lantern "$@"
+        calibrate=0
+        for arg in "$@"; do [ "$arg" = --calibrate ] && calibrate=1; done
+        # Calibrating needs the panel and its touch to itself: pause the display while it runs.
+        if [ "$calibrate" = 1 ] && systemctl is-active --quiet lantern-display; then
+            sudo systemctl stop lantern-display
+            "$@"
+            status=$?
+            sudo systemctl start lantern-display
+            exit "$status"
+        fi
+        exec "$@"
+        ;;
+esac
 exec sudo -u lantern LANTERN_HOME=/var/lib/lantern /opt/lantern/current/venv/bin/lantern "$@"

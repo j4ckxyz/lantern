@@ -37,6 +37,7 @@ hardware.
 | `src/lantern/address.py` | What someone types as their Hermes address: typos repaired, the likely URLs ranked (Tailscale, home network, https proxy) |
 | `src/lantern/pairing.py` | Setting the desk up from a phone: a one-time page on the local network with a QR code and a short code |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
+| `src/lantern/stt.py` | Voice messages to text through OpenRouter: silence trimmed, WAV, one kept-alive HTTPS connection. Only the service calls it, with the key in `openrouter-key` (0600); nothing here logs the key, the audio or the words |
 | `src/lantern/bridge.py` | HTTP and WebSocket on 127.0.0.1 for the screen, token-gated |
 | `src/lantern/service.py` | `lantern run`: the connection loop, clients, operations, settings, reading aloud |
 | `src/lantern/fakehermes.py` | A stand-in Hermes for tests and development (needs `aiohttp`, in the dev extra) |
@@ -44,7 +45,7 @@ hardware.
 | `ui/src/components/Palette.tsx` | Hermes's slash commands in the message box |
 | `ui/src/input.ts` | Touch, mouse or keyboard: hover states for a mouse, and a pointer that hides itself |
 | `ui/` | The screen; `ui/README.md` says how to run it, its mock, and its screenshot tests. Landscape puts a panel (`Presence.tsx`) beside the chat; portrait has a top bar. The dark theme is true black so it meets the display's black glass; `styles/aura.css` is the state light behind the panel |
-| `src/lantern/display/` | `lantern display`, the small display. `app.py` follows the service (WebSocket or Unix socket) and runs the loop; `model.py` keeps what the events say; `painter.py` lays out and draws each screen; `text.py` turns Markdown into lines for a character grid; `canvas.py` packs pixels, turns the picture and writes PNGs; `fonts.py` reads PSF fonts; `outputs.py` writes to a framebuffer or a picture; `demo.py` has sample scenes. Pure Python, standard library only |
+| `src/lantern/display/` | `lantern display`, the small display. `app.py` runs the loop and turns touches into actions (pages, approval buttons, voice capture, calibration); `link.py` is its connection to the service (WebSocket or Unix socket); `model.py` keeps what the events say; `painter.py` lays out and draws each screen; `touch.py` reads the touch panel from `/dev/input`, calibrates it and says what a touch means; `mic.py` finds the USB microphone and records with `arecord`; `talk.py` is `lantern talk`; `text.py` turns Markdown into lines for a character grid; `canvas.py` packs pixels, turns the picture and writes PNGs; `fonts.py` reads PSF fonts; `outputs.py` writes to a framebuffer or a picture; `demo.py` has sample scenes. Pure Python, standard library only |
 | `src/lantern/fonts/` | Terminus PSF fonts for the small display, unchanged copies (OFL; `LICENSE.txt`) |
 | `device/` | `install.sh`, `build-bundle.sh`, `kiosk.sh`, `console.sh` (keeps the text console off a small panel), `systemd/`, `plymouth/`, `system/` |
 | `tests/` | The Python suite, against the fake Hermes and a pretend screen on the bridge |
@@ -64,7 +65,7 @@ cd ui && npm run dev         # open the Vite address at 640x360, device scale fa
 ## Tests
 
 ```sh
-make test                    # pyflakes, the em dash check, pytest (about 25 s), Vitest
+make test                    # pyflakes, the em dash check, pytest (35 to 55 s), Vitest
 cd ui && npm run e2e         # Playwright screenshots and flows: landscape 640x360 and portrait 360x640, scale 2
 ```
 

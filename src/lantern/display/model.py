@@ -29,6 +29,13 @@ class Model:
         self.pairing: Optional[Dict[str, Any]] = None
         self.settings: Dict[str, Any] = dict(config.SETTINGS_DEFAULTS)
         self.activity_at = time.monotonic()  # the last thing worth waking the screen for
+        self.prompt_at = 0.0  # when the prompt on screen arrived: its buttons wait a moment first
+        # Voice messages: whether the service can take them, and where the current one is.
+        self.voice_available = False
+        self.voice_error = ""
+        self.voice: Dict[str, Any] = {}  # {"id", "state", "since", "level", "error", "until"}
+        self.touch = False  # the screen has a working touch panel (the display sets this)
+        self.mic = False  # and a microphone
 
     # -- events -------------------------------------------------------------------------------
 
@@ -51,8 +58,12 @@ class Model:
             self.messages = list((msg.get("view") or {}).get("messages") or [])
             self.turn = dict(msg["turn"]) if msg.get("turn") else None
             self.prompt = msg.get("prompt") or None
+            self.prompt_at = now if self.prompt else 0.0
             self.settings.update(msg.get("settings") or {})
             self.pairing = msg.get("pairing") or None
+            voice = msg.get("voice") or {}
+            self.voice_available = bool(voice.get("available"))
+            self.voice_error = str(voice.get("error") or "")
             self.activity_at = now
         elif kind == "link":
             changed = msg.get("state") != self.state
@@ -97,6 +108,7 @@ class Model:
             self.activity_at = now
         elif kind == "prompt":
             self.prompt = msg.get("prompt") or None
+            self.prompt_at = now
             self.activity_at = now
         elif kind == "prompt.close":
             if self.prompt and self.prompt.get("id") == msg.get("id"):
@@ -119,9 +131,35 @@ class Model:
             pairing = msg.get("pairing") or {}
             self.pairing = pairing if pairing.get("state") in ("waiting", "working") else None
             self.activity_at = now
+        elif kind == "voice":
+            self.voice_event(msg, now)
         else:
             return False  # speech, titles, results: nothing to draw
         return True
+
+    def voice_event(self, msg: Dict[str, Any], now: float) -> None:
+        state = str(msg.get("state") or "")
+        voice_id = str(msg.get("id") or "")
+        mine = self.voice.get("id") in ("", voice_id) if self.voice else True
+        if state in ("listening", "transcribing"):
+            if mine and self.voice.get("state") not in ("listening", "transcribing"):
+                self.voice = {"id": voice_id, "state": state, "since": now, "level": 0.0}
+            elif mine:
+                self.voice.update(id=voice_id, state=state)
+        elif state == "error" and mine:
+            self.voice = {"id": voice_id, "state": "error", "since": now,
+                          "error": str(msg.get("error") or "That didn't work."), "until": now + 8}
+        elif state in ("transcript", "cancelled") and mine:
+            self.voice = {}
+            if state == "transcript":
+                self.voice_available = True
+        self.activity_at = now
+
+    def voice_now(self, now: float) -> Dict[str, Any]:
+        """The voice message to show, if any (an error shows for a few seconds)."""
+        if self.voice.get("state") == "error" and self.voice.get("until", 0) <= now:
+            self.voice = {}
+        return self.voice
 
     def _profiles(self, rows: Any, open_profile: Any) -> None:
         if isinstance(rows, list):
