@@ -259,6 +259,12 @@ class Display:
                 self.act(self.gestures.move(x, y, now), now)
             else:
                 self.act(self.gestures.up(x, y, now), now)
+        voice = self.model.voice
+        if voice.get("state") == "listening":  # how far a finger has slid towards cancelling
+            slide = round(self.gestures.slide, 2)
+            if slide != voice.get("slide", 0.0):
+                voice["slide"] = slide
+                self.wake.set()
 
     def _screen(self, now: float) -> touch.Screen:
         model, painter = self.model, self.painter
@@ -272,6 +278,8 @@ class Display:
     def act(self, actions: List[touch.Action], now: float) -> None:
         for action in actions:
             name = action[0]
+            if name in ("hold", "drop", "send", "cancel") and self.painter.pressed == "talk":
+                self.painter.pressed = ""  # the dock's pill was lit while the hold began
             if name == "wake":
                 self.model.activity_at = now
                 self.painter.armed_at = now + ARM_S  # the touch that woke it answers nothing
@@ -293,10 +301,11 @@ class Display:
                 device = self._mic()
                 if device:
                     self.capture = Capture(device)
+                    self.painter.pressed = "talk"
                     self._spawn(self._talk(self.capture))
             elif name == "hold" and self.capture is not None:
                 self.capture.set("holding")
-                self.model.voice = {"id": "", "state": "listening", "since": now, "level": 0.0}
+                self.model.voice = {"id": "", "state": "listening", "since": now, "level": 0.0, "levels": []}
             elif name == "send" and self.capture is not None:
                 self.capture.set("released")
             elif name == "drop" and self.capture is not None:
@@ -393,8 +402,12 @@ class Display:
                 continue
             capture.buffer += chunk
             capture.recorded += len(chunk)
-            if self.model.voice.get("state") == "listening":
-                self.model.voice["level"] = level(chunk)
+            voice = self.model.voice
+            if voice.get("state") == "listening":
+                voice["level"] = level(chunk)
+                levels = voice.setdefault("levels", [])  # the sound so far, for the screen's waveform
+                levels.append(voice["level"])
+                del levels[:-48]
                 self.wake.set()
             if capture.recorded >= limit:  # a minute is the most: send what there is
                 capture.set("released")
@@ -461,18 +474,18 @@ class Display:
                     return samples
 
         def show(target: Optional[Tuple[int, int]], title: str, hint: str,
-                 marks: Optional[List[Tuple[int, int]]] = None) -> None:
-            self.painter.calibration(target, title, hint, marks)
+                 marks: Optional[List[Tuple[int, int]]] = None, progress: Optional[Tuple[int, int]] = None) -> None:
+            self.painter.calibration(target, title, hint, marks, progress)
             self.output.show(self.painter.frame(self.rotate))
 
         loop.add_reader(fd, readable)
         try:
             points = touch.targets(self.width, self.height)
-            hint = "Press the centre and hold."
+            hint = "Press its centre and hold."
             while True:
                 raws = []
                 for n, point in enumerate(points):
-                    show(point, f"Tap the cross: {n + 1} of 3", hint)
+                    show(point, f"Tap the target: {n + 1} of 3", hint, progress=(n, 3))
                     samples = await next_touch()
                     raws.append((statistics.median(x for x, _ in samples), statistics.median(y for _, y in samples)))
                 matrix = touch.solve(points, raws)
@@ -483,7 +496,7 @@ class Display:
             ends = time.monotonic() + check_s
             while time.monotonic() < ends:
                 left = math.ceil(ends - time.monotonic())
-                show(None, "Tap anywhere to check", f"Each tap leaves a mark. Done in {left} s.", marks)
+                show(None, "Tap anywhere to check", f"Each tap leaves a mark. Done in {left} s.", marks, (3, 3))
                 with contextlib.suppress(asyncio.TimeoutError):
                     samples = await asyncio.wait_for(next_touch(), timeout=min(1.0, max(0.05, ends - time.monotonic())))
                     x, y = touch.apply(matrix, samples[-1][0], samples[-1][1])

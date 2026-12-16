@@ -158,6 +158,41 @@ def test_sliding_away_while_recording_cancels_and_a_swipe_is_not_a_hold():
     assert g.up(100, 120, 2.6) == [("page", 1)]  # right to left: onwards
 
 
+def test_sliding_away_shows_how_close_it_is_to_cancelling():
+    g = touch.Gestures(320, 240)
+    g.down(160, 120, 1.0, screen())
+    assert g.slide == 0.0
+    g.tick(1.3)
+    g.move(160 + 64, 120, 1.5)
+    assert g.slide == pytest.approx(0.5)  # half way to the 40% of the width that cancels
+    g.move(170, 125, 1.6)
+    assert g.slide < 0.1  # back again: still recording
+    assert g.up(170, 125, 2.0) == [("send",)]
+
+
+def test_a_tap_beside_an_approvals_buttons_turns_its_pages_and_nothing_else():
+    g = touch.Gestures(320, 240)
+    buttons = {"once": (164, 176, 148, 56), "deny": (8, 176, 148, 56)}
+    shown = screen(buttons=buttons, buttons_armed_at=0.0)
+    assert g.down(250, 80, 1.0, shown) == []  # no recording, no pause
+    assert g.up(250, 80, 1.1) == [("page", 1)]
+    g.down(40, 80, 2.0, shown)
+    assert g.up(40, 80, 2.1) == [("page", -1)]
+
+
+def test_the_hold_to_talk_pill_lights_while_a_hold_begins():
+    model, now, wall = demo.scene("empty")
+    painter = Painter(320, 240, canvas.RGB24)
+    painter.paint(model, now, wall)
+    y = 240 - painter.lay.dock // 2
+    resting = [painter.canvas.pixel(x, y) for x in range(320)]
+    assert resting.count(painter.t.accent) < 20  # only the little microphone
+    painter.pressed = "talk"
+    painter.paint(model, now, wall)
+    lit = [painter.canvas.pixel(x, y) for x in range(320)]
+    assert lit != resting and lit.count(painter.t.accent) > 60  # the pill is filled with the accent
+
+
 def test_a_tap_while_transcribing_cancels():
     g = touch.Gestures(320, 240)
     assert g.down(10, 10, 1.0, screen(voice="transcribing")) == [("cancel",)]
@@ -197,33 +232,42 @@ def test_approval_buttons_are_big_and_wait_a_moment():
         painter.paint(model, now, wall)
         once, deny = painter.buttons["once"], painter.buttons["deny"]
         assert once[3] >= BUTTON_MIN_HEIGHT and deny[3] >= BUTTON_MIN_HEIGHT
-        assert once[2] == deny[2] and once[2] * 2 >= size[0] - 3 * painter.lay.gutter
+        assert once[2] == deny[2] and once[2] * 2 >= size[0] - 3 * painter.lay.gutter - 1  # the width, all but margins
         assert once[0] > deny[0]  # Deny on the left, Allow once on the right
         assert "[Allow once]" in painter.shown and "[Deny]" in painter.shown
-        assert painter._status(model, now)[0] == "Hermes is asking"
+        assert painter.status == "Asking"
         model.prompt_at = now - 0.1
         painter.paint(model, now, wall)
         assert painter.buttons_armed_at == pytest.approx(now + 0.2)
     painter = Painter(320, 240, canvas.RGB565)
     model, now, wall = demo.scene("elsewhere")
     painter.paint(model, now, wall)
-    assert not painter.buttons and painter._status(model, now)[0] == "Answer this on another device"
+    assert not painter.buttons and painter.hint == "Answer this on another device"
 
 
 def test_the_voice_screens():
     painter = Painter(320, 240, canvas.RGB565)
     painter.paint(*demo.scene("listening"))
-    assert painter.shown[:2] == ["Listening", "4 s"] and "Let go to send." in painter.shown
+    assert painter.shown == ["Listening", "0:04"] and painter.status == "Listening"
+    assert painter.hint == "Let go to send. Slide away to cancel"
+    painter.paint(*demo.scene("sliding"))
+    assert painter.hint == "Keep sliding to cancel"
     painter.paint(*demo.scene("transcribing"))
-    assert painter.shown == ["Transcribing", "Tap to cancel."]
+    assert painter.shown == ["Transcribing"] and painter.hint == "Tap to cancel"
     painter.paint(*demo.scene("voice-error"))
     assert " ".join(painter.shown).startswith("Can't reach OpenRouter right now.")
+    assert painter.status == "Not sent" and painter.hint == "Hold to talk"  # hold again to try again
     model, now, wall = demo.scene("empty")
     painter.paint(model, now, wall)
-    assert painter._status(model, now)[0] == "Hold to talk"
+    assert painter.status == "Ready" and painter.hint == "Hold to talk"
+    assert painter.shown[0] == "Talk to Hermes"
     model.voice_available = False
     painter.paint(model, now, wall)
-    assert painter._status(model, now)[0] == "Ready"
+    assert painter.status == "Ready" and painter.hint == "Voice needs a key: lantern stt-key"
+    assert painter.shown[0] == "Voice is off"
+    model.voice_available, model.mic = True, False
+    painter.paint(model, now, wall)
+    assert painter.hint == "No microphone: plug one in"
 
 
 def test_pages_end_between_items_rather_than_in_one():
@@ -657,7 +701,7 @@ def test_holding_the_display_sends_a_voice_message(run, short_tmp, desk_ctx, ope
     async def main():
         with_key(short_tmp)
         async with touched(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, finger):
-            assert display.painter._status(display.model, time.monotonic())[0] == "Hold to talk"
+            assert display.painter.hint == "Hold to talk"
             holding = asyncio.ensure_future(finger.hold(160, 120, 1.6))
             await until(lambda: display.model.voice.get("state") == "listening", what="listening")
             await until(lambda: "Listening" in display.painter.shown, what="the listening screen")
@@ -715,7 +759,7 @@ def test_calibration_saves_three_taps(run, short_tmp, desk_ctx, monkeypatch):
 
             async def taps():
                 for x, y in touch.targets(320, 240):
-                    await until(lambda: any("Tap the cross" in line for line in display.painter.shown))
+                    await until(lambda: any("Tap the target" in line for line in display.painter.shown))
                     for _ in range(4):
                         os.write(write, touch.press(*raw_of(x, y)))
                         await asyncio.sleep(0.01)

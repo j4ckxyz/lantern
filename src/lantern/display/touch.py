@@ -262,7 +262,8 @@ class Gestures:
     - ``("press", name)``: a button is held (``""`` when no longer), and ``("answer", name)`` when
       it is let go of on the same button;
     - ``("pause",)``: someone touched the conversation, so its pages stop turning by themselves;
-    - ``("page", 1)`` or ``("page", -1)``: a tap on the right or left half, or a swipe;
+    - ``("page", 1)`` or ``("page", -1)``: a tap on the right or left half, or a swipe (beside an
+      approval's buttons, a tap turns the question's pages and does nothing else);
     - ``("record",)`` as a finger lands where a hold could talk, then ``("hold",)`` once it has
       stayed for :data:`HOLD_S`, and ``("send",)`` when it lifts. A tap or a swipe ends in
       ``("drop",)``, and its audio never leaves the display;
@@ -288,8 +289,11 @@ class Gestures:
                     return []  # it appeared a moment ago: this touch was not meant for it
                 touch.update(kind="button", button=name, rect=rect, on=True)
                 return [("press", name)]
-        if screen.mode != "chat" or screen.buttons:
-            return []  # on an approval, only its buttons do anything
+        if screen.mode != "chat":
+            return []
+        if screen.buttons:  # on an approval only the buttons answer; a tap elsewhere turns its pages
+            touch["kind"] = "tap"
+            return []
         touch["kind"] = "chat"
         actions: List[Action] = [("pause",)]
         if screen.can_talk:
@@ -302,6 +306,7 @@ class Gestures:
         if touch is None:
             return []
         out: List[Action] = []
+        touch["last_x"], touch["last_y"] = x, y
         far = max(abs(x - touch["x"]), abs(y - touch["y"]))
         if touch["kind"] == "button":
             on = _inside(touch["rect"], x, y)
@@ -334,6 +339,8 @@ class Gestures:
             return out + [("page", 1 if x >= self.width / 2 else -1)]
         if kind == "swipe":
             return out + [("page", 1 if x < touch["x"] else -1)]
+        if kind == "tap" and max(abs(x - touch["x"]), abs(y - touch["y"])) <= self.width * SWIPE:
+            return [("page", 1 if x >= self.width / 2 else -1)]
         return out
 
     def tick(self, now: float) -> List[Action]:
@@ -352,3 +359,12 @@ class Gestures:
     @property
     def touching(self) -> bool:
         return self._touch is not None
+
+    @property
+    def slide(self) -> float:
+        """While recording: how far the finger has slid towards cancelling, 0 to 1."""
+        touch = self._touch
+        if not touch or touch["kind"] != "voice":
+            return 0.0
+        far = max(abs(touch.get("last_x", touch["x"]) - touch["x"]), abs(touch.get("last_y", touch["y"]) - touch["y"]))
+        return min(1.0, far / (self.width * SLIDE_OFF))
