@@ -17,8 +17,11 @@ case "${1:-}" in
         calibrate=0
         for arg in "$@"; do [ "$arg" = --calibrate ] && calibrate=1; done
         # Calibrating needs the panel and its touch to itself: pause the display while it runs.
+        # Stopping the display gives the text console its framebuffer back (console.sh restore),
+        # so take it off again for the crosshairs when the panel is that framebuffer.
         if [ "$calibrate" = 1 ] && systemctl is-active --quiet lantern-display; then
             sudo systemctl stop lantern-display
+            sudo /opt/lantern/current/device/console.sh release || true
             "$@"
             status=$?
             sudo systemctl start lantern-display

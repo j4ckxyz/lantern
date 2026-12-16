@@ -45,6 +45,9 @@ class Model:
         if not up:
             self.turn = None
             self.prompt = None
+            # A voice message on screen belonged to that connection: the service cancels it for a
+            # screen that went away, or sends its transcript to every screen once it is done.
+            self.voice = {}
 
     def apply(self, msg: Dict[str, Any]) -> bool:
         """Take one event in. True when the screen may need drawing again."""

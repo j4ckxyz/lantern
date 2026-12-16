@@ -26,7 +26,7 @@ import pytest
 
 from conftest import until
 from lantern import config, stt
-from lantern.display import canvas, demo, mic, touch
+from lantern.display import app, canvas, demo, mic, touch
 from lantern.display.app import Display
 from lantern.display.model import Model
 from lantern.display.outputs import Memory
@@ -63,6 +63,13 @@ def test_a_touch_needs_two_steady_readings_and_ends_after_a_moment():
     assert reader.deadline() == pytest.approx(0.07 + touch.RELEASE_S)
     assert reader.tick(0.07 + touch.RELEASE_S) == [("up", 106, 201)]  # ...but staying up is
     assert not reader.touching
+
+
+def test_a_reading_that_jumps_as_the_pen_lands_is_not_where_the_touch_starts():
+    reader = touch.Reader((0, 255), (0, 4095), (0, 4095))
+    assert reader.feed(touch.press(3900, 150), 0.00) == []  # the first contact, far from the pen
+    assert reader.feed(touch.press(1000, 2000), 0.01) == []  # a jump: not steady yet
+    assert reader.feed(touch.press(1010, 2006), 0.02) == [("down", 1010, 2006)]  # two that agree
 
 
 def test_a_light_brush_is_not_a_touch():
@@ -727,6 +734,71 @@ def test_calibration_saves_three_taps(run, short_tmp, desk_ctx, monkeypatch):
             async with Link(str(config.socket_path(short_tmp))) as link:
                 answer = await link.call("settings.set", changes={"touch_calibration": matrix})
             assert answer["ok"] and service.settings["touch_calibration"] == pytest.approx(matrix)
+    run(main())
+
+
+def test_a_voice_message_that_loses_the_service_says_so(run, monkeypatch):
+    class Closed(Exception):  # what websockets raises when the connection drops mid-send
+        pass
+
+    class GoneLink:
+        async def request(self, op, timeout=30, **fields):
+            if op == "voice.start":
+                return {"ok": True, "id": "v9"}
+            raise Closed("no close frame received or sent")
+
+        async def send(self, op, **fields):
+            pass
+
+    async def main():
+        monkeypatch.setattr(mic, "Recorder", FakeRecorder)
+        display = Display(Memory(320, 240, canvas.RGB565))
+        display.link = GoneLink()
+        capture = app.Capture("plughw:CARD=Fake,DEV=0")
+        display.capture = capture
+        talking = asyncio.ensure_future(display._talk(capture))
+        await asyncio.sleep(0.05)
+        capture.set("holding")
+        await asyncio.sleep(0.3)
+        capture.set("released")
+        await asyncio.wait_for(talking, 5)
+        assert display.model.voice["state"] == "error"
+        assert display.model.voice["error"] == "Lost the connection to Lantern. Try again."
+        assert display.capture is None
+    run(main())
+
+
+def test_a_lost_service_forgets_the_voice_message_on_screen():
+    model = Model()
+    model.connected(True)
+    model.voice = {"id": "v1", "state": "transcribing", "since": 1.0, "level": 0.0}
+    model.connected(False)
+    assert model.voice == {}  # not stuck on "Transcribing" once it is back
+
+
+def test_calibration_stops_with_a_sentence_if_the_panel_goes_away(run, monkeypatch):
+    from lantern.errors import LanternError
+
+    async def main():
+        display = Display(Memory(320, 240, canvas.RGB565))
+        read, write = os.pipe()
+        os.set_blocking(read, False)
+        real = os.read
+
+        def broken(fd, n):
+            if fd == read:
+                raise OSError(19, "No such device")
+            return real(fd, n)
+
+        monkeypatch.setattr(app.os, "read", broken)
+        os.write(write, b"x")
+        try:
+            with pytest.raises(LanternError, match="stopped answering"):
+                await asyncio.wait_for(display.calibrate(read, (0, 255), check_s=0.3), 5)
+        finally:
+            monkeypatch.setattr(app.os, "read", real)
+            os.close(read)
+            os.close(write)
     run(main())
 
 

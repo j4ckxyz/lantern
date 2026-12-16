@@ -4,8 +4,9 @@ The kernel turns the panel into an input device (``/dev/input/eventN``); this re
 with nothing but ``struct``. A resistive panel is noisy, so:
 
 - a reading counts only with the pen down and, where the panel reports it, enough pressure;
-- a touch begins after two steady readings in a row, at their median, and ends only after
-  the pen has been up for a moment, so a flicker of contact is not a second tap;
+- a touch begins after two readings in a row that agree (within a few per cent of the panel's
+  range), at their median, and ends only after the pen has been up for a moment, so a flicker of
+  contact is not a second tap;
 - raw readings become pixels through a calibration (three taps on crosshairs, saved in the
   settings), which also takes care of the panel being turned or mirrored.
 """
@@ -33,6 +34,7 @@ def _eviocgabs(code: int) -> int:
 
 RELEASE_S = 0.06  # the pen must stay up this long before a touch is over
 PRESSURE_SHARE = 0.05  # readings below this share of the panel's pressure range are not a touch
+STEADY_SHARE = 0.04  # two readings closer than this share of each axis's range are steady
 
 
 class Sample(NamedTuple):
@@ -131,13 +133,17 @@ class Reader:
     reading, and returns what happened: ``("down", x, y)``, ``("move", x, y)`` and ``("up", x, y)``
     in raw units. ``tick`` ends a touch whose pen has stayed up long enough."""
 
-    def __init__(self, pressure_range: Optional[Tuple[int, int]] = None):
+    def __init__(self, pressure_range: Optional[Tuple[int, int]] = None,
+                 x_range: Optional[Tuple[int, int]] = None, y_range: Optional[Tuple[int, int]] = None):
         self._buffer = b""
         self._x = self._y = 0
         self._pressure: Optional[int] = None
         self._contact = False
         low, high = pressure_range or (0, 0)
         self._min_pressure = low + (high - low) * PRESSURE_SHARE if high > low else 0
+        # A resistive panel's first reading as the pen lands is often far off: a touch starts once
+        # two readings in a row agree. The ADS7846 driver reports 12-bit values unless told otherwise.
+        self._tolerance = tuple(max(4.0, (r[1] - r[0]) * STEADY_SHARE) for r in (x_range or (0, 4095), y_range or (0, 4095)))
         self._steady: List[Sample] = []
         self.touching = False
         self._last = Sample(0, 0, 0)
@@ -175,15 +181,21 @@ class Reader:
             self._up_since = None  # a flicker: the same touch goes on
             self._last = sample
             return [("move", sample.x, sample.y)]
+        if self._steady and not self._close(self._steady[-1], sample):
+            self._steady.clear()  # it jumped: start again from this reading
         self._steady.append(sample)
+        del self._steady[:-3]
         if len(self._steady) < 2:
             return []
-        xs = sorted(s.x for s in self._steady[-3:])
-        ys = sorted(s.y for s in self._steady[-3:])
+        xs = sorted(s.x for s in self._steady)
+        ys = sorted(s.y for s in self._steady)
         self._last = Sample(xs[len(xs) // 2], ys[len(ys) // 2], sample.pressure)
         self.touching = True
         self._up_since = None
         return [("down", self._last.x, self._last.y)]
+
+    def _close(self, a: Sample, b: Sample) -> bool:
+        return abs(a.x - b.x) <= self._tolerance[0] and abs(a.y - b.y) <= self._tolerance[1]
 
     def tick(self, now: float) -> List[Tuple[str, int, int]]:
         if self.touching and self._up_since is not None and now - self._up_since >= RELEASE_S:

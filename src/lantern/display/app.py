@@ -198,7 +198,7 @@ class Display:
                      x_range: Optional[Tuple[int, int]] = None, y_range: Optional[Tuple[int, int]] = None) -> None:
         """Read touches from ``fd`` (the panel's event device, opened non-blocking)."""
         self._touch_fd = fd
-        self._reader = touch.Reader(pressure)
+        self._reader = touch.Reader(pressure, x_range, y_range)
         self._stretch = touch.stretch(x_range or (0, 4095), y_range or (0, 4095), self.width, self.height)
         self.model.touch = True
         self._mic_checked = -math.inf
@@ -373,6 +373,10 @@ class Display:
         except LanternError as exc:
             if capture.state != "cancelled" and str(exc) != "Cancelled.":
                 self._voice_error(capture, str(exc))
+        except Exception as exc:  # the connection closed under it (websockets has its own errors)
+            log.info("voice: %s", type(exc).__name__)
+            if capture.state != "cancelled":
+                self._voice_error(capture, "Lost the connection to Lantern. Try again.")
         finally:
             await recorder.stop()
             if reading is not None and not reading.done():
@@ -421,16 +425,24 @@ class Display:
 
     # -- calibration ----------------------------------------------------------------------------
 
-    async def calibrate(self, fd: int, pressure: Optional[Tuple[int, int]], check_s: float = 15.0) -> touch.Matrix:
+    async def calibrate(self, fd: int, pressure: Optional[Tuple[int, int]], check_s: float = 15.0,
+                        ranges: Tuple[Optional[Tuple[int, int]], Optional[Tuple[int, int]]] = (None, None)) -> touch.Matrix:
         """Three crosshairs to tap; then the taps land as marks, to check. Returns the matrix."""
-        reader = touch.Reader(pressure)
+        reader = touch.Reader(pressure, *ranges)
         touches: "asyncio.Queue[Tuple[str, int, int]]" = asyncio.Queue()
         loop = asyncio.get_running_loop()
 
         def readable() -> None:
-            with contextlib.suppress(BlockingIOError):
-                for item in reader.feed(os.read(fd, 64 * touch.EVENT.size), time.monotonic()):
-                    touches.put_nowait(item)
+            try:
+                data = os.read(fd, 64 * touch.EVENT.size)
+            except BlockingIOError:
+                return
+            except OSError:  # unplugged, or the driver went away: stop, rather than wait forever
+                loop.remove_reader(fd)
+                touches.put_nowait(("gone", 0, 0))
+                return
+            for item in reader.feed(data, time.monotonic()):
+                touches.put_nowait(item)
 
         async def next_touch() -> List[Tuple[int, int]]:
             samples: List[Tuple[int, int]] = []
@@ -441,6 +453,8 @@ class Display:
                     for item in reader.tick(time.monotonic()):
                         touches.put_nowait(item)
                     continue
+                if kind == "gone":
+                    raise LanternError("The touch panel stopped answering. Check its wiring and the ads7846 line.")
                 if kind in ("down", "move"):
                     samples.append((x, y))
                 elif samples:
@@ -476,7 +490,8 @@ class Display:
                     marks.append((int(x), int(y)))
             return matrix
         finally:
-            loop.remove_reader(fd)
+            with contextlib.suppress(Exception):
+                loop.remove_reader(fd)
 
 
 # -- the command ------------------------------------------------------------------------------------
@@ -648,9 +663,9 @@ def _calibrate(args: argparse.Namespace, rotate: int) -> int:
     display = Display(output, rotate, socket_path=args.socket, url_file=os.environ.get("LANTERN_URL_FILE"))
 
     async def run() -> touch.Matrix:
-        fd, pressure, _, _ = _open_touch(found)
+        fd, pressure, x_range, y_range = _open_touch(found)
         try:
-            matrix = await display.calibrate(fd, pressure)
+            matrix = await display.calibrate(fd, pressure, ranges=(x_range, y_range))
         finally:
             os.close(fd)
         rounded = [round(v, 6) for v in matrix]
