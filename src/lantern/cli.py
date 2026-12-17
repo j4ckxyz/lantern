@@ -328,10 +328,6 @@ def cmd_fakehermes(args: argparse.Namespace) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    import signal
-
-    if hasattr(signal, "SIGPIPE"):  # `lantern status | head` ends quietly, as other commands do
-        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     parser = argparse.ArgumentParser(prog="lantern", description="A desk device for your own Hermes Agent.")
     parser.add_argument("--version", action="version", version=f"lantern {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -432,3 +428,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return fail(str(exc))
     except KeyboardInterrupt:
         return 130
+    except BrokenPipeError:
+        # `lantern status | head`: the reader went away, so end quietly, as other commands do.
+        # (Not by resetting SIGPIPE: that would also let a closed socket kill `lantern run`,
+        # `lantern display` or `lantern talk`.)
+        with contextlib.suppress(OSError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141
