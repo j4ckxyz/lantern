@@ -64,7 +64,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     test('long reply with code and a table', async ({ page }) => {
       await openChat(page, { theme })
-      await say(page, 'something long')
+      await say(page, 'something long', { full: true })
       await page.locator('.md table').scrollIntoViewIfNeeded()
       await settle(page)
       await expect(page).toHaveScreenshot(`long-${theme}.png`)
@@ -166,7 +166,7 @@ for (const size of ['compact', 'large'] as const) {
 
   test(`long reply, ${size} text`, async ({ page }) => {
     await openChat(page, { size })
-    await say(page, 'something long')
+    await say(page, 'something long', { full: true })
     await page.locator('.md .code').first().scrollIntoViewIfNeeded()
     await settle(page)
     await expect(page).toHaveScreenshot(`long-${size}.png`)

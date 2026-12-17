@@ -28,6 +28,14 @@ export interface OpenOptions {
   size?: 'compact' | 'comfortable' | 'large'
   /** Profiles, side chats and New chat on screen (the desk's simple mode hides them). */
   conversations?: boolean
+  /** An older Hermes, without commands, compaction or speech. */
+  oldHermes?: boolean
+  /** The lock screen's demo widgets, as Hermes might set them. */
+  widgets?: boolean
+  /** A theme Hermes chose (the mock knows ocean and ember). */
+  look?: 'ocean' | 'ember'
+  /** Seconds without use before the lock screen. */
+  lock?: number
 }
 
 export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void> {
@@ -37,6 +45,10 @@ export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void>
   if (opts.theme) q.set('theme', opts.theme)
   if (opts.size) q.set('size', opts.size)
   if (opts.conversations) q.set('conversations', '1')
+  if (opts.oldHermes) q.set('hermes', 'old')
+  if (opts.widgets) q.set('widgets', 'demo')
+  if (opts.look) q.set('look', opts.look)
+  if (opts.lock) q.set('lock', String(opts.lock))
   await page.goto(`/?${q}`)
   await page.evaluate(() => document.fonts.ready)
 }
@@ -48,9 +60,10 @@ export async function openChat(page: Page, opts: OpenOptions = {}): Promise<void
 }
 
 /** Send a message and wait until the turn is over and the reply has finished typing. */
-export async function say(page: Page, text: string): Promise<void> {
+export async function say(page: Page, text: string, opts: { full?: boolean } = {}): Promise<void> {
   await page.locator('textarea').fill(text)
-  await page.keyboard.press('Enter')
+  // Ctrl+Enter asks for a full answer (the desk asks for short ones otherwise).
+  await page.keyboard.press(opts.full ? 'Control+Enter' : 'Enter')
   const mine = page.locator('.msg-user').filter({ hasText: text }).last()
   await expect(mine).toBeVisible()
   // The reply right after it shows its time and speaker button only once it has typed itself out.

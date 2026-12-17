@@ -29,6 +29,7 @@ from .auth import Auth
 from .bridge import Bridge
 from .conversation import Conversation
 from .pairing import PORT as PAIR_PORT, Pairing
+from .deskhost import DeskHost
 from .dashboard import SpeechFallback, Hermes
 from .errors import LanternError, NeedsSignIn
 from .links import Blocked, Fetcher
@@ -123,6 +124,8 @@ class Service:
         self._voice: Optional[_Voice] = None
         self._voice_sent_at = 0.0  # when a transcript went to Hermes, to time its first words
         self._voice_available = False  # as the last hello said
+        self.desk = DeskHost(self.home, self.broadcast)
+        self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
         self._setup_auth()
 
     def _setup_auth(self) -> None:
@@ -149,12 +152,15 @@ class Service:
         self._unix = await asyncio.start_unix_server(self._serve_unix, path=str(path), limit=SOCKET_LIMIT)
         os.chmod(path, 0o600)
         log.info("local socket at %s", path)
+        if self.settings.get("hermes_tools"):
+            await self.desk.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
         if self.pairing is not None:
             await self.pairing.stop()
+        await self.desk.stop()
         if self.hermes is not None:
             await self.hermes.gateway.close()
         await self.bridge.stop()
@@ -177,8 +183,9 @@ class Service:
             self.hermes = Hermes(self.auth.base, self.auth, self.conversation.on_event, self.conversation.on_request)
             await self._set_state(CONNECTING)
             started = time.monotonic()
+            self._attempt = asyncio.ensure_future(self.hermes.gateway.run(self._on_open))
             try:
-                await self.hermes.gateway.run(self._on_open)
+                await self._attempt
                 error, detail = "The connection to Hermes closed.", ""
             except NeedsSignIn as exc:
                 self.conversation.connection_lost()
@@ -187,7 +194,13 @@ class Service:
                 delay = 1.0
                 continue
             except asyncio.CancelledError:
-                raise
+                task = asyncio.current_task()
+                if self._stopping or (task is not None and task.cancelling()):
+                    raise
+                # Only this attempt was cancelled: a new address or a sign-in. Start again at once.
+                self.conversation.connection_lost()
+                delay = 1.0
+                continue
             except Exception as exc:  # anything at all: say so, wait, try again
                 error, detail = _explain(exc)
                 log.info("connection to Hermes ended: %s (%s)", error, detail)
@@ -206,20 +219,81 @@ class Service:
         await self._set_state(OFFLINE)
 
     async def _sleep(self, seconds: Optional[float]) -> bool:
-        """Wait, but wake at once when asked (a sign-in, a new address, Retry). True when woken."""
-        self._wake.clear()
+        """Wait, but wake at once when asked (a sign-in, a new address, Retry), including when that
+        was asked while the last attempt was still running. True when woken."""
         try:
             await asyncio.wait_for(self._wake.wait(), seconds)
-            return True
+            woke = True
         except asyncio.TimeoutError:
-            return False
+            woke = False
+        self._wake.clear()
+        return woke
+
+    def _restart_attempt(self) -> None:
+        """Give up on a connection attempt in progress (to an address that is no longer wanted)."""
+        attempt = getattr(self, "_attempt", None)
+        if attempt is not None and not attempt.done() and (self.hermes is None or not self.hermes.gateway.connected):
+            attempt.cancel()
 
     async def _on_open(self) -> None:
         assert self.hermes is not None
         await self.conversation.start(self.hermes, self.settings)
         self.error = self.detail = ""
+        self._features = self.features()
         await self._set_state(READY)
         self.broadcast(self.snapshot())
+        asyncio.ensure_future(self._learn_features())
+        asyncio.ensure_future(self._offer_desk())
+        asyncio.ensure_future(self._learn_hermes_settings())
+
+    async def _learn_hermes_settings(self) -> None:
+        """Whether Hermes tells the model about reactions (its ``display.message_reactions``)."""
+        if self.hermes is None:
+            return
+        with contextlib.suppress(Exception):
+            cfg = await self.hermes.config()
+            display = cfg.get("display") if isinstance(cfg.get("display"), dict) else {}
+            self.reactions_seen = bool(display.get("message_reactions")) if cfg else None
+            self.broadcast({"type": "hermes", "hermes": {"reactions_seen": self.reactions_seen}})
+
+    async def _offer_desk(self) -> None:
+        """Make sure Hermes has this desk among its MCP servers (instant when it already has)."""
+        if self.hermes is None or not self.settings.get("hermes_tools"):
+            return
+        await self.desk.start()
+        await self.desk.register(self.hermes, [p["name"] for p in self.conversation.profiles] or ["default"])
+
+    async def _desk_tools(self, on: bool) -> None:
+        """The owner turned Hermes's desk tools on or off."""
+        names = [p["name"] for p in self.conversation.profiles] or ["default"]
+        if on:
+            await self.desk.start()
+            if self.hermes is not None and self.state == READY:
+                await self.desk.register(self.hermes, names)
+        else:
+            if self.hermes is not None and self.state == READY:
+                await self.desk.unregister(self.hermes, names)
+            await self.desk.stop()
+            self.desk._status(state="off", error="")
+
+    def features(self) -> Dict[str, bool]:
+        """What the connected Hermes can do for the desk (all true until it shows otherwise)."""
+        if self.hermes is None:
+            return {"commands": True, "compact": True, "profiles": True, "speech": True}
+        return self.hermes.features()
+
+    def _features_changed(self) -> None:
+        now = self.features()
+        if now != getattr(self, "_features", None):
+            self._features = now
+            self.broadcast({"type": "features", "features": now})
+
+    async def _learn_features(self) -> None:
+        """Ask for the command list once after connecting, so the screen knows straight away whether
+        this Hermes has commands (an older one may not)."""
+        with contextlib.suppress(Exception):
+            await self.conversation.commands()
+        self._features_changed()
 
     async def _set_state(self, state: str, error: str = "", detail: str = "", **extra: Any) -> None:
         changed = (state, error, detail) != (self.state, self.error, self.detail)
@@ -242,6 +316,9 @@ class Service:
             "profiles": c.profiles, "view": c.public_view(), "turn": c.public_turn(), "prompt": c.public_prompt(),
             "settings": dict(self.settings), "dev": self.dev, "voice": self._voice_status(),
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
+            "features": self.features(),
+            "widgets": self.desk.widgets.public(), "theme": self.desk.theme, "mcp": dict(self.desk.status),
+            "hermes": {"reactions_seen": self.reactions_seen},
         }
 
     def broadcast(self, msg: Dict[str, Any]) -> None:
@@ -311,8 +388,13 @@ class Service:
 
     async def _handle(self, client: _Client, msg: Dict[str, Any]) -> None:
         op, req = str(msg.get("op") or ""), msg.get("req")
+        if op not in ("alive", "status", "screen"):
+            self.desk.last_used = time.time()  # someone is at the desk (for Hermes's desk_status)
         try:
-            result = await self._op(op, msg, client)
+            try:
+                result = await self._op(op, msg, client)
+            finally:
+                self._features_changed()
         except Exception as exc:  # every op gets an answer, never a silent hang
             if not isinstance(exc, (LanternError, ConnectionError, asyncio.TimeoutError, ValueError, KeyError, TypeError)):
                 log.exception("op %s failed", op)
@@ -348,6 +430,8 @@ class Service:
             self.settings.update(changes)
             config.save_settings(self.settings, self.home)
             self.broadcast({"type": "settings", "settings": dict(self.settings)})
+            if "hermes_tools" in changes:
+                asyncio.ensure_future(self._desk_tools(bool(changes["hermes_tools"])))
             if changes.get("conversations") is False and self.conversation.view.get("kind") != "main":
                 # Back to the simple desk: its one conversation is the main chat.
                 with contextlib.suppress(Exception):
@@ -382,6 +466,19 @@ class Service:
                 await self.conversation.stop()
                 return {}
             return await self.conversation.run_command(text)
+        if op == "screen":
+            self.desk.screen = "lock" if msg.get("view") == "lock" else "chat"
+            return None
+        if op == "widgets.clear":
+            self.desk.widgets.set_all([])
+            return None
+        if op == "theme.reset":
+            self.desk.set_theme({})
+            return None
+        if op == "mcp.retry":
+            self._ready()
+            await self._offer_desk()
+            return {"mcp": dict(self.desk.status)}
         if op == "pair.start":
             if self.pairing is not None and self.pairing.state in ("waiting", "working"):
                 return {"pairing": self.pairing.public()}
@@ -444,7 +541,22 @@ class Service:
             return {"voice": voice}
         self._ready()
         if op == "send":
-            return {"id": await c.send(str(msg.get("text") or ""))}
+            length = msg.get("length")
+            style = "full" if length == "full" else "brief" if self.settings.get("short_replies") else ""
+            return {"id": await c.send(str(msg.get("text") or ""), style=style)}
+        if op == "react":
+            emoji = msg.get("emoji")
+            if emoji is not None and (not isinstance(emoji, str) or not 0 < len(emoji) <= 8):
+                raise LanternError("That is not an emoji the desk can send.")
+            return {"reactions": await c.react(str(msg.get("message_id") or ""), emoji)}
+        if op == "expand":
+            return {"id": await c.expand(str(msg.get("message_id") or ""))}
+        if op == "reactions.enable":
+            assert self.hermes is not None
+            await self.hermes.set_config({"display": {"message_reactions": True}})
+            self.reactions_seen = True
+            self.broadcast({"type": "hermes", "hermes": {"reactions_seen": True}})
+            return None
         if op == "stop":
             self._stop_speaking()
             await c.stop()
@@ -592,6 +704,7 @@ class Service:
         self.conversation.view = self.conversation._empty_view("default")
         if self.hermes is not None:
             await self.hermes.gateway.close()
+        self._restart_attempt()
         self._wake.set()
         self.broadcast(self.snapshot())
 
@@ -676,6 +789,7 @@ class Service:
             if not started:
                 self.broadcast({"type": "speech.start", "id": speech_id, "message_id": message_id, "sample_rate": 24000})
             self.broadcast({"type": "speech.end", "id": speech_id, "reason": reason, **({"error": error} if error else {})})
+            self._features_changed()
             if self._speech is not None and self._speech[0] == speech_id:
                 self._speech = None
 

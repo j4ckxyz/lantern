@@ -22,12 +22,15 @@ version is still in the history.
 | **A face for the desk** | Beside the conversation, a panel shows who you are talking to and the time. While Hermes works it lists what it is doing, tool by tool. The screen is true black, so it melts into the display's black glass, and a soft light behind the panel shows Hermes's state: calm when idle, breathing while it works, amber when it needs you |
 | **Simple by default** | Just talk to your agent: the desk is one conversation, the same main chat your phone and computer show, so you can carry on where you left off. Profiles, side chats and compaction are one switch away in Settings |
 | **Replies as they are written** | A soft animation while Hermes thinks (its reasoning stays out of the way), then the reply streams at a steady reading pace, with Markdown, tables and highlighted code |
+| **Short answers on a small screen** | Messages typed on the desk ask Hermes for a few short lines with the key point first, still complete. Hold Send (or press `Ctrl+Enter`) for a full answer, or ask for the longer version of any reply afterwards. Your phone and computer get their usual answers: only the desk's own messages carry the request |
+| **Hold a message for more** | Hold any message, or right-click it with a mouse: react with an emoji (sent back to Hermes), ask for a longer answer, reply with a quote, edit and send yours again, read it aloud or copy it |
 | **Hermes's commands** | Type `/` for the commands Hermes's other apps offer, such as `/usage`, `/title`, `/personality` and your skills, with a list that narrows as you type |
 | **Pictures, audio and files** | Whatever the agent sends appears inline. Pictures open full screen, and audio has a player. Files get a QR code, so your phone can download them |
 | **Links you can take with you** | Links become cards with the page's title and icon. Tap one for a large QR code to scan with your phone |
 | **Read aloud** | Any reply can be spoken through Hermes's own text-to-speech, or every reply by choice |
 | **Asks before risky things** | When Hermes wants approval for a command, the desk shows exactly what will run. From the desk you can allow it once or deny it, nothing broader |
 | **Keyboard, mouse or touch** | Type anywhere to talk to Hermes. Every action has a shortcut (press `?` for the list), a mouse gets hover states, and the pointer hides itself when you are not using it |
+| **A lock screen Hermes fills in** | After a while the desk shows a large clock and widgets: the weather, the time somewhere else, your inbox, anything. The desk is one of Hermes's MCP servers as soon as you sign in, so you just ask Hermes for them; widgets can fetch their own data, or Hermes keeps them up to date. Hermes can also change the desk's colours |
 | **Set up from your phone** | Scan a QR code on the desk and type your Hermes address and sign-in on your phone, the way you would sign in a games console. Or type them on the desk: a bare name is enough |
 | **Built like an appliance** | A quiet boot splash and no console. Logs and swap stay in RAM to spare the SD card. It reconnects by itself and says plainly why when it cannot |
 
@@ -59,7 +62,8 @@ version is still in the history.
 
 ## Set it up
 
-You need a Hermes you already run, and a way for the desk to reach it:
+You need a Hermes you already run (0.12 or later; 0.20.3 or later for everything), and a way for
+the desk to reach it:
 [Tailscale](https://tailscale.com) (recommended: the easiest, and encrypted), your home network,
 or your own https address behind a reverse proxy. You also need:
 
@@ -87,6 +91,11 @@ or your own https address behind a reverse proxy. You also need:
 4. **On the screen**, type your Hermes address and sign in. A bare name is enough: the desk works
    out `https://` or `http://...:9119` itself and tells you what it found. Or tap
    **Use your phone instead**, scan the QR code and type the details on your phone. That's all.
+
+For Hermes to fill in the lock screen it has to reach the desk (port 8771): over Tailscale, or on
+your home network. What it can do there is limited to widgets, colours and short notices on the
+screen; it cannot read anything from the desk. Turn it off in Settings and the desk takes itself
+out of Hermes.
 
 Without Tailscale, install with `--no-tailscale`. The desk warns you if an address would send
 your password across the internet unencrypted.

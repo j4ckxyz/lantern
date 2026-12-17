@@ -55,7 +55,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     test('long reply', async ({ page }) => {
       await openChat(page, { theme })
-      await say(page, 'something long')
+      await say(page, 'something long', { full: true })
       await page.locator('.md table').scrollIntoViewIfNeeded()
       await settle(page)
       await expect(page).toHaveScreenshot(`l-long-${theme}.png`)
@@ -122,6 +122,14 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page).toHaveScreenshot(`l-thinking-${theme}.png`)
     })
 
+    test('lock screen with widgets', async ({ page }) => {
+      await openChat(page, { theme, widgets: true })
+      await page.evaluate(() => window.dispatchEvent(new Event('lantern:lock')))
+      await expect(page.locator('.lock .widget')).toHaveCount(6)
+      await page.waitForTimeout(500)
+      await expect(page).toHaveScreenshot(`l-lock-${theme}.png`)
+    })
+
     test('offline', async ({ page }) => {
       await openApp(page, { mock: 'offline', theme })
       await expect(page.getByText('Hermes is not answering')).toBeVisible()
@@ -130,6 +138,14 @@ for (const theme of ['dark', 'light'] as const) {
     })
   })
 }
+
+test('lock screen in a theme Hermes chose', async ({ page }) => {
+  await openChat(page, { widgets: true, look: 'ember' })
+  await page.evaluate(() => window.dispatchEvent(new Event('lantern:lock')))
+  await expect(page.locator('.lock .widget')).toHaveCount(6)
+  await page.waitForTimeout(500)
+  await expect(page).toHaveScreenshot('l-lock-ember.png')
+})
 
 test('landscape, large text', async ({ page }) => {
   await openChat(page, { size: 'large' })

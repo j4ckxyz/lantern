@@ -36,6 +36,10 @@ hardware.
 | `src/lantern/media.py` | `MEDIA:` tags (Hermes's own rules), media ids, fetching and caching the bytes |
 | `src/lantern/address.py` | What someone types as their Hermes address: typos repaired, the likely URLs ranked (Tailscale, home network, https proxy) |
 | `src/lantern/pairing.py` | Setting the desk up from a phone: a one-time page on the local network with a QR code and a short code |
+| `src/lantern/mcp.py` | The desk as an MCP server for Hermes (Streamable HTTP, tools only, bearer token) |
+| `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, and what the tools do |
+| `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, and fetching the ones that get their own data |
+| `src/lantern/theme.py` | Colours Hermes may choose, checked for contrast and for black edges |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
 | `src/lantern/stt.py` | Voice messages to text through OpenRouter: silence trimmed, WAV, one kept-alive HTTPS connection. Only the service calls it, with the key in `openrouter-key` (0600); nothing here logs the key, the audio or the words |
 | `src/lantern/bridge.py` | HTTP and WebSocket on 127.0.0.1 for the screen, token-gated |
@@ -66,7 +70,7 @@ cd ui && npm run dev         # open the Vite address at 640x360, device scale fa
 
 ```sh
 make test                    # pyflakes, the em dash check, pytest (35 to 55 s), Vitest
-cd ui && npm run e2e         # Playwright screenshots and flows: landscape 640x360 and portrait 360x640, scale 2
+cd ui && npm run e2e         # Playwright screenshots and flows: 640x360 and 360x640 at scale 2; 320x240 and 240x320 at scale 1
 ```
 
 Unix socket paths are limited to about 100 characters, so tests that start the service use the
@@ -98,7 +102,8 @@ it with `-o faulthandler_timeout=20`.
 
 1. `make test` passes, and `cd ui && npm run build && npm run e2e` pass.
 2. If you touched the UI, look at the screenshots in both themes and at comfortable and large text,
-   in landscape (the desk's normal way round) and portrait. If you touched the small display,
+   in landscape (the desk's normal way round) and portrait, and at 320x240 and 240x320 at scale 1
+   (the web screen's small layout, `styles/mini.css`). If you touched the small display,
    look at its screens: `lantern display --demo <scene> --png x.png --size 320x240` (and
    240x320, and `--theme light`), or `make display-shots`.
 3. If you touched `device/`, ShellCheck is clean, and you said plainly what has not been run on a

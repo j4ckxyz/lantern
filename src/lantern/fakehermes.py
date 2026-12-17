@@ -53,6 +53,8 @@ PLAIN_PARAMS: Dict[str, set] = {
     "commands.catalog": {"session_id", "profile"},
     "slash.exec": {"session_id", "command", "profile"},
     "command.dispatch": {"name", "arg", "session_id", "profile"},
+    "reload.mcp": {"session_id", "confirm", "always", "rev"},
+    "message.react": {"session_id", "profile", "row_id", "newest_role", "emoji", "author"},
 }
 
 class _RpcFail(Exception):
@@ -75,6 +77,21 @@ CATALOG = {
                  "/shell": {"desktop": "terminal"}},
     "categories": [], "skills": {}, "skill_count": 0,
 }
+
+# What the fake puts on the desk's lock screen when asked (the shapes src/lantern/widgets.py checks).
+DEMO_WIDGETS = [
+    {"id": "home", "type": "weather", "title": "Manchester", "latitude": 53.48, "longitude": -2.24, "units": "C"},
+    {"id": "tokyo", "type": "clock", "title": "Tokyo", "zone": "Asia/Tokyo"},
+    {"id": "inbox", "type": "stat", "title": "Inbox", "data": {"value": 4, "unit": "unread", "caption": "2 from Sam", "trend": "up"}},
+    {"id": "nyc", "type": "clock", "title": "New York", "zone": "America/New_York"},
+    {"id": "mail", "type": "list", "title": "Latest email", "size": "wide", "data": {"items": [
+        {"text": "Sam Patel", "detail": "Website copy, final draft"},
+        {"text": "Parcelforce", "detail": "Your parcel is at the depot"},
+        {"text": "School office", "detail": "Parents' evening slots"}]}},
+]
+
+BRIEF_REPLY = ("Three things this week: **parents' evening** Tuesday at 18:00 (bring the reading log), the VAT "
+               "return on the 7th, and your 07:42 train on Friday.")
 
 LONG_REPLY = """## Your week at a glance
 
@@ -151,9 +168,23 @@ def wav(pcm: bytes, rate: int = 24000) -> bytes:
     return buf.getvalue()
 
 
+# ``flavour="old"``: a Hermes from before profiles, commands, compaction, streaming speech and the
+# heartbeat, whose plain socket also takes fewer keys and words its refusals differently.
+OLD_MISSING = {"profiles.list", "profiles.get_asset", "commands.catalog", "slash.exec", "command.dispatch",
+               "session.compress", "gateway.ping", "client.capabilities"}
+OLD_UNKNOWN_KEYS = {"defer_history", "omit_messages", "inline_images", "cols", "hidden", "follow_profile_config",
+                    "include_hidden", "surface", "profile"}
+
+
 class FakeHermes:
     def __init__(self, username: str = "ada", password: str = "pw", host: str = "127.0.0.1", port: int = 0,
-                 word_delay: float = 0.02, version: str = "0.22.5"):
+                 word_delay: float = 0.02, version: str = "0.22.5", flavour: str = "current",
+                 hang_commands: bool = False):
+        # flavour: "current" (0.22.5), "old" (see OLD_MISSING) or "future" (more in everything it
+        # sends, and refusals listed the session-authority way).
+        self.flavour = flavour
+        # Like a Hermes whose command worker never starts: slash.exec is never answered.
+        self.hang_commands = hang_commands
         self.username, self.password = username, password
         self.host, self.port = host, port
         self.word_delay = word_delay
@@ -164,6 +195,12 @@ class FakeHermes:
         self.codes: Dict[str, str] = {}               # code -> challenge
         self.pkce: Dict[str, str] = {}                # pkce cookie -> challenge
         self.tickets: set = set()
+        self.cookie_sessions: set = set()
+        # profile -> name -> {"url", "token"}: MCP servers added through the dashboard API
+        self.mcp_servers: Dict[str, Dict[str, Dict[str, str]]] = {}
+        self.mcp_reloads = 0
+        self.styles: List[str] = []  # the desk's note on each turn: brief, full or none
+        self.config: Dict[str, Any] = {"display": {"message_reactions": False}}
         self.token_ttl = 12 * 3600
         self.rpc_log: List[tuple] = []
         self.connections: list = []
@@ -250,6 +287,12 @@ class FakeHermes:
         app.router.add_get("/api/ws", self._ws)
         app.router.add_get("/api/audio/speak-stream", self._speak_stream)
         app.router.add_post("/api/audio/speak", self._speak)
+        app.router.add_get("/api/config", self._config_get)
+        app.router.add_put("/api/config", self._config_put)
+        app.router.add_get("/api/mcp/servers", self._mcp_list)
+        app.router.add_post("/api/mcp/servers", self._mcp_add)
+        app.router.add_delete("/api/mcp/servers/{name}", self._mcp_remove)
+        app.router.add_post("/api/mcp/servers/{name}/test", self._mcp_test)
         app.router.add_get("/api/sessions", self._sessions)
         app.router.add_get("/api/sessions/search", self._search)
         app.router.add_get("/api/sessions/{sid}", self._session)
@@ -268,6 +311,8 @@ class FakeHermes:
             await self._runner.cleanup()
 
     def _bearer(self, request) -> bool:
+        if self.flavour == "old":  # before native sign-in: a session cookie from password-login
+            return request.cookies.get("hermes_session", "") in self.cookie_sessions
         header = request.headers.get("Authorization", "")
         token = header[7:] if header.startswith("Bearer ") else ""
         entry = self.tokens.get(token)
@@ -281,12 +326,16 @@ class FakeHermes:
     async def _status(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.json_response({"version": "0.17.2", "auth_required": True, "auth_providers": ["basic"]})
         return web.json_response({"version": self.version, "release_date": "2026.9.24", "auth_required": True,
                                   "auth_providers": ["basic"], "auth_flows": ["cookie", "native_pkce"]})
 
     async def _authorize(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.json_response({"detail": "Not Found"}, status=404)
         q = request.query
         if q.get("code_challenge_method") != "S256" or not q.get("code_challenge"):
             return web.json_response({"detail": "bad request"}, status=400)
@@ -305,7 +354,12 @@ class FakeHermes:
             return web.json_response({"detail": "Invalid credentials"}, status=401)
         pending = self.pkce.pop(request.cookies.get("hermes_session_pkce", ""), None)
         if pending is None:
-            return web.json_response({"ok": True, "next": "/"})
+            response = web.json_response({"ok": True, "next": "/"})
+            if self.flavour == "old":
+                session = "cs-" + uuid.uuid4().hex
+                self.cookie_sessions.add(session)
+                response.set_cookie("hermes_session", session, httponly=True)
+            return response
         info = json.loads(pending)
         code = uuid.uuid4().hex
         self.codes[code] = info["challenge"]
@@ -383,7 +437,7 @@ class FakeHermes:
         row = self.sessions.get(request.match_info["sid"])
         if row is None:
             return web.json_response({"detail": "Session not found"}, status=404)
-        return web.json_response(row)
+        return web.json_response({**row, "message_count": len(self.messages.get(request.match_info["sid"], []))})
 
     async def _messages(self, request):
         from aiohttp import web
@@ -396,12 +450,17 @@ class FakeHermes:
         q = request.query
         rows = self.messages.get(sid, [])
         limit, offset = int(q.get("limit") or 500), int(q.get("offset") or 0)
-        if q.get("order") == "latest":
+        if self.flavour == "old":  # before 0.20.1: oldest first, whatever was asked, and no "order"
+            page = rows[offset:offset + limit]
+            return web.json_response({"session_id": sid, "messages": page,
+                                      "pagination": {"limit": limit, "offset": offset, "returned": len(page)}})
+        order = q.get("order") or ("latest" if not q.get("limit") else "oldest")
+        if order == "latest":
             end = max(len(rows) - offset, 0)
             page = rows[max(end - limit, 0):end]
         else:
             page = rows[offset:offset + limit]
-        return web.json_response({"session_id": sid, "messages": page,
+        return web.json_response({"session_id": sid, "messages": page, "order": order,
                                   "pagination": {"limit": limit, "offset": offset, "returned": len(page)}})
 
     async def _download(self, request):
@@ -419,6 +478,8 @@ class FakeHermes:
     async def _speak(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.Response(status=404)
         if not self._bearer(request):
             return self._deny()
         body = await request.json()
@@ -430,6 +491,8 @@ class FakeHermes:
     async def _speak_stream(self, request):
         from aiohttp import web
 
+        if self.flavour == "old":
+            return web.Response(status=404)
         if request.query.get("ticket") not in self.tickets:
             return web.Response(status=401)
         self.tickets.discard(request.query["ticket"])
@@ -455,6 +518,105 @@ class FakeHermes:
         await ws.close()
         return ws
 
+    async def _config_get(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        return web.json_response(self.config)
+
+    async def _config_put(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        body = await request.json()
+
+        def merge(into: Dict[str, Any], new: Dict[str, Any]) -> None:
+            for k, v in new.items():
+                if isinstance(v, dict) and isinstance(into.get(k), dict):
+                    merge(into[k], v)
+                else:
+                    into[k] = v
+        merge(self.config, body.get("config") or {})
+        return web.json_response({"ok": True})
+
+    # -- MCP servers, and calling them as Hermes's agent would ------------------------------------
+
+    async def _mcp_list(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        rows = self.mcp_servers.get(request.query.get("profile") or "default", {})
+        return web.json_response({"servers": [{"name": n, "transport": "http", "url": c["url"], "auth": "header",
+                                               "enabled": True, "source": "config"} for n, c in sorted(rows.items())]})
+
+    async def _mcp_add(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        body = await request.json()
+        profile = body.get("profile") or request.query.get("profile") or "default"
+        rows = self.mcp_servers.setdefault(profile, {})
+        if body.get("name") in rows:
+            return web.json_response({"detail": f"Server '{body['name']}' already exists"}, status=409)
+        if body.get("auth") != "header" or not body.get("bearer_token") or not body.get("url"):
+            return web.json_response({"detail": "Bearer token is required"}, status=400)
+        rows[body["name"]] = {"url": body["url"], "token": body["bearer_token"]}
+        return web.json_response({"name": body["name"], "transport": "http", "url": body["url"], "auth": "header"})
+
+    async def _mcp_remove(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        rows = self.mcp_servers.get(request.query.get("profile") or "default", {})
+        if rows.pop(request.match_info["name"], None) is None:
+            return web.json_response({"detail": "not found"}, status=404)
+        return web.json_response({"ok": True})
+
+    async def mcp_request(self, name: str, method: str, params: Optional[Dict[str, Any]] = None,
+                          profile: str = "default") -> Dict[str, Any]:
+        """One JSON-RPC request to an added MCP server, as Hermes's MCP client sends it."""
+        import aiohttp
+
+        server = self.mcp_servers[profile][name]
+        headers = {"Authorization": f"Bearer {server['token']}", "Accept": "application/json, text/event-stream",
+                   "Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
+        # A time limit: on Python 3.11 a server that closes while a connection is being accepted can
+        # leave it open and unread, and the request would wait forever.
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as http:
+            body = {"jsonrpc": "2.0", "id": uuid.uuid4().hex[:8], "method": method, "params": params or {}}
+            async with http.post(server["url"], json=body, headers=headers) as response:
+                if response.status >= 400:
+                    raise RuntimeError(f"MCP server answered {response.status}")
+                return await response.json()
+
+    async def mcp_call(self, tool: str, arguments: Dict[str, Any], name: str = "lantern-desk") -> Dict[str, Any]:
+        reply = await self.mcp_request(name, "tools/call", {"name": tool, "arguments": arguments})
+        return reply.get("result") or {"isError": True, "content": [{"type": "text", "text": str(reply.get("error"))}]}
+
+    async def _mcp_test(self, request):
+        from aiohttp import web
+
+        if not self._bearer(request):
+            return self._deny()
+        name, profile = request.match_info["name"], request.query.get("profile") or "default"
+        if name not in self.mcp_servers.get(profile, {}):
+            return web.json_response({"detail": "not found"}, status=404)
+        try:
+            init = await self.mcp_request(name, "initialize", {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake-hermes", "version": "0"}},
+                profile)
+            assert init["result"]["serverInfo"]["name"]
+            listed = await self.mcp_request(name, "tools/list", {}, profile)
+            tools = [(t["name"], t.get("description", "")) for t in listed["result"]["tools"]]
+        except Exception as exc:
+            return web.json_response({"ok": False, "error": str(exc) or type(exc).__name__, "tools": []})
+        return web.json_response({"ok": True, "tools": [{"name": n, "description": d} for n, d in tools]})
+
     # -- /api/ws ------------------------------------------------------------------------------
 
     async def _ws(self, request):
@@ -468,7 +630,14 @@ class FakeHermes:
         self.connections.append(ws)
         answers: Dict[str, asyncio.Future] = {}
         ws._lantern_answers = answers  # type: ignore[attr-defined]
-        await self._event(ws, "gateway.ready", {"skin": {}, "change_events": True, "heartbeat": True, "replay_epoch": "fake"})
+        ready = {"skin": {}, "change_events": True, "heartbeat": True, "replay_epoch": "fake"}
+        if self.flavour == "old":
+            ready = {"skin": {}}
+        elif self.flavour == "future":
+            ready.update(protocol=9, features=["everything"], session_authority=False, motd="hello from the future")
+        await self._event(ws, "gateway.ready", ready)
+        if self.flavour == "future":
+            await self._event(ws, "presence.update", {"who": "someone", "new_field": [1, 2, 3]})
         try:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
@@ -488,16 +657,27 @@ class FakeHermes:
         method, params = frame["method"], frame.get("params") or {}
         self.rpc_log.append((method, params))
         allowed = PLAIN_PARAMS.get(method)
+        if self.flavour == "old" and method in OLD_MISSING:
+            allowed = None
+        if allowed is not None and self.flavour == "old":
+            allowed = allowed - OLD_UNKNOWN_KEYS
         if allowed is None:
-            reply = {"error": {"code": -32601, "message": f"method not found: {method}"}}
+            reply = {"error": {"code": -32601, "message": f"Method not found: {method}"}}
         else:
             extra = sorted(set(params) - allowed)
-            if extra:
+            if extra and self.flavour == "old":
+                reply = {"error": {"code": -32602, "message": f"{method}() got an unexpected keyword argument '{extra[0]}'"}}
+            elif extra and self.flavour == "future":
+                reply = {"error": {"code": 4001, "message": "invalid params", "data": {"fields": extra, "hint": "upgrade"}}}
+            elif extra:
                 reply = {"error": {"code": 4000, "message": f"invalid params for {method}: {extra[0]}: Extra inputs are "
                                    "not permitted - the client and the Hermes backend are out of sync"}}
             else:
                 try:
-                    reply = {"result": await self._method(ws, method, params)}
+                    result = await self._method(ws, method, params)
+                    if self.flavour == "future" and isinstance(result, dict):
+                        result = {**result, "added_in_a_later_release": {"anything": True}}
+                    reply = {"result": result}
                 except _RpcFail as exc:
                     reply = {"error": {"code": exc.code, "message": exc.message}}
                 except LookupError as exc:
@@ -575,7 +755,34 @@ class FakeHermes:
             return {"status": "compressed", "removed": removed, "compressed": True}
         if method == "commands.catalog":
             return CATALOG
+        if method == "message.react":
+            live = self.live.get(p["session_id"])
+            if live is None:
+                raise LookupError("session not found")
+            rows = self.messages.get(live["stored"], [])
+            if p.get("row_id") is not None:
+                row = next((r for r in rows if r["id"] == p["row_id"]), None)
+            else:
+                row = next((r for r in reversed(rows) if r["role"] == (p.get("newest_role") or "assistant")), None)
+            if row is None:
+                raise LookupError("message not found")
+            mine = [r for r in row.get("reactions", []) if r["author"] == "user"]
+            others = [r for r in row.get("reactions", []) if r["author"] != "user"]
+            emoji = p.get("emoji")
+            if emoji and not any(r["emoji"] == emoji for r in mine):
+                mine = [{"emoji": emoji, "author": "user", "at": time.time(), "seen": False}]
+            else:
+                mine = []
+            row["reactions"] = others + mine
+            return {"row_id": row["id"], "reactions": row["reactions"]}
+        if method == "reload.mcp":
+            if not p.get("confirm"):
+                return {"status": "confirm_required", "message": "Reply /reload-mcp now to proceed"}
+            self.mcp_reloads += 1
+            return {"status": "reloaded"}
         if method == "slash.exec":
+            if self.hang_commands:
+                await asyncio.Event().wait()
             name, _, arg = str(p.get("command") or "").strip().lstrip("/").partition(" ")
             name = {"h": "help"}.get(name.lower(), name.lower())
             if name == "plan":
@@ -628,6 +835,9 @@ class FakeHermes:
 
     async def _turn(self, ws, runtime: str, stored: str, text: str) -> None:
         self._add(stored, "user", text)
+        # Like the model, read the desk's note on its own messages, and answer the words before it.
+        self.styles.append("brief" if "answer in a few short lines" in text else "full" if "full answer is fine" in text else "")
+        text = text.split("\n\n(Sent from my Lantern desk", 1)[0]
         low = text.lower()
         turn_id = uuid.uuid4().hex[:8]
         self.interrupted.discard(runtime)
@@ -656,6 +866,22 @@ class FakeHermes:
                 {"qid": "q1", "question": "Tea or coffee?", "choices": ["Tea", "Coffee"]},
                 {"qid": "q2", "question": "Anything to go with it?"}]})
             reply = "Noted: " + json.dumps(answer.get("answers"), sort_keys=True)
+        elif ("lock screen" in low or "colours" in low) and any(self.mcp_servers.values()):
+            # Like the model would: use the desk's own MCP tools, which change its screen.
+            calls = [("desk_status", {})]
+            if "lock screen" in low:
+                calls.append(("set_widgets", {"widgets": DEMO_WIDGETS}))
+            if "colours" in low:
+                calls.append(("set_theme", {"preset": "forest"}))
+            for n, (tool, arguments) in enumerate(calls):
+                name = f"mcp_lantern_desk_{tool}"
+                await self._event(ws, "tool.start", {"tool_id": f"d{n}", "name": name}, runtime)
+                result = await self.mcp_call(tool, arguments)
+                await asyncio.sleep(0.5)
+                await self._event(ws, "tool.complete", {"tool_id": f"d{n}", "name": name, "duration_s": 0.3,
+                                                        "error": bool(result.get("isError"))}, runtime)
+            reply = ("Done. Your lock screen has the weather in Manchester, Tokyo and New York, your inbox and the "
+                     "latest email." if "lock screen" in low else "Done: forest green, from your desk's own presets.")
         elif "error" in low:
             await self._stream(ws, runtime, "Let me try that", turn_id, repeat_one=False)
             await self._event(ws, "message.complete", {"text": "", "status": "error",
@@ -669,9 +895,10 @@ class FakeHermes:
             reply = f"[[audio_as_voice]]\nMEDIA:{self.home}/cache/audio/tts_reply.wav"
         elif "links" in low:
             reply = ("Two good reads: [the Touch Display 2 page](https://www.raspberrypi.com/products/touch-display-2/) "
-                     "and https://www.gov.je/Travel/ for ferry times.")
-        elif "long" in low:
-            reply = LONG_REPLY
+                     "and https://www.nationalrail.co.uk/ for train times.")
+        elif "long" in low or "full, detailed version" in low:
+            # Brief when the desk asked for brief; the whole thing otherwise (or when asked for in full).
+            reply = BRIEF_REPLY if self.styles and self.styles[-1] == "brief" else LONG_REPLY
         else:
             reply = f"You said: *{text}*. This is the **fake Hermes**, echoing."
         if "slow" in low:

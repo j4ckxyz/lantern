@@ -6,7 +6,7 @@
 //
 // Start states, from the page address: ?mock=setup | signin | offline | connecting | empty
 // Theme and text size: &theme=light&size=large
-// Trigger words in a message: slow, media, links, approve, ask, error, long, wait (holds until
+// Trigger words in a message: slow, media, links, approve, ask, error, long, "lock screen", "colours" (Hermes using the desk's MCP tools), wait (holds until
 // stopped). Anything else gets a short echo.
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -32,6 +32,41 @@ const FAVICONS = { 'raspberrypi.com': tile(64, [197, 26, 74]), default: tile(64,
 const BANNER = banner()
 
 // -- a fixed world ------------------------------------------------------------------------------
+
+const BRIEF = "Three things this week: **parents' evening** on Tuesday at 18:00 (bring the reading log), the VAT return on the 7th, and your 07:42 train on Friday. Want the details?"
+
+const BRIEF_DISPLAY = 'Add `dtoverlay=vc4-kms-dsi-ili9881-5inch` to `config.txt` and reboot. If it stays black, reseat the ribbon cable. Want the full steps?'
+
+const LONG_WEEKEND = `Here is the whole weekend, in order.
+
+### Friday
+- **07:42** Train to Leeds from Piccadilly, platform 13. Coach C, seat 42 is booked.
+- **18:00** Back on the 17:15. Sam said they would meet you at the station.
+
+### Saturday
+- **09:30** Parkrun at Heaton Park. Rain is likely until 10:00, so take the long-sleeved top.
+- **14:00** Collect the parcel from the depot before it closes at 16:00. Bring the card they left.
+
+### Sunday
+- Nothing booked. The VAT return is due on the 7th, so this is a good gap for it: about an hour, and the receipts are already in the shared folder.
+
+Want me to set reminders for the train and the depot?`
+
+// What Hermes might put on the lock screen (the same shapes src/lantern/widgets.py checks).
+const DEMO_WIDGETS = [
+  { id: 'home', type: 'weather', title: 'Manchester', size: 'small', units: 'C', data: { temperature: 11, summary: 'Light rain', high: 13, low: 6 } },
+  { id: 'tokyo', type: 'clock', title: 'Tokyo', size: 'small', zone: 'Asia/Tokyo', data: {} },
+  { id: 'inbox', type: 'stat', title: 'Inbox', size: 'small', data: { value: 4, unit: 'unread', caption: '2 from Sam', trend: 'up' } },
+  { id: 'nyc', type: 'clock', title: 'New York', size: 'small', zone: 'America/New_York', data: {} },
+  { id: 'mail', type: 'list', title: 'Latest email', size: 'wide', data: { items: [{ text: 'Sam Patel', detail: 'Website copy, final draft' }, { text: 'Parcelforce', detail: 'Your parcel is at the depot' }, { text: 'School office', detail: "Parents' evening slots" }] } },
+  { id: 'steps', type: 'progress', title: 'Steps today', size: 'wide', data: { value: 0.62, caption: '6,200 of 10,000' } },
+]
+const THEMES = {
+  forest: { preset: 'forest', accent: '#4fd18b', on_accent: '#05050a', aura: { idle: '#0f4a2c', working: '#36c47a', waiting: '#e0b84a' } },
+  rose: { preset: 'rose', accent: '#ff6f9c', on_accent: '#05050a', aura: { idle: '#4d1630', working: '#ff5a8a', waiting: '#ffb84d' } },
+  ocean: { preset: 'ocean', accent: '#3fb6ff', on_accent: '#05050a', aura: { idle: '#0b3550', working: '#2aa0f0', waiting: '#f5a640' } },
+  ember: { preset: 'ember', accent: '#ff8a3d', on_accent: '#05050a', aura: { idle: '#7a2e0b', working: '#ff7a1a', waiting: '#ffc04d' } },
+}
 
 const msg = (id, role, text, ts, extra = {}) => ({ id, role, text, ts, media: [], ...extra })
 
@@ -205,7 +240,12 @@ wss.on('connection', (ws, req) => {
 
   const world = {
     state: q.get('mock') === 'setup' ? 'setup' : q.get('mock') === 'signin' ? 'signin' : q.get('mock') === 'offline' ? 'offline' : q.get('mock') === 'connecting' ? 'connecting' : 'ready',
-    settings: { ...SETTINGS, ...(q.get('theme') ? { theme: q.get('theme') } : {}), ...(q.get('size') ? { text_size: q.get('size') } : {}), ...(q.get('conversations') ? { conversations: true } : {}) },
+    settings: { ...SETTINGS, ...(q.get('theme') ? { theme: q.get('theme') } : {}), ...(q.get('size') ? { text_size: q.get('size') } : {}), ...(q.get('conversations') ? { conversations: true } : {}), ...(q.get('lock') ? { lock_after_s: Number(q.get('lock')) } : {}) },
+    widgets: q.get('widgets') === 'demo' ? DEMO_WIDGETS : [],
+    reactionsSeen: false,
+    style: 'brief',
+    topic: 'long',
+    theme: q.get('look') && THEMES[q.get('look')] ? THEMES[q.get('look')] : {},
     profiles: PROFILES(),
     view: { profile: 'default', session_id: 'main-default', kind: 'main', title: 'Main chat', messages: q.get('mock') === 'empty' ? [] : mainHistory(), has_more: q.get('mock') !== 'empty' },
     page: 0,
@@ -225,6 +265,11 @@ wss.on('connection', (ws, req) => {
       profiles: world.state === 'setup' ? [] : world.profiles,
       view: world.state === 'setup' ? null : world.view,
       turn: null, prompt: null, settings: world.settings, dev: true, voice: { available: false, error: '' },
+      widgets: world.widgets,
+      hermes: { reactions_seen: world.reactionsSeen },
+      theme: world.theme,
+      mcp: { state: 'connected', url: 'http://lantern.example.ts.net:8771/mcp', error: '', calls: 3, tools: 8 },
+      features: q.get('hermes') === 'old' ? { commands: false, compact: false, profiles: false, speech: false } : { commands: true, compact: true, profiles: true, speech: true },
     })
 
   hello()
@@ -350,18 +395,66 @@ wss.on('connection', (ws, req) => {
         ],
       })
     }
+    if (t.includes('lock screen') || t.includes('colours')) {
+      // Hermes using the desk's own MCP tools (src/lantern/mcp.py), as it would for real.
+      const widgets = t.includes('lock screen')
+      activity(turn, 'Thinking')
+      await sleep(500)
+      const tools = [{ id: 'd1', name: 'mcp_lantern_desk_desk_status', label: 'Looking at the desk', state: 'running' }]
+      activity(turn, '', tools)
+      await sleep(700)
+      tools[0] = { ...tools[0], state: 'done', duration_s: 0.1 }
+      tools.push(widgets
+        ? { id: 'd2', name: 'mcp_lantern_desk_set_widgets', label: 'Setting up the lock screen', state: 'running' }
+        : { id: 'd2', name: 'mcp_lantern_desk_set_theme', label: "Changing the desk's colours", state: 'running' })
+      activity(turn, '', [...tools])
+      await sleep(900)
+      tools[1] = { ...tools[1], state: 'done', duration_s: 0.2 }
+      activity(turn, '', [...tools])
+      if (widgets) {
+        world.widgets = DEMO_WIDGETS
+        out({ type: 'widgets', widgets: world.widgets })
+      } else {
+        world.theme = THEMES.forest
+        out({ type: 'theme', theme: world.theme })
+      }
+      const said = widgets
+        ? 'Done. Your lock screen now has the weather here, Tokyo and New York, your inbox, the latest email and your steps.'
+        : 'Done: a forest green, with a warm amber while I wait for you. Say "reset the colours" to go back.'
+      await stream(turn, said)
+      return finish(turn, said)
+    }
     if (t.includes('links')) {
       const said = 'The official page has the dimensions and the cable options: [Touch Display 2](https://www.raspberrypi.com/products/touch-display-2/). There is also a mounting guide at https://example.org/missing-page if you want a stand.'
       await stream(turn, said)
       return finish(turn, said)
     }
-    if (t.includes('long')) {
+    if (t.includes('long') || t.includes('weekend') || t.includes('display') || t.includes('full, detailed version')) {
+      // Like the service's note: short on the desk unless a full answer was asked for.
+      const expanding = t.includes('full, detailed version')
+      if (!expanding) world.topic = t.includes('display') ? 'display' : t.includes('weekend') ? 'weekend' : 'long'
       activity(turn, 'Thinking')
       await sleep(400)
-      await stream(turn, LONG, { chunk: 14, every: 30 })
-      return finish(turn, LONG)
+      if (world.style === 'brief' && !expanding) {
+        const brief = world.topic === 'display' ? BRIEF_DISPLAY : BRIEF
+        await stream(turn, brief)
+        return finish(turn, brief)
+      }
+      const full = world.topic === 'weekend' ? LONG_WEEKEND : LONG
+      await stream(turn, full, { chunk: 14, every: 30 })
+      return finish(turn, full)
     }
-    const said = `You said: "${text.trim()}". Try **slow**, **media**, **links**, **approve**, **ask**, **error** or **long** to see the other replies.`
+    if (t.includes('driving lesson')) {
+      // A reply to "what's on today", or the same message edited.
+      activity(turn, 'Thinking')
+      await sleep(500)
+      const said = t.includes('sam')
+        ? 'Sam is free from 16:30, so I have moved the **driving lesson to 17:00** and told your instructor.'
+        : 'Done. The **driving lesson is now at 17:00**. Your instructor has the new time.'
+      await stream(turn, said)
+      return finish(turn, said)
+    }
+    const said = `You said: "${text.replace(/^(> .*\n)+\n?/, '').trim()}". Try **slow**, **media**, **links**, **approve**, **ask**, **error** or **long** to see the other replies.`
     await stream(turn, said)
     return finish(turn, said)
   }
@@ -444,9 +537,31 @@ wss.on('connection', (ws, req) => {
         add(k)
         return reply(m, { output: outputs[name] })
       }
+      case 'react': {
+        const target = world.view.messages.find((x) => x.id === m.message_id)
+        if (!target) return reply(m, {}, false, 'That message is no longer here.')
+        const others = (target.reactions || []).filter((r) => r.author !== 'you')
+        const had = (target.reactions || []).some((r) => r.author === 'you' && r.emoji === m.emoji)
+        target.reactions = [...others, ...(m.emoji && !had ? [{ emoji: m.emoji, author: 'you' }] : [])]
+        out({ type: 'message', message: target })
+        return reply(m, { reactions: target.reactions })
+      }
+      case 'expand': {
+        if (!ready) return reply(m, {}, false, 'Not connected to Hermes yet.')
+        const u = msg(nextId('u'), 'user', 'Longer answer, please', now())
+        add(u)
+        reply(m, { id: u.id })
+        world.style = 'full'
+        return runTurn('give me the full, detailed version')
+      }
+      case 'reactions.enable':
+        world.reactionsSeen = true
+        out({ type: 'hermes', hermes: { reactions_seen: true } })
+        return reply(m)
       case 'send': {
         if (!ready) return reply(m, {}, false, 'Not connected to Hermes yet.')
         if (world.turn) return reply(m, {}, false, 'Hermes is still answering. Stop it first, or wait.')
+        world.style = m.length === 'full' ? 'full' : world.settings.short_replies === false ? '' : 'brief'
         const u = msg(nextId('u'), 'user', String(m.text || ''), now())
         add(u)
         reply(m, { id: u.id })
@@ -556,6 +671,18 @@ wss.on('connection', (ws, req) => {
         world.settings = { ...world.settings, ...(m.changes || {}) }
         out({ type: 'settings', settings: world.settings })
         return reply(m, { settings: world.settings })
+      case 'screen':
+        return reply(m)
+      case 'widgets.clear':
+        world.widgets = []
+        out({ type: 'widgets', widgets: [] })
+        return reply(m)
+      case 'theme.reset':
+        world.theme = {}
+        out({ type: 'theme', theme: {} })
+        return reply(m)
+      case 'mcp.retry':
+        return reply(m, { mcp: { state: 'connected', url: 'http://lantern.example.ts.net:8771/mcp', error: '', calls: 3, tools: 8 } })
       case 'pair.start': {
         const pairing = { state: 'waiting', error: '', code: 'K7Q-4MP', expires_in: 600, url: 'http://192.168.1.30:8770/?k=demo-key', addresses: ['http://lantern.local:8770', 'http://192.168.1.30:8770'] }
         world.pairing = pairing

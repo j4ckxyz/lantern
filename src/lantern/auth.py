@@ -36,6 +36,9 @@ from .errors import LanternError, NeedsSignIn
 log = logging.getLogger("lantern.auth")
 
 REFRESH_EARLY_S = 120
+# Older Hermes cookie sessions say nothing about how long they last; sign in again (with a saved
+# password) well before a typical day-long cookie would run out.
+COOKIE_LIFETIME_S = 6 * 3600
 _TOKEN_RE = re.compile(r'__HERMES_SESSION_TOKEN__\s*=\s*"([^"]+)"')
 _REDIRECT = "http://127.0.0.1:53682/callback"
 
@@ -119,7 +122,11 @@ class Http:
         if response.status in (401, 403):
             raise NeedsSignIn("Hermes wants you to sign in again.")
         if response.status >= 400:
-            raise LanternError(response.detail() or f"Hermes answered {response.status} for {path}.")
+            detail = response.detail() or ""
+            if "client_upgrade_required" in detail or "client_upgrade_required" in response.text()[:2000]:
+                raise LanternError(f"Your Hermes needs a newer version of Lantern for this ({path}). "
+                                   "Update the desk to keep using it.")
+            raise LanternError(detail or f"Hermes answered {response.status} for {path}.")
         return response.json()
 
 
@@ -150,7 +157,7 @@ class Auth:
 
     @property
     def signed_in(self) -> bool:
-        return bool(self.creds.get("refresh_token") or self.creds.get("access_token"))
+        return bool(self.creds.get("refresh_token") or self.creds.get("access_token") or self.creds.get("cookie"))
 
     @property
     def username(self) -> str:
@@ -167,6 +174,8 @@ class Auth:
             return {}
         if float(self.creds.get("expires_at") or 0) - time.time() < REFRESH_EARLY_S:
             await self.recover(expired=True)
+        if self.creds.get("cookie"):  # a Hermes from before native sign-in (0.16 to 0.19.0)
+            return {"Cookie": str(self.creds["cookie"])}
         token = self.creds.get("access_token")
         return {"Authorization": f"Bearer {token}"} if token else {}
 
@@ -178,13 +187,13 @@ class Auth:
         """
         if self.open_dashboard:
             return await self.read_page_token()
-        stale = self.creds.get("access_token")
+        stale = self.creds.get("access_token") or self.creds.get("cookie")
         async with self._lock:
-            if self.creds.get("access_token") != stale:
+            if (self.creds.get("access_token") or self.creds.get("cookie")) != stale:
                 return True  # another caller refreshed while this one waited
             if not expired and not self.signed_in:
                 return False
-            if self.creds.get("refresh_token") and await self._refresh():
+            if self.creds.get("refresh_token") and not self.creds.get("cookie") and await self._refresh():
                 return True
             password = self.creds.get("password")
             if password:
@@ -222,6 +231,9 @@ class Auth:
         status = await self._public_json("/api/status")
         providers = [p for p in (status.get("auth_providers") or []) if isinstance(p, str)]
         provider = "basic" if "basic" in providers or not providers else providers[0]
+        flows = status.get("auth_flows")
+        if isinstance(flows, list) and "native_pkce" not in flows:
+            return await self._cookie_flow(provider, username, password, remember)
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         state = secrets.token_urlsafe(12)
@@ -229,6 +241,8 @@ class Auth:
             "provider": provider, "code_challenge": challenge, "code_challenge_method": "S256",
             "redirect_uri": _REDIRECT, "state": state}), "GET", None, {"Accept": "application/json"}, 20, 1_000_000)
         cookies = _cookies(authorize.headers)
+        if authorize.status in (404, 405):  # older than native sign-in, without saying so in /api/status
+            return await self._cookie_flow(provider, username, password, remember)
         if authorize.status >= 400 or not cookies:
             raise LanternError("This Hermes does not offer the sign-in native apps use. Update Hermes and try again.")
         login = await _run(_fetch, self.base + "/auth/password-login", "POST",
@@ -254,6 +268,31 @@ class Auth:
         if tokens.status >= 400:
             raise LanternError(f"Hermes did not hand over a session: {tokens.detail() or tokens.status}")
         self._take(tokens.json() or {}, username, password if remember else None)
+
+    async def _cookie_flow(self, provider: str, username: str, password: str, remember: bool) -> None:
+        """Hermes 0.16 to 0.19.0: password sign-in that answers with a session cookie and nothing to
+        refresh it, so the desk signs in again (with a saved password) when it runs out."""
+        login = await _run(_fetch, self.base + "/auth/password-login", "POST",
+                           json.dumps({"provider": provider, "username": username, "password": password}).encode(),
+                           {"Accept": "application/json", "Content-Type": "application/json"}, 20, 1_000_000)
+        if login.status == 401:
+            if self.creds.get("password"):
+                self.creds.pop("password", None)
+                self._save()
+            raise NeedsSignIn("That username or password is not right.")
+        if login.status == 429:
+            raise LanternError("Too many attempts. Wait a minute and try again.")
+        if login.status >= 400:
+            raise LanternError(f"Hermes would not sign in: {login.detail() or login.status}")
+        cookies = _cookies(login.headers)
+        if not cookies:
+            raise LanternError("Hermes signed in but handed over no session. Update Hermes and try again.")
+        self.creds = {"base": self.base, "username": username, "provider": provider,
+                      "cookie": "; ".join(f"{k}={v}" for k, v in cookies.items()),
+                      "expires_at": time.time() + COOKIE_LIFETIME_S}
+        if remember and password:
+            self.creds["password"] = password
+        self._save()
 
     async def _refresh(self) -> bool:
         response = await _run(_fetch, self.base + "/auth/native/refresh", "POST",

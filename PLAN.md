@@ -47,6 +47,56 @@ Asked for on 19 November 2026, after the first build:
   `source: gui`, and closing a card answered on another device (`approval.settled`). Also speech
   falling back to a whole clip when a voice cannot stream.
 
+- **Works with older and newer Hermes.** Nothing assumes a version. Optional keys a Hermes refuses
+  are dropped and retried, however it words the refusal. A method it lacks is remembered for the
+  connection and its feature turns off (`features` in the protocol: commands, compaction,
+  profiles, speech), so the screen hides it. Native sign-in where `/api/status` offers it,
+  cookie sign-in for 0.16 to 0.19.0, the page token for open loopback dashboards; history read
+  from the end where `order=latest` is ignored (before 0.20.1); a plain refusal below 0.12.
+  0.20.3 or later gives everything. After a command Hermes does not finish, the desk waits three
+  minutes before sending another, because each one holds one of Hermes's eight worker threads.
+
+- **The desk as one of Hermes's MCP servers** (19 November 2026). As soon as it is signed in, the
+  desk adds itself to each profile's MCP servers through the dashboard (`POST /api/mcp/servers`,
+  URL plus a bearer token Hermes keeps in its `.env`), has Hermes test the connection, and asks it
+  to reload its MCP servers once (`reload.mcp`, confirmed), so open chats get the tools at once.
+  When everything is already in place nothing changes, so reconnecting is instant and costs no
+  prompt cache. The server (`mcp.py`) speaks Streamable HTTP with plain JSON answers, tools only,
+  and refuses anything with an `Origin` header; it was checked against the MCP Python SDK at the
+  version Hermes pins (2.3.0). Tools: `desk_status`, `set_widgets`, `put_widget`,
+  `update_widget_data`, `remove_widget`, `set_theme`, `reset_theme`, `show_notice`. Widgets are
+  data with a fixed drawing per type (clock, weather, stat, text, list, progress); a widget can
+  fetch its own data from a public https JSON address (same guards as link previews, at most
+  every five minutes) or Hermes pushes values. Themes are colours only, checked so text stays
+  readable and the edges stay black. The lock screen (clock and widgets) comes after
+  `lock_after_s` without use. Hermes must be able to reach the desk (Tailscale or the home
+  network); the owner can turn all of it off in Settings, which removes the desk from Hermes.
+
+- **Short answers on the desk, more when asked** (19 November 2026). Each message typed on the
+  desk ends with a short note in brackets asking for a few short lines, key point first; the desk
+  hides the note when it shows its own messages. It is per message, not per chat, because the
+  main chat is shared: the desk resumes it with `source: gui` like Hermes's own apps, so other
+  clients' answers and the chat's system prompt are untouched. Side chats only the desk uses keep
+  the `lantern` source. Hold Send or `Ctrl+Enter` sends with a note that a full answer is fine;
+  **Longer answer** on a reply (`expand`) asks for the full version of that answer. Settings can
+  turn the short note off (`short_replies`).
+- **A message's menu** (19 November 2026). Hold a message (480 ms) or right-click it: six emoji
+  reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
+  only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply
+  (a quote in the message), Edit and send again, Read aloud and Copy text.
+- **The web screen on a small panel** (17 December 2026). Apart from `lantern display` (section
+  12), the browser screen now lays out on a small screen too, for a kiosk that runs Chromium on
+  one, such as the 2.8-inch panel at scale 1, where a CSS pixel is about the size of one on the
+  5-inch panel at scale 2. Type keeps its size and the layout gives way: any screen of 480x480 or
+  less gets the `mini` layout (`ui/src/styles/mini.css`). One column; a 40 px header whose avatar
+  carries the state light, with what Hermes is doing and the tool it is running in place of its
+  name and chat title, and the time at the right; sheets as drawers from the right; an approval
+  or question in the message box's place with Stop in the header; the lock screen's clock beside
+  its widgets (stacked at 240x320). Body text is 16/22 px (14 and 18 for compact and large), and
+  the state light is kept small because wide, dark gradients band in 16-bit colour. The
+  installer's `--small-display` mode still runs `lantern display` and no browser; running the
+  kiosk on the SPI panel has not been set up or tried.
+
 ## 1. Decisions
 
 | Area | Decision | Why |

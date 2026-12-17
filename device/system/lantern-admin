@@ -3,7 +3,8 @@
 # which is the only account that can read the sign-in and the OpenRouter key (`lantern stt-key`).
 # `lantern display` and `lantern talk` run as the screen's account instead, which may draw on the
 # small display's panel, read its touch panel and record from the microphone, but cannot read the
-# sign-in or the key.
+# sign-in or the key. LANTERN_PASSWORD (for a scripted sign-in) is passed through without ever
+# appearing in the process list.
 case "${1:-}" in
     display|talk)
         LANTERN_DISPLAY_FB="" LANTERN_DISPLAY_ROTATE="" LANTERN_DISPLAY_THEME="" LANTERN_DISPLAY_TEXT_SIZE=""
@@ -27,4 +28,4 @@ case "${1:-}" in
         exec "$@"
         ;;
 esac
-exec sudo -u lantern LANTERN_HOME=/var/lib/lantern /opt/lantern/current/venv/bin/lantern "$@"
+exec sudo -u lantern --preserve-env=LANTERN_PASSWORD LANTERN_HOME=/var/lib/lantern /opt/lantern/current/venv/bin/lantern "$@"

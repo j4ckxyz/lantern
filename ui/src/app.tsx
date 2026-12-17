@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { speech } from './audio/speech'
 import { ChatView, chatHandle } from './components/ChatView'
 import { Composer, composerHandle } from './components/Composer'
 import { SetupScreen, SigninScreen, Splash } from './components/Gate'
 import { ImageViewer } from './components/ImageViewer'
 import { PromptCard } from './components/PromptCard'
-import { MenuSheet, ProfilesSheet, QrSheet, SettingsSheet, ShortcutsSheet } from './components/Sheets'
+import { MenuSheet, MessageMenu, ProfilesSheet, QrSheet, SettingsSheet, ShortcutsSheet } from './components/Sheets'
 import { StatusLine } from './components/StatusLine'
 import { Toasts } from './components/Toasts'
+import { LockScreen } from './components/LockScreen'
 import { TopBar } from './components/TopBar'
-import { Presence } from './components/Presence'
+import { MiniBar, Presence } from './components/Presence'
 import type { AppState } from './protocol/state'
 import type { Settings } from './protocol/types'
 import { client, overlays, run, useApp, useLayout, useOverlays, type Overlay } from './ui'
@@ -33,16 +34,96 @@ function useLook(s: AppState) {
     root.dataset.theme = effectiveTheme(s.settings.theme)
     root.dataset.textSize = s.settings.text_size
   }, [s.settings.theme, s.settings.text_size, tick])
+  // Colours Hermes chose (already checked by the service): the accent everywhere, the background
+  // and the state light only in the dark theme, so the screen still meets the black glass.
+  useEffect(() => {
+    const style = document.documentElement.style
+    const dark = effectiveTheme(s.settings.theme) === 'dark'
+    const t = s.theme || {}
+    const set = (name: string, value: string | undefined) => (value ? style.setProperty(name, value) : style.removeProperty(name))
+    set('--accent', t.accent)
+    set('--accent-fill', t.accent)
+    set('--on-accent', t.on_accent)
+    set('--accent-soft', t.accent ? `${t.accent}29` : undefined)
+    set('--bg', dark ? t.background : undefined)
+    set('--aura-idle', dark ? rgb(t.aura?.idle) : undefined)
+    set('--aura-work', dark ? rgb(t.aura?.working) : undefined)
+    set('--aura-wait', dark ? rgb(t.aura?.waiting) : undefined)
+  }, [s.theme, s.settings.theme, tick])
   useEffect(() => speech.setVolume(s.settings.speech_volume), [s.settings.speech_volume])
+}
+
+/** "#3fb6ff" as "63, 182, 255", for the aura's rgba() layers. */
+function rgb(hex?: string): string | undefined {
+  const m = hex && /^#([0-9a-f]{6})$/i.exec(hex)
+  if (!m) return undefined
+  const n = parseInt(m[1], 16)
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
+}
+
+/** The lock screen: after a while without use (and nothing going on), or when asked from the menu. */
+function useLock(s: AppState, overlayOpen: boolean) {
+  const [locked, setLocked] = useState(false)
+  const last = useRef(Date.now())
+  const after = s.settings.lock_after_s
+  const quiet = s.link === 'ready' && !s.turn && !s.prompt && !overlayOpen
+  useEffect(() => {
+    const touched = () => {
+      last.current = Date.now()
+    }
+    const lockNow = () => setLocked(true)
+    window.addEventListener('pointerdown', touched, { capture: true, passive: true })
+    window.addEventListener('keydown', touched, { capture: true })
+    window.addEventListener('wheel', touched, { capture: true, passive: true })
+    window.addEventListener('lantern:lock', lockNow)
+    return () => {
+      window.removeEventListener('pointerdown', touched, { capture: true })
+      window.removeEventListener('keydown', touched, { capture: true })
+      window.removeEventListener('wheel', touched, { capture: true })
+      window.removeEventListener('lantern:lock', lockNow)
+    }
+  }, [])
+  useEffect(() => {
+    if (!after || locked || !quiet) return
+    const t = window.setInterval(() => {
+      if (Date.now() - last.current >= after * 1000) setLocked(true)
+    }, 1000)
+    return () => window.clearInterval(t)
+  }, [after, locked, quiet])
+  // Something that needs the person (a question or an approval) brings the conversation back.
+  useEffect(() => {
+    if (s.prompt) setLocked(false)
+  }, [s.prompt?.id])
+  useEffect(() => {
+    if (s.hello) client().fire('screen', { view: locked ? 'lock' : 'chat' })
+  }, [locked, s.hello])
+  // A key wakes the desk and still goes where it would have (the message box).
+  useEffect(() => {
+    if (!locked) return
+    const onKey = () => {
+      last.current = Date.now()
+      setLocked(false)
+    }
+    window.addEventListener('keydown', onKey, { capture: true })
+    return () => window.removeEventListener('keydown', onKey, { capture: true })
+  }, [locked])
+  const wake = () => {
+    last.current = Date.now()
+    setLocked(false)
+  }
+  return { locked, wake }
 }
 
 function isTyping(el: Element | null): boolean {
   return !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'checkbox'))
 }
 
-function useKeys(s: AppState) {
+function useKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The state as it is now, not as it was when this effect last ran: effects run a frame after
+      // a render, and Esc pressed as Stop appears would otherwise not know a turn had started.
+      const s = client().store.state
       const top = overlays.top
       const mod = e.ctrlKey || e.metaKey
       if (e.key === 'Escape') {
@@ -112,7 +193,7 @@ function useKeys(s: AppState) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [s.turn, s.link, s.prompt, s.settings.conversations])
+  }, [])
 }
 
 function OverlayView({ o, s }: { o: Overlay; s: AppState }) {
@@ -125,6 +206,8 @@ function OverlayView({ o, s }: { o: Overlay; s: AppState }) {
       return <SettingsSheet s={s} />
     case 'shortcuts':
       return <ShortcutsSheet s={s} />
+    case 'message':
+      return <MessageMenu s={s} id={o.id} />
     case 'qr':
       return <QrSheet url={o.url} title={o.title} hint={o.hint} />
     case 'image':
@@ -136,14 +219,16 @@ export function App() {
   const s = useApp()
   const stack = useOverlays()
   const [changingAddress, setChangingAddress] = useState(false)
+  const lock = useLock(s, stack.length > 0)
   const layout = useLayout()
   const side = layout === 'landscape'
+  const mini = layout === 'mini'
   useLook(s)
   useEffect(() => {
     const root = document.documentElement
     root.dataset.layout = layout
   }, [layout])
-  useKeys(s)
+  useKeys()
   useEffect(() => {
     if (s.link !== 'signin') setChangingAddress(false)
   }, [s.link])
@@ -169,7 +254,7 @@ export function App() {
 
   return (
     <div class="app">
-      {side ? <Presence s={s} /> : <TopBar s={s} />}
+      {side ? <Presence s={s} /> : mini ? <MiniBar s={s} /> : <TopBar s={s} />}
       <div class="main">
         {side ? null : <StatusLine s={s} />}
         <ChatView s={s} />
@@ -181,6 +266,7 @@ export function App() {
       {stack.map((o, i) => (
         <OverlayView key={`${o.kind}-${i}`} o={o} s={s} />
       ))}
+      {lock.locked ? <LockScreen s={s} onWake={lock.wake} /> : null}
       <Toasts notices={s.notices} />
     </div>
   )

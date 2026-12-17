@@ -39,6 +39,12 @@ export interface Message {
   error?: string
   /** Set on the output of a slash command: the command that produced it. */
   command?: string
+  reactions?: Reaction[]
+}
+
+export interface Reaction {
+  emoji: string
+  author: 'you' | 'hermes'
 }
 
 /** A slash command Hermes offers (from `commands.list`). */
@@ -130,6 +136,52 @@ export interface Settings {
   mic: string
   /** The small display's touch panel calibration, saved by `lantern display --calibrate`. */
   touch_calibration: number[] | null
+  hermes_tools: boolean
+  lock_after_s: number
+  short_replies: boolean
+}
+
+/** A lock-screen widget, as Hermes defined it (values already fetched where it fetches its own). */
+export interface Widget {
+  id: string
+  type: 'clock' | 'weather' | 'stat' | 'text' | 'list' | 'progress'
+  title: string
+  size: 'small' | 'wide'
+  zone?: string
+  units?: 'C' | 'F'
+  data: {
+    value?: number | string
+    unit?: string
+    caption?: string
+    trend?: 'up' | 'down' | 'flat'
+    text?: string
+    items?: { text: string; detail?: string }[]
+    temperature?: number
+    summary?: string
+    high?: number
+    low?: number
+    wind?: number
+  }
+  updated?: number
+  from?: string
+  error?: string
+  stale?: boolean
+}
+
+export interface Theme {
+  preset?: string
+  accent?: string
+  on_accent?: string
+  background?: string
+  aura?: { idle?: string; working?: string; waiting?: string }
+}
+
+export interface McpStatus {
+  state: 'off' | 'registering' | 'connected' | 'unreachable' | 'error'
+  url: string
+  error: string
+  calls: number
+  tools?: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -150,6 +202,9 @@ export const DEFAULT_SETTINGS: Settings = {
   accent: 'amber',
   mic: '',
   touch_calibration: null,
+  hermes_tools: true,
+  lock_after_s: 120,
+  short_replies: true,
 }
 
 export interface Hello {
@@ -170,10 +225,31 @@ export interface Hello {
   pairing?: Pairing | null
   /** Whether the service can take voice messages (it has an OpenRouter key), and if not, why. */
   voice?: { available: boolean; error: string }
+  features?: Partial<Features>
+  widgets?: Widget[]
+  theme?: Theme
+  mcp?: McpStatus
+  hermes?: HermesSettings
+}
+
+/** Settings of Hermes's own that matter to the desk. */
+export interface HermesSettings {
+  /** Whether Hermes tells the model about reactions (its display.message_reactions); null when unknown. */
+  reactions_seen: boolean | null
 }
 
 /** A voice message's progress, from whichever screen recorded it (`voice.*` operations). */
 export type VoiceState = 'listening' | 'transcribing' | 'transcript' | 'cancelled' | 'error'
+
+/** What the connected Hermes can do for the desk; an older Hermes may lack some of it. */
+export interface Features {
+  commands: boolean
+  compact: boolean
+  profiles: boolean
+  speech: boolean
+}
+
+export const ALL_FEATURES: Features = { commands: true, compact: true, profiles: true, speech: true }
 
 /** Setting the desk up from a phone: a one-time page on the local network (`pair.start`). */
 export interface Pairing {
@@ -206,4 +282,9 @@ export type ServerEvent =
   | { type: 'speech.clip'; id: string; message_id: string; url: string }
   | { type: 'pair'; pairing: Pairing }
   | { type: 'voice'; id: string; state: VoiceState; text?: string; message_id?: string; error?: string }
+  | { type: 'features'; features: Partial<Features> }
+  | { type: 'widgets'; widgets: Widget[] }
+  | { type: 'theme'; theme: Theme }
+  | { type: 'mcp'; mcp: McpStatus }
+  | { type: 'hermes'; hermes: HermesSettings }
   | { type: 'result'; req: string | null; ok: boolean; error?: string; [key: string]: unknown }

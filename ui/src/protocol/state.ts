@@ -1,9 +1,15 @@
 // The screen's model: a pure reducer over the service's events, so it can be tested without a DOM.
 import {
+  ALL_FEATURES,
   DEFAULT_SETTINGS,
+  type Features,
   type LinkState,
+  type HermesSettings,
+  type McpStatus,
   type Message,
   type Pairing,
+  type Theme,
+  type Widget,
   type Profile,
   type Prompt,
   type ServerEvent,
@@ -47,6 +53,11 @@ export interface AppState {
   notices: Notice[]
   speech: { id: string; messageId: string } | null
   pairing: Pairing | null
+  features: Features
+  widgets: Widget[]
+  theme: Theme
+  mcp: McpStatus | null
+  hermes: HermesSettings
 }
 
 export const initialState: AppState = {
@@ -70,6 +81,11 @@ export const initialState: AppState = {
   notices: [],
   speech: null,
   pairing: null,
+  features: ALL_FEATURES,
+  widgets: [],
+  theme: {},
+  mcp: null,
+  hermes: { reactions_seen: null },
 }
 
 let noticeKey = 0
@@ -104,7 +120,22 @@ export function reduce(state: AppState, event: ServerEvent, now = Date.now()): A
         settings: { ...DEFAULT_SETTINGS, ...(event.settings || {}) },
         dev: !!event.dev,
         pairing: event.pairing || null,
+        features: { ...ALL_FEATURES, ...(event.features || {}) },
+        widgets: event.widgets || [],
+        theme: event.theme || {},
+        mcp: event.mcp || null,
+        hermes: event.hermes || { reactions_seen: null },
       }
+    case 'hermes':
+      return { ...state, hermes: event.hermes }
+    case 'widgets':
+      return { ...state, widgets: event.widgets }
+    case 'theme':
+      return { ...state, theme: event.theme }
+    case 'mcp':
+      return { ...state, mcp: event.mcp }
+    case 'features':
+      return { ...state, features: { ...ALL_FEATURES, ...event.features } }
     case 'pair':
       return { ...state, pairing: event.pairing }
     case 'link':
@@ -130,7 +161,9 @@ export function reduce(state: AppState, event: ServerEvent, now = Date.now()): A
     case 'message': {
       if (!state.view) return state
       const m = event.message
-      const finished = m.role === 'assistant' && !m.interim && state.turn !== null
+      // An update to a message already shown (a reaction) is not the end of the reply being written.
+      const known = state.view.messages.some((x) => x.id === m.id)
+      const finished = !known && m.role === 'assistant' && !m.interim && state.turn !== null
       return {
         ...state,
         view: { ...state.view, messages: upsert(state.view.messages, m) },

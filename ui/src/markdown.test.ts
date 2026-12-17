@@ -95,5 +95,7 @@ describe('links', () => {
   })
   it('makes plain text for previews', () => {
     expect(plainText('## Hi **there** [link](https://x.example)\n```\ncode\n```')).toBe('Hi there link')
+    expect(plainText('| Setting | Value |\n|---|---|\n| Scale | 2 |')).toBe('Setting, Value. Scale, 2.')
+    expect(plainText('Three things:\n\n- **10:00** Call\n- 13:30 Parcel')).toBe('Three things: 10:00 Call 13:30 Parcel')
   })
 })

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -13,6 +14,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest
+
+# The desk's MCP server for Hermes: any free port, and an address the stand-in Hermes can reach.
+os.environ.setdefault("LANTERN_MCP_PORT", "0")
+os.environ.setdefault("LANTERN_MCP_HOST", "127.0.0.1")
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -71,9 +76,13 @@ class Screen:
                 continue
             self.events.append(msg)
             if msg.get("type") == "hello":
-                # The state at connection counts as a link state: on a fast machine the service is
-                # already ready before the screen connects, and no later link event comes.
+                # The state at connection counts as an event of each kind it carries: the service
+                # can be ready, registered with Hermes and done learning what Hermes lacks before
+                # the screen connects, and then no later event comes.
                 self.events.append({"type": "link", "state": msg.get("state"), "from_hello": True})
+                for kind in ("mcp", "features", "hermes"):
+                    if msg.get(kind) is not None:
+                        self.events.append({"type": kind, kind: msg[kind], "from_hello": True})
 
     async def op(self, op: str, **fields: Any) -> Dict[str, Any]:
         self._n += 1

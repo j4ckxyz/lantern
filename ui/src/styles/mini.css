@@ -1,0 +1,1156 @@
+/* The small screen: a 2.8-inch 320x240 panel (an ILI9341 on SPI) at scale 1, landscape, or
+   240x320 the other way round. A CSS pixel here is about the size of one on the 5-inch desk at
+   scale 2, so type keeps its physical size and the layout gives way instead: one column, a slim
+   header that carries Hermes's state (MiniBar in Presence.tsx), and drawers in place of sheets.
+
+   The panel shows 16-bit colour (RGB565), so wide, dark gradients would band. The state light is
+   small and bright enough near its centre to step smoothly, and nothing else uses a gradient
+   over a large area. The panel is fed over SPI at roughly 25 to 40 frames a second, so motion
+   stays small: the light breathes, the avatar's ring turns, and the rest holds still. */
+
+:root[data-layout='mini'] {
+  --gutter: 12px;
+  --bar: 40px;
+  --hit: 36px;
+  --radius: 14px;
+  --radius-small: 8px;
+}
+
+:root[data-layout='mini'],
+:root[data-layout='mini'][data-text-size='comfortable'] {
+  --fs-body: 16px;
+  --lh-body: 22px;
+  --fs-code: 12px;
+  --lh-code: 17px;
+  --fs-meta: 12px;
+  --fs-small: 13px;
+  --fs-name: 14px;
+}
+
+:root[data-layout='mini'][data-text-size='compact'] {
+  --fs-body: 14px;
+  --lh-body: 20px;
+  --fs-code: 11px;
+  --lh-code: 16px;
+  --fs-meta: 11px;
+  --fs-small: 12px;
+  --fs-name: 13px;
+}
+
+:root[data-layout='mini'][data-text-size='large'] {
+  --fs-body: 18px;
+  --lh-body: 25px;
+  --fs-code: 13px;
+  --lh-code: 19px;
+  --fs-meta: 13px;
+  --fs-small: 14px;
+  --fs-name: 15px;
+}
+
+[data-layout='mini'] .app {
+  position: relative;
+  isolation: isolate;
+  background: var(--bg);
+}
+
+/* -- the header -------------------------------------------------------------------------- */
+
+.minibar {
+  position: relative;
+  flex: none;
+  height: var(--bar);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 6px;
+}
+
+.mb-who {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 6px 0 4px;
+  border-radius: 18px;
+  text-align: left;
+}
+
+button.mb-who:active {
+  background: var(--surface);
+}
+
+.mb-avatar {
+  position: relative;
+  flex: none;
+  display: grid;
+  border-radius: 50%;
+  transition: opacity 300ms, filter 300ms;
+}
+
+.mb-avatar::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  transition: border-color 300ms;
+}
+
+.minibar.working .mb-avatar::after {
+  border-color: var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: spin 1.3s linear infinite;
+}
+
+.minibar.waiting .mb-avatar::after {
+  border-color: var(--warning);
+}
+
+.minibar.away .mb-avatar {
+  opacity: 0.55;
+  filter: saturate(0.3);
+}
+
+.mb-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: mb-in 280ms var(--ease);
+}
+
+.mb-line1 {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-name);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.005em;
+}
+
+.mb-line1 span,
+.mb-line2 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mb-line1 svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.mb-line2 {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--text-2);
+}
+
+.minibar.waiting .mb-line1 {
+  color: var(--warning);
+}
+
+.mb-time {
+  flex: none;
+  padding: 0 4px;
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-menu {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  color: var(--text-2);
+}
+
+.mb-menu:active {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.mb-stop {
+  flex: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px 0 9px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mb-stop::before {
+  content: '';
+  position: absolute;
+  inset: -6px -2px;
+}
+
+.mb-stop:active {
+  background: var(--surface-3);
+}
+
+/* A tool that reports how far it has got draws a hairline along the header's foot. */
+.mb-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 0 1px 1px 0;
+  background: var(--accent);
+  transition: width 300ms var(--ease);
+}
+
+@keyframes mb-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+/* -- the state light: the avatar is the lantern ----------------------------------------------- */
+
+/* Four stacked layers, one per state; a change of state only crossfades their opacity, and the
+   working light breathes by scaling about the avatar. The light falls off quickly, so its
+   brightest steps sit close to the avatar, where 16-bit colour still has room to grade them. */
+.mini-light {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 132px;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.mini-light i {
+  --c: var(--aura-idle);
+  --a: var(--aura-idle-a);
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform-origin: 23px 20px;
+  transition: opacity 900ms ease;
+  background: radial-gradient(
+    ellipse 210px 104px at 23px 20px,
+    rgba(var(--c), var(--a)) 0,
+    rgba(var(--c), calc(var(--a) * 0.6)) 18%,
+    rgba(var(--c), calc(var(--a) * 0.3)) 42%,
+    rgba(var(--c), calc(var(--a) * 0.1)) 70%,
+    rgba(var(--c), 0) 100%
+  );
+}
+
+.mini-light .ml-work {
+  --c: var(--aura-work);
+  --a: var(--aura-work-a);
+}
+
+.mini-light .ml-wait {
+  --c: var(--aura-wait);
+  --a: var(--aura-wait-a);
+}
+
+.mini-light .ml-away {
+  --c: var(--aura-away);
+  --a: var(--aura-away-a);
+}
+
+.mini-light.idle .ml-idle,
+.mini-light.working .ml-work,
+.mini-light.waiting .ml-wait,
+.mini-light.away .ml-away {
+  opacity: 1;
+}
+
+.mini-light.working .ml-work {
+  will-change: transform;
+  animation: mini-breathe 4.8s ease-in-out infinite alternate;
+}
+
+@keyframes mini-breathe {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(0.72);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini-light.working .ml-work,
+  .minibar.working .mb-avatar::after {
+    animation: none;
+  }
+}
+
+/* -- the conversation ------------------------------------------------------------------------ */
+
+[data-layout='mini'] .scroller {
+  padding: 6px var(--gutter) 10px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 6px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 6px), transparent 100%);
+}
+
+[data-layout='mini'] .history-edge {
+  padding: 4px 0 8px;
+}
+
+[data-layout='mini'] .day {
+  margin: 10px 0 6px;
+}
+
+[data-layout='mini'] .msg-user {
+  margin: 10px 0 4px;
+}
+
+[data-layout='mini'] .bubble {
+  max-width: 88%;
+  padding: 6px 12px 7px;
+  border-radius: 17px 17px 5px 17px;
+}
+
+[data-layout='mini'] .msg-agent {
+  margin: 4px 0 10px;
+}
+
+[data-layout='mini'] .msg-meta {
+  margin-top: 0;
+  margin-left: -9px;
+  gap: 0;
+}
+
+[data-layout='mini'] .msg-meta .icon-btn {
+  width: 34px;
+  height: 32px;
+}
+
+[data-layout='mini'] .md .code-head {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+[data-layout='mini'] .md .code pre {
+  padding: 7px 10px;
+}
+
+[data-layout='mini'] .msg-command {
+  margin: 6px 0 10px;
+  padding: 7px 10px 8px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .cmd-out {
+  max-height: 150px;
+}
+
+[data-layout='mini'] .failure {
+  margin: 2px 0 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .reaction {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 14px;
+}
+
+/* The header says what is happening; the reply only shows that it is alive, then its words. */
+[data-layout='mini'] .msg-agent.live .tools,
+[data-layout='mini'] .msg-agent.live .activity-status span:last-child {
+  display: none;
+}
+
+[data-layout='mini'] .msg-agent.live .activity {
+  margin: 2px 0 6px;
+}
+
+[data-layout='mini'] .msg-agent.live:has(.md) .activity,
+[data-layout='mini'] .msg-agent.live .activity:has(.held) {
+  display: none;
+}
+
+[data-layout='mini'] .welcome {
+  gap: 6px;
+  padding: 8px 8px 12px;
+}
+
+[data-layout='mini'] .welcome .avatar {
+  width: 48px !important;
+  height: 48px !important;
+  font-size: 18px !important;
+}
+
+[data-layout='mini'] .welcome h2 {
+  margin-top: 2px;
+  font-size: 17px;
+}
+
+[data-layout='mini'] .welcome p {
+  font-size: var(--fs-small);
+  line-height: 1.45;
+}
+
+[data-layout='mini'] .jump {
+  bottom: 6px;
+  height: 30px;
+  padding: 0 12px 0 9px;
+  border-radius: 15px;
+  font-size: 12px;
+}
+
+/* -- media ---------------------------------------------------------------------------------- */
+
+[data-layout='mini'] .media-list {
+  gap: 6px;
+  margin-top: 6px;
+}
+
+[data-layout='mini'] .media-img {
+  max-height: 150px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .card {
+  gap: 9px;
+  min-height: 48px;
+  padding: 6px 8px;
+  border-radius: 13px;
+}
+
+[data-layout='mini'] .card-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+[data-layout='mini'] .card-thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+}
+
+[data-layout='mini'] .links {
+  gap: 6px;
+  margin-top: 8px;
+}
+
+[data-layout='mini'] .audio {
+  gap: 2px;
+  padding: 6px 8px 5px;
+}
+
+[data-layout='mini'] .play {
+  width: 32px;
+  height: 32px;
+}
+
+[data-layout='mini'] .scrub {
+  height: 22px;
+}
+
+[data-layout='mini'] .audio-foot {
+  padding-left: 42px;
+}
+
+[data-layout='mini'] .speed {
+  min-width: 40px;
+  height: 24px;
+  border-radius: 12px;
+}
+
+/* -- the message box, and what takes its place ------------------------------------------------ */
+
+[data-layout='mini'] .dock {
+  gap: 6px;
+  padding: 2px 8px 6px;
+}
+
+[data-layout='mini'] .composer {
+  gap: 6px;
+  padding: 3px 3px 3px 14px;
+  border-radius: 21px;
+}
+
+[data-layout='mini'] .composer textarea {
+  padding: 6px 0;
+  line-height: 22px;
+  max-height: calc(22px * 3 + 12px);
+}
+
+[data-layout='mini'] .send {
+  width: 34px;
+  height: 34px;
+}
+
+[data-layout='mini'] .send svg {
+  width: 18px;
+  height: 18px;
+}
+
+[data-layout='mini'] .reply-chip {
+  min-height: 32px;
+  padding: 2px 2px 2px 10px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .chip-x {
+  width: 30px;
+  height: 30px;
+}
+
+[data-layout='mini'] .palette {
+  max-height: 128px;
+  padding: 4px;
+  border-radius: 14px;
+}
+
+[data-layout='mini'] .pal-item {
+  gap: 9px;
+  min-height: 32px;
+  padding: 5px 9px;
+  border-radius: 10px;
+}
+
+[data-layout='mini'] .pal-name {
+  font-size: 13px;
+}
+
+[data-layout='mini'] .send-menu {
+  padding: 4px;
+  border-radius: 14px;
+}
+
+[data-layout='mini'] .send-menu .menu-item {
+  min-height: 38px;
+}
+
+/* An approval or a question replaces the message box until it is answered (Stop is in the header). */
+[data-layout='mini'] .dock.has-prompt .composer {
+  display: none;
+}
+
+[data-layout='mini'] .prompt {
+  max-height: calc(100vh - var(--bar) - 16px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 9px 10px 8px;
+  border-radius: 16px;
+}
+
+[data-layout='mini'] .prompt-title {
+  gap: 6px;
+  margin-bottom: 3px;
+  font-size: 13px;
+}
+
+[data-layout='mini'] .prompt-title svg {
+  width: 15px;
+  height: 15px;
+}
+
+[data-layout='mini'] .prompt-text {
+  margin-bottom: 7px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+[data-layout='mini'] .prompt-command {
+  max-height: 52px;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+[data-layout='mini'] .prompt .row {
+  gap: 6px;
+}
+
+[data-layout='mini'] .prompt .btn {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  font-size: 13px;
+}
+
+[data-layout='mini'] .prompt-free {
+  gap: 6px;
+  margin-top: 6px;
+}
+
+[data-layout='mini'] .field {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+
+[data-layout='mini'] .prompt-free .field {
+  min-height: 34px;
+}
+
+/* -- starting up, connecting and offline -------------------------------------------------------- */
+
+[data-layout='mini'] .statusline {
+  gap: 8px;
+  min-height: 34px;
+  margin: 0 8px 4px;
+  padding: 4px 4px 4px 11px;
+  border-radius: 12px;
+  font-size: 11.5px;
+}
+
+[data-layout='mini'] .statusline .msg {
+  line-height: 1.3;
+}
+
+[data-layout='mini'] .pill-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  font-size: 12px;
+}
+
+[data-layout='mini'] .toasts {
+  top: calc(var(--bar) + 2px);
+  left: 8px;
+  right: 8px;
+  gap: 6px;
+}
+
+[data-layout='mini'] .toast {
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+[data-layout='mini'] .toast svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* -- drawers and dialogs ------------------------------------------------------------------------ */
+
+/* Sheets come in from the right, under the menu button, leaving a strip of the chat to tap
+   to close them. */
+[data-layout='mini'] .sheet {
+  top: 0;
+  bottom: 0;
+  left: auto;
+  right: 0;
+  width: min(280px, calc(100% - 40px));
+  height: 100%;
+  max-height: none;
+  padding-top: 2px;
+  border-radius: 18px 0 0 18px;
+  border-top: 0;
+  border-left: 1px solid var(--line);
+  animation: mini-drawer 240ms var(--ease);
+}
+
+[data-layout='mini'] .sheet-grip {
+  display: none;
+}
+
+[data-layout='mini'] .sheet.center {
+  inset: 0;
+  margin: auto;
+  width: calc(100% - 20px);
+  max-width: 420px;
+  height: fit-content;
+  max-height: calc(100% - 16px);
+  padding-top: 4px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  animation: pop 200ms var(--ease);
+}
+
+@keyframes mini-drawer {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+
+[data-layout='mini'] .sheet-head {
+  min-height: 40px;
+  padding: 0 2px 0 12px;
+}
+
+[data-layout='mini'] .sheet-head h2 {
+  font-size: 15px;
+}
+
+[data-layout='mini'] .sheet-head .icon-btn {
+  width: 36px;
+  height: 36px;
+}
+
+[data-layout='mini'] .sheet-head .icon-btn:first-child {
+  margin-left: -6px;
+}
+
+[data-layout='mini'] .icon-btn .disc {
+  width: 32px;
+  height: 32px;
+}
+
+[data-layout='mini'] .icon-btn .disc svg {
+  width: 17px;
+  height: 17px;
+}
+
+[data-layout='mini'] .sheet-body {
+  padding: 0 10px 10px;
+}
+
+[data-layout='mini'] .search {
+  margin-bottom: 4px;
+}
+
+[data-layout='mini'] .list-item {
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 2px;
+}
+
+[data-layout='mini'] .list-title {
+  font-size: 14px;
+}
+
+[data-layout='mini'] .subrow {
+  min-height: 38px;
+}
+
+[data-layout='mini'] .menu-item {
+  gap: 11px;
+  min-height: 40px;
+  padding: 0 6px;
+  border-radius: 11px;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+[data-layout='mini'] .menu-item svg {
+  width: 18px;
+  height: 18px;
+}
+
+[data-layout='mini'] .menu-item small {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+[data-layout='mini'] .switch {
+  width: 38px;
+  height: 22px;
+  border-radius: 11px;
+}
+
+[data-layout='mini'] .switch::after {
+  width: 16px;
+  height: 16px;
+}
+
+[data-layout='mini'] .switch.on::after {
+  transform: translateX(16px);
+}
+
+[data-layout='mini'] .group {
+  margin: 4px 0 14px;
+}
+
+[data-layout='mini'] .group h3 {
+  margin: 0 0 6px 2px;
+}
+
+[data-layout='mini'] .segmented {
+  padding: 3px;
+  gap: 3px;
+  border-radius: 19px;
+}
+
+[data-layout='mini'] .segmented button {
+  min-height: 32px;
+  border-radius: 16px;
+  font-size: 12px;
+}
+
+[data-layout='mini'] .panel {
+  padding: 2px 10px;
+  border-radius: 13px;
+}
+
+[data-layout='mini'] .kv {
+  min-height: 36px;
+  font-size: 12.5px;
+}
+
+[data-layout='mini'] .btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  font-size: 13px;
+}
+
+/* The QR sheet: the code on the left, the words beside it. */
+[data-layout='mini'] .qr {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px 8px;
+  text-align: left;
+}
+
+[data-layout='mini'] .qr-code {
+  flex: none;
+  width: 136px;
+  height: 136px;
+  padding: 8px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .qr-code svg {
+  shape-rendering: crispEdges;
+}
+
+[data-layout='mini'] .qr-text {
+  align-items: flex-start;
+  gap: 6px;
+}
+
+[data-layout='mini'] .qr-title {
+  font-size: 14px;
+}
+
+[data-layout='mini'] .qr-url {
+  max-height: 64px;
+  font-size: 11px;
+}
+
+/* The message menu: reactions and actions without scrolling where they fit. */
+[data-layout='mini'] .msg-menu-quote {
+  margin: 0 2px 8px;
+  font-size: 12px;
+}
+
+[data-layout='mini'] .reaction-row {
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 4px;
+  border-radius: 14px;
+}
+
+[data-layout='mini'] .reaction-row button {
+  height: 36px;
+  border-radius: 11px;
+  font-size: 19px;
+}
+
+[data-layout='mini'] .msg-menu .menu-item {
+  min-height: 38px;
+}
+
+[data-layout='mini'] .viewer .close {
+  top: 2px;
+  right: 2px;
+}
+
+/* -- setup and sign-in ---------------------------------------------------------------------------- */
+
+[data-layout='mini'] .gate {
+  padding: 14px 16px 12px;
+}
+
+[data-layout='mini'] .gate-mark {
+  display: none;
+}
+
+[data-layout='mini'] .gate h1 {
+  margin-bottom: 4px;
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+
+[data-layout='mini'] .gate p {
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+[data-layout='mini'] .gate form {
+  gap: 8px;
+}
+
+[data-layout='mini'] .gate label {
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+[data-layout='mini'] .gate .btn {
+  margin-top: 2px;
+}
+
+[data-layout='mini'] .server-chip {
+  margin-bottom: 10px;
+  padding: 4px 9px;
+  border-radius: 10px;
+  font-size: 11px;
+}
+
+[data-layout='mini'] .check {
+  gap: 9px !important;
+}
+
+[data-layout='mini'] .check input {
+  width: 18px;
+  height: 18px;
+}
+
+[data-layout='mini'] .gate-change {
+  min-height: 32px;
+  margin-top: 2px;
+}
+
+[data-layout='mini'] .splash .ring {
+  width: 40px;
+  height: 40px;
+}
+
+/* Setting up from a phone: the code on the left, the words beside it, nothing else on screen. */
+[data-layout='mini'] .gate:has(.phone) .gate-intro {
+  display: none;
+}
+
+[data-layout='mini'] .phone {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+[data-layout='mini'] .phone-qr .qr-code {
+  width: 128px;
+  height: 128px;
+  padding: 7px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .phone-text {
+  align-items: flex-start;
+  gap: 5px;
+}
+
+[data-layout='mini'] .phone-text h2 {
+  font-size: 16px;
+}
+
+[data-layout='mini'] .phone-text p {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* -- the lock screen: the clock on the left, the widgets beside it --------------------------------- */
+
+[data-layout='mini'] .lock {
+  grid-template-rows: none;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 10px 8px 8px;
+  background:
+    radial-gradient(ellipse 120px 96px at 72px 46%, rgba(var(--aura-idle), calc(var(--aura-idle-a) * 0.8)), rgba(var(--aura-idle), 0) 100%),
+    var(--bg);
+}
+
+[data-layout='mini'] .lock.working {
+  background:
+    radial-gradient(ellipse 120px 96px at 72px 46%, rgba(var(--aura-work), calc(var(--aura-work-a) * 0.9)), rgba(var(--aura-work), 0) 100%),
+    var(--bg);
+}
+
+[data-layout='mini'] .lock.waiting {
+  background:
+    radial-gradient(ellipse 120px 96px at 72px 46%, rgba(var(--aura-wait), calc(var(--aura-wait-a) * 0.9)), rgba(var(--aura-wait), 0) 100%),
+    var(--bg);
+}
+
+[data-layout='mini'] .lock.away {
+  background: var(--bg);
+}
+
+[data-layout='mini'] .lock-face {
+  justify-content: center;
+  align-items: flex-start;
+  gap: 4px;
+  padding-left: 8px;
+  text-align: left;
+}
+
+[data-layout='mini'] .lock-time {
+  font-size: 52px;
+  letter-spacing: -0.045em;
+}
+
+[data-layout='mini'] .lock-date {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+/* "Thursday" over "19 November", rather than a break wherever the width runs out. */
+[data-layout='mini'] .lock-date span {
+  display: block;
+}
+
+[data-layout='mini'] .lock-who {
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+[data-layout='mini'] .lock-who .avatar {
+  width: 20px !important;
+  height: 20px !important;
+}
+
+[data-layout='mini'] .lock-widgets {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+[data-layout='mini'] .lock-empty {
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+[data-layout='mini'] .widget {
+  gap: 1px;
+  padding: 6px 9px 7px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .widget.wide {
+  grid-column: auto;
+}
+
+[data-layout='mini'] .w-title,
+[data-layout='mini'] .w-cap,
+[data-layout='mini'] .w-detail {
+  font-size: 11px;
+}
+
+[data-layout='mini'] .w-big {
+  font-size: 20px;
+}
+
+[data-layout='mini'] .w-unit {
+  font-size: 11px;
+}
+
+[data-layout='mini'] .w-text,
+[data-layout='mini'] .w-list li {
+  font-size: 12px;
+}
+
+[data-layout='mini'] .w-list li {
+  gap: 6px;
+  min-height: 20px;
+  padding: 2px 0;
+}
+
+[data-layout='mini'] .w-bar {
+  height: 6px;
+  margin: 5px 0 3px;
+}
+
+/* A drawer with no heading starts a little way down, clear of the top edge. */
+[data-layout='mini'] .sheet-grip + .sheet-body {
+  padding-top: 8px;
+}
+
+/* -- 240x320, the panel the other way round: what sat side by side stacks ---------------------------- */
+
+@media (orientation: portrait) {
+  [data-layout='mini'] .lock {
+    grid-template-columns: none;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px;
+    padding: 18px 10px 8px;
+    background:
+      radial-gradient(ellipse 120px 90px at 50% 14%, rgba(var(--aura-idle), calc(var(--aura-idle-a) * 0.8)), rgba(var(--aura-idle), 0) 100%),
+      var(--bg);
+  }
+
+  [data-layout='mini'] .lock.working {
+    background:
+      radial-gradient(ellipse 120px 90px at 50% 14%, rgba(var(--aura-work), calc(var(--aura-work-a) * 0.9)), rgba(var(--aura-work), 0) 100%),
+      var(--bg);
+  }
+
+  [data-layout='mini'] .lock.waiting {
+    background:
+      radial-gradient(ellipse 120px 90px at 50% 14%, rgba(var(--aura-wait), calc(var(--aura-wait-a) * 0.9)), rgba(var(--aura-wait), 0) 100%),
+      var(--bg);
+  }
+
+  [data-layout='mini'] .lock.away {
+    background: var(--bg);
+  }
+
+  [data-layout='mini'] .lock-face {
+    align-items: center;
+    padding-left: 0;
+    text-align: center;
+  }
+
+  [data-layout='mini'] .lock-date span {
+    display: inline;
+  }
+
+  [data-layout='mini'] .lock-widgets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  [data-layout='mini'] .widget.wide {
+    grid-column: span 2;
+  }
+
+  [data-layout='mini'] .qr,
+  [data-layout='mini'] .phone {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  [data-layout='mini'] .qr-text,
+  [data-layout='mini'] .phone-text {
+    align-items: center;
+  }
+
+  /* Stop as a square symbol, so "Waiting for you" keeps its words at 240 px wide. */
+  [data-layout='mini'] .mb-stop {
+    padding: 0 8px;
+  }
+
+  [data-layout='mini'] .mb-stop span {
+    display: none;
+  }
+}

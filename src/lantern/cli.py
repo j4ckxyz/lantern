@@ -104,7 +104,12 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 def cmd_signin(args: argparse.Namespace) -> int:
     username = getattr(args, "username", None) or input("Hermes username: ").strip()
-    password = os.environ.get("LANTERN_PASSWORD") or getpass.getpass("Hermes password: ")
+    password = os.environ.get("LANTERN_PASSWORD") or ""
+    if not password:
+        if not sys.stdin.isatty():
+            say("No password: run this in a terminal, or set LANTERN_PASSWORD.")
+            return 2
+        password = getpass.getpass("Hermes password: ")
     remember = not getattr(args, "forget_password", False)
     if _service_running():
         with connect() as h:
@@ -423,3 +428,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         return fail(str(exc))
     except KeyboardInterrupt:
         return 130
+    except BrokenPipeError:
+        # `lantern status | head`: the reader went away, so end quietly, as other commands do.
+        # (Not by resetting SIGPIPE: that would also let a closed socket kill `lantern run`,
+        # `lantern display` or `lantern talk`.)
+        with contextlib.suppress(OSError):
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 141

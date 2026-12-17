@@ -1,0 +1,125 @@
+"""How the desk asks for short answers, longer ones, and reactions, without changing the shared chat."""
+
+from __future__ import annotations
+
+
+def _submits(fake):
+    return [p for m, p in fake.rpc_log if m == "prompt.submit"]
+
+
+def test_desk_messages_ask_for_short_answers_and_the_shared_chat_is_left_alone(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            # The main chat is shared with the phone: resumed as Hermes's own apps resume it, so its
+            # system prompt (and every other client's answers) never take the desk's style.
+            resumes = [p for m, p in fake.rpc_log if m == "session.resume"]
+            assert resumes and all(p.get("source") == "gui" for p in resumes)
+
+            start = len(screen.events)
+            await screen.op("send", text="something long please")
+            await screen.wait("turn.end", after=start)
+            assert "answer in a few short lines" in _submits(fake)[-1]["text"]
+            mine = next(e["message"] for e in screen.events[start:] if e["type"] == "message" and e["message"]["role"] == "user")
+            assert mine["text"] == "something long please"  # the note is never shown on the desk
+            short = screen.last("message")["message"]["text"]
+            assert short.startswith("Three things this week") and len(short) < 200
+
+            # Held send button: the full answer, this time only.
+            start = len(screen.events)
+            await screen.op("send", text="something long again", length="full")
+            await screen.wait("turn.end", after=start)
+            assert "full answer is fine" in _submits(fake)[-1]["text"]
+            assert "## Your week at a glance" in screen.last("message")["message"]["text"]
+
+            # Turned off in Settings: plain messages, as any other client sends them.
+            await screen.op("settings.set", changes={"short_replies": False})
+            start = len(screen.events)
+            await screen.op("send", text="plain please")
+            await screen.wait("turn.end", after=start)
+            assert "Lantern desk" not in _submits(fake)[-1]["text"]
+
+            # Reloaded from Hermes, the desk's messages show without their note.
+            await screen.op("chat.new")
+            view = (await screen.op("chat.open", profile="default"))["view"]
+            texts = [m["text"] for m in view["messages"] if m["role"] == "user"]
+            assert "something long please" in texts and not any("Lantern desk" in t for t in texts)
+    run(main())
+
+
+def test_side_chats_are_the_desks_own(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            await screen.op("chat.new")
+            await screen.op("chat.open", profile="default", session_id="disc-1")
+            resumes = [p for m, p in fake.rpc_log if m == "session.resume"]
+            assert resumes[-1]["source"] == "lantern"  # a chat only the desk uses keeps its own platform
+    run(main())
+
+
+def test_a_longer_answer_to_one_reply(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            start = len(screen.events)
+            await screen.op("send", text="something long please")
+            await screen.wait("turn.end", after=start)
+            reply = screen.last("message")["message"]
+            start = len(screen.events)
+            assert (await screen.op("expand", message_id=reply["id"]))["ok"]
+            await screen.wait("turn.end", after=start)
+            asked = next(e["message"] for e in screen.events[start:] if e["type"] == "message" and e["message"]["role"] == "user")
+            assert asked["text"] == "Longer answer, please"
+            sent = _submits(fake)[-1]["text"]
+            assert "full, detailed version" in sent and "Three things this week" in sent and "full answer is fine" in sent
+    run(main())
+
+
+def test_reactions_go_to_hermes_and_come_back(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            # On a stored message: by its row.
+            stored = next(m for m in service.conversation.view["messages"] if m["role"] == "assistant")
+            result = await screen.op("react", message_id=stored["id"], emoji="👍")
+            assert result["ok"] and result["reactions"] == [{"emoji": "👍", "author": "you"}]
+            row = next(r for r in fake.messages["bot-1"] if f"m{r['id']}" == stored["id"])
+            assert row["reactions"][0]["emoji"] == "👍"
+            again = await screen.op("react", message_id=stored["id"], emoji="👍")
+            assert again["reactions"] == []  # the same emoji again takes it back
+
+            # On the reply that just arrived (no row id yet): as the newest reply.
+            start = len(screen.events)
+            await screen.op("send", text="hello")
+            await screen.wait("turn.end", after=start)
+            live = screen.last("message")["message"]
+            result = await screen.op("react", message_id=live["id"], emoji="❤️")
+            assert result["ok"]
+            painted = await screen.wait("message", after=start, where=lambda e: e["message"].get("reactions"))
+            assert painted["message"]["id"] == live["id"]
+            assert [p for m, p in fake.rpc_log if m == "message.react"][-1]["newest_role"] == "assistant"
+
+            bad = await screen.op("react", message_id=live["id"], emoji="x" * 20)
+            assert not bad["ok"]
+    run(main())
+
+
+def test_hermes_seeing_reactions_is_a_setting_the_desk_can_turn_on(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            seen = await screen.wait("hermes", where=lambda e: e["hermes"]["reactions_seen"] is not None)
+            assert seen["hermes"]["reactions_seen"] is False
+            assert (await screen.op("reactions.enable"))["ok"]
+            assert fake.config["display"]["message_reactions"] is True
+            await screen.wait("hermes", where=lambda e: e["hermes"]["reactions_seen"] is True)
+    run(main())
+
+
+def test_the_desks_own_tools_have_plain_labels():
+    from lantern.conversation import _tool_label
+
+    assert _tool_label("mcp_lantern_desk_set_widgets", {}) == "Setting up the lock screen"
+    assert _tool_label("mcp_lantern_desk_set_theme", {}) == "Changing the desk's colours"
+    assert _tool_label("mcp_github_list_issues", {}) == "Github list issues"
+    assert _tool_label("web_search", {"context": "weather\nmore"}) == "Web search: weather"
