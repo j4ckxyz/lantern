@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # The native screen's screenshot tour: starts the stand-in Hermes and the real service in a
 # throwaway home, then runs lantern-screen headless through a conversation at each size.
 #
