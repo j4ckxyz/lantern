@@ -17,6 +17,7 @@ from lantern.display import canvas, demo, fonts, text
 from lantern.display.app import Display, screen_url
 from lantern.display.model import Model, quiet_hours
 from lantern.display.outputs import Framebuffer, Memory, PngFile, framebuffers, pick
+from lantern.display import painter as painter_mod
 from lantern.display.painter import THEMES, Layout, Painter
 
 FONT = fonts.bundled(1)  # 8x16
@@ -328,6 +329,87 @@ def test_resting_then_off_then_woken():
     model.apply({"type": "turn.start", "turn": {"id": "t", "text": "", "status": "", "tools": []}})
     painter.paint(model, model.activity_at, demo.WALL)
     assert painter.mode == "chat"
+
+
+def test_the_lock_screen_shows_hermes_widgets():
+    painter, model = paint("lock")
+    assert painter.mode == "rest"
+    for words in ("09:41", "Tuesday 15 December", "Tokyo", "7°C", "Light rain", "4 unread ↑", "6,200 of 10,000",
+                  "Ada · Tea on Friday?", "Council · Bin day moved"):
+        assert words in painter.shown, words
+    # A widget arriving changes the lock screen but does not wake the desk.
+    before = model.activity_at
+    assert model.apply({"type": "widgets", "widgets": [{"id": "n", "type": "text", "size": "wide",
+                                                         "data": {"text": "Bins out tonight"}}]})
+    assert model.activity_at == before
+    painter.paint(model, demo.NOW, demo.WALL)
+    assert painter.mode == "rest" and "Bins out tonight" in painter.shown
+    # Without any, the large clock as before.
+    model.apply({"type": "widgets", "widgets": []})
+    painter.paint(model, demo.NOW, demo.WALL)
+    assert painter.shown == ["09:41", "Tuesday 15 December"]
+
+
+def test_widgets_that_do_not_fit_take_turns():
+    model, now, wall = demo.scene("lock")
+    painter = Painter(320, 240, canvas.RGB565, "", "large")
+    seen, waits = set(), []
+    for step in range(4):
+        waits.append(painter.paint(model, now, wall + step * painter_mod.WIDGET_PAGE_S))
+        assert painter.mode == "rest" and not painter.overflow
+        seen.update(painter.shown)
+    assert {"Tokyo", "St Albans", "Inbox", "Steps", "Email"} <= seen
+    assert all(w <= painter_mod.WIDGET_PAGE_S + 0.1 for w in waits)  # the next few are due
+
+
+def test_the_screen_rests_at_the_sooner_of_lock_after_and_dim_after():
+    assert painter_mod.rest_after({"lock_after_s": 60, "dim_after_s": 120}) == 60
+    assert painter_mod.rest_after({"lock_after_s": 0, "dim_after_s": 120}) == 120
+    assert painter_mod.rest_after({"lock_after_s": 0, "dim_after_s": 0}) == 0
+    painter, model = paint("reply", lock_after_s=60)
+    model.activity_at = demo.NOW - 61
+    painter.paint(model, demo.NOW, demo.WALL)
+    assert painter.mode == "rest"
+
+
+def test_widget_values_read_as_a_person_writes_them():
+    assert painter_mod._number(1234) == "1,234" and painter_mod._number(12.50) == "12.5"
+    assert painter_mod._number(3.0) == "3" and painter_mod._number("n/a") == "n/a"
+    assert painter_mod._time_in("Not/A_Zone", demo.WALL) == ("--:--", "")
+    when, note = painter_mod._time_in("UTC", demo.WALL)
+    assert len(when) == 5 and (note == "Same time" or note.endswith(" h"))
+
+
+def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            url_file = short_tmp / "start-url"
+            url_file.write_text(service.bridge.start_url + "\n")
+            display = Display(Memory(320, 240, canvas.RGB565), url_file=str(url_file))
+            task = asyncio.ensure_future(display.run())
+            try:
+                await until(lambda: display.model.service and display.model.state == "ready", what="the display")
+                await until(lambda: service.desk.screen == "chat", what="the chat")
+                result, error = await service.desk.call("put_widget", {"widget": {
+                    "id": "bins", "type": "text", "title": "Reminder", "data": {"text": "Bins out tonight"}}})
+                assert not error
+                await until(lambda: display.model.widgets, what="the widget on the display")
+                display.model.activity_at = time.monotonic() - 200  # two minutes and more without use
+                display.wake.set()
+                await until(lambda: display.painter.mode == "rest", what="the lock screen")
+                assert "Bins out tonight" in " ".join(display.painter.shown)  # a small card: two lines
+                await until(lambda: service.desk.screen == "lock", what="the service told")
+                status, _ = await service.desk.call("desk_status", {})
+                assert status["screen"] == "lock"
+                display.model.activity_at = time.monotonic()
+                display.wake.set()
+                await until(lambda: service.desk.screen == "chat", what="back to the chat")
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+    run(main())
 
 
 def test_quiet_hours_switch_the_screen_off_instead_of_resting():

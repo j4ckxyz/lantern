@@ -36,6 +36,8 @@ pages by itself.
 | An approval: Deny or Allow once | Holding the screen: the microphone swells with your voice, the seconds, the sound so far | Sliding away: the track fills, and past it the recording is thrown away |
 | ![Turning speech into text](images/small-display/transcribing.png) | ![Before any conversation, with touch not yet calibrated](images/small-display/uncalibrated.png) | ![Resting on the clock](images/small-display/rest.png) |
 | Let go: the words come back and are sent as your message | First boot: what to do, and how to calibrate touch | Resting: the clock, then off |
+| ![Resting with Hermes's widgets](images/small-display/lock.png) | | |
+| Resting with widgets from Hermes: two small ones side by side, a wide one across | | |
 | ![A reply, with a button instead of touch](images/small-display/button.png) | ![An approval answered with one button](images/small-display/button-approval.png) | ![Holding the button to deny](images/small-display/button-choosing.png) |
 | Without touch: the dock names the button to hold | An approval with the button: a tap gives the filled choice, Allow once | Holding the button: Deny fills, and answers when full |
 | ![Typing a message with a keyboard](images/small-display/typing.png) | ![Hermes's question, with numbered answers](images/small-display/question.png) | ![The first screen with a keyboard](images/small-display/keyboard-empty.png) |
@@ -97,13 +99,15 @@ the panel's size (`make display-shots` draws them).
   question's pages go round by themselves, and the dock says "Answer this on another device".
 - **Not calibrated yet:** until `lantern display --calibrate` has run, a note above the
   conversation says so, with the command.
-- **Resting:** after two minutes with nothing new, it shows a large clock; after ten, the panel
-  goes off. Between 23:00 and 07:00 it goes off at two minutes instead of resting. A new message
+- **Resting:** after two minutes with nothing new, it shows its lock screen: a large clock, or,
+  once Hermes has set some widgets (its `put_widget` tool), a smaller clock above them. Two small
+  widgets sit side by side and a wide one goes across; more than fit take turns every 8 seconds.
+  After ten minutes the panel goes off. Between 23:00 and 07:00 it goes off at two minutes instead of resting. A new message
   or a touch (or a key) wakes it, and **the touch that wakes it does nothing else**: touches and
   keys are ignored for 0.3 seconds after waking, so a tap on a dark screen can never answer an
   approval. These are
-  the desk's own settings (`dim_after_s`, `off_after_s`, `quiet_start`, `quiet_end` in
-  `/etc/lantern/settings.toml`; [configuration.md](configuration.md)).
+  the desk's own settings (`lock_after_s` or `dim_after_s`, whichever is sooner, `off_after_s`,
+  `quiet_start`, `quiet_end` in `/etc/lantern/settings.toml`; [configuration.md](configuration.md)).
 - **Colour:** true black with cards a step lighter, neutral greys and one accent, amber by
   default. The desk's look gives the accent (`colours`, or colours Hermes chose); with none,
   the `accent` setting does (`amber`, `green`, `blue`, `white` or any `#rrggbb` that reads on

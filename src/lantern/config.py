@@ -243,10 +243,12 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                "chat itself, shared with the phone and computer, is not changed"),
     "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen that "
                                    "sent the message shows at once (about 55 on the 2.8 inch panel)"),
-    "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its clock. 0: never"),
+    "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its lock screen (the "
+                             "clock and widgets), if lock_after_s is not sooner. 0: never"),
     "off_after_s": ("sleep", "Seconds with nothing new before the small display switches off. 0: never"),
-    "lock_after_s": ("sleep", "Seconds without use before the touch screen shows its lock screen (the clock "
-                              "and widgets). 0: never"),
+    "lock_after_s": ("sleep", "Seconds without use before the screen shows its lock screen (the clock and "
+                              "widgets); the small display rests at this or dim_after_s, whichever is sooner. "
+                              "0: never"),
     "quiet_start": ("sleep", "When quiet hours begin: the small display goes off at dim_after_s, and a "
                              "message in a chat it is not showing does not wake it"),
     "quiet_end": ("sleep", "When quiet hours end. They may run past midnight"),

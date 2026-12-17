@@ -322,6 +322,10 @@ def test_slash_commands_from_hermes(run, short_tmp, desk_ctx):
             card = await screen.wait("message", after=start, where=lambda e: e["message"].get("command"))
             assert card["message"]["command"] == "/usage" and "567 out" in card["message"]["text"]
 
+            # A command Hermes will not run from here is a plain answer, not a crash.
+            refused = await screen.op("command", text="/browser open")
+            assert not refused["ok"] and refused["error"] == "/browser is not available from the desk."
+
             # A command that becomes a prompt: Hermes is sent the expansion, the screen shows the command.
             start = len(screen.events)
             await screen.op("command", text="/plan the move")

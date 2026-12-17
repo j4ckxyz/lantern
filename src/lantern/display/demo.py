@@ -232,6 +232,23 @@ def _rest() -> Model:
     return model
 
 
+def _lock() -> Model:
+    """Resting with Hermes's widgets: a clock in another zone, the weather, a count and a list."""
+    model = _rest()
+    model.widgets = [
+        {"id": "tokyo", "type": "clock", "title": "Tokyo", "zone": "Asia/Tokyo", "size": "small"},
+        {"id": "home", "type": "weather", "title": "St Albans", "size": "small",
+         "data": {"temperature": 7.4, "summary": "Light rain", "high": 9, "low": 3}},
+        {"id": "inbox", "type": "stat", "title": "Inbox", "size": "small",
+         "data": {"value": 4, "unit": "unread", "trend": "up"}},
+        {"id": "steps", "type": "progress", "title": "Steps", "size": "small",
+         "data": {"value": 0.62, "caption": "6,200 of 10,000"}},
+        {"id": "mail", "type": "list", "title": "Email", "size": "wide",
+         "data": {"items": [{"text": "Ada", "detail": "Tea on Friday?"}, {"text": "Council", "detail": "Bin day moved"}]}},
+    ]
+    return model
+
+
 def _starting() -> Model:
     model = _model()
     model.service = False
@@ -342,7 +359,8 @@ SCENES: Dict[str, Callable[[], Model]] = {
     "media": _media, "command": _command, "approval": _approval, "pressed": _pressed,
     "approval-long": _approval_long, "elsewhere": _elsewhere, "holding": _holding, "listening": _listening,
     "sliding": _sliding, "transcribing": _transcribing, "voice-error": _voice_error, "offline": _offline,
-    "connecting": _connecting, "setup": _setup, "pairing": _pairing, "rest": _rest, "starting": _starting,
+    "connecting": _connecting, "setup": _setup, "pairing": _pairing, "rest": _rest, "lock": _lock,
+    "starting": _starting,
     "empty": _empty, "uncalibrated": _uncalibrated, "calibrate": _calibrate, "check": _check,
     "button": _button, "button-empty": _button_empty, "button-approval": _button_approval,
     "button-choosing": _button_choosing, "keyboard": _keyboard, "keyboard-approval": _keyboard_approval,

@@ -340,9 +340,9 @@ Resting, switching off and quiet hours.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the small display rests on its clock. 0: never |
+| `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the small display rests on its lock screen (the clock and widgets), if lock_after_s is not sooner. 0: never |
 | `off_after_s` | seconds, from 0 to 86400 | `600` | Seconds with nothing new before the small display switches off. 0: never |
-| `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the touch screen shows its lock screen (the clock and widgets). 0: never |
+| `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the screen shows its lock screen (the clock and widgets); the small display rests at this or dim_after_s, whichever is sooner. 0: never |
 | `quiet_start` | a time, "HH:MM" | `"23:00"` | When quiet hours begin: the small display goes off at dim_after_s, and a message in a chat it is not showing does not wake it |
 | `quiet_end` | a time, "HH:MM" | `"07:00"` | When quiet hours end. They may run past midnight |
 
@@ -448,8 +448,8 @@ The sign-in and the OpenRouter key are the only secrets, and each has one way in
 Neither is ever in `settings.toml` or `config.json`, never crosses the local API to a screen, and
 is never logged. `lantern config` cannot read or change either.
 
-**The lock.** The touch screen's lock screen (`lock_after_s`) is a clock and widgets, not a
-password. Everything on this page needs a shell on the desk as its admin, so what protects it is
+**The lock.** The lock screen (`lock_after_s`, and on the small display its resting screen) is a
+clock and widgets, not a password. Everything on this page needs a shell on the desk as its admin, so what protects it is
 SSH: keep SSH to your own keys, and consider `install.sh --lock-ssh`, which leaves only
 Tailscale SSH.
 

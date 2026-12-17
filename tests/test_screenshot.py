@@ -74,6 +74,10 @@ def test_hermes_sees_the_small_display_only_when_allowed(run, short_tmp, desk_ct
             rest = await refusal_for(lambda: setattr(display.painter, "_mode", lambda *a: "rest"),
                                      lambda: delattr(display.painter, "_mode"))
             assert "resting" in rest and display.painter._mode == real_mode
+            # Resting, the display told the service it is on its lock screen; awake, back on the chat.
+            await until(lambda: service.desk.screen == "lock", what="the lock screen told")
+            display.wake.set()
+            await until(lambda: service.desk.screen == "chat", what="the chat told")
             dark = await refusal_for(lambda: setattr(display.painter, "_mode", lambda *a: "off"),
                                      lambda: delattr(display.painter, "_mode"))
             assert "resting" in dark

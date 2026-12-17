@@ -37,6 +37,7 @@ class Model:
         self.pairing: Optional[Dict[str, Any]] = None
         self.settings: Dict[str, Any] = dict(config.SETTINGS_DEFAULTS)
         self.theme: Dict[str, Any] = {}  # the desk's look (settings.toml's colours, or Hermes's): its accent
+        self.widgets: List[Dict[str, Any]] = []  # the lock screen's, from Hermes (src/lantern/widgets.py)
         self.activity_at = time.monotonic()  # the last thing worth waking the screen for
         self.prompt_at = 0.0  # when the prompt on screen arrived: its buttons wait a moment first
         # Voice messages: whether the service can take them, and where the current one is.
@@ -82,6 +83,7 @@ class Model:
             self.prompt_at = now if self.prompt else 0.0
             self.settings.update(msg.get("settings") or {})
             self.theme = dict(msg.get("theme") or {})
+            self.widgets = _widgets(msg.get("widgets"))
             self.pairing = msg.get("pairing") or None
             voice = msg.get("voice") or {}
             self.voice_available = bool(voice.get("available"))
@@ -154,6 +156,8 @@ class Model:
             self.settings.update(msg.get("settings") or {})
         elif kind == "theme":
             self.theme = dict(msg.get("theme") or {})
+        elif kind == "widgets":
+            self.widgets = _widgets(msg.get("widgets"))  # shown while resting; no reason to wake
         elif kind == "pair":
             pairing = msg.get("pairing") or {}
             self.pairing = pairing if pairing.get("state") in ("waiting", "working") else None
@@ -231,6 +235,10 @@ class Model:
         if self.notice and self.notice[2] > now and self.notice[0]:
             return self.notice[0], self.notice[1]
         return None
+
+
+def _widgets(rows: Any) -> List[Dict[str, Any]]:
+    return [dict(w) for w in rows if isinstance(w, dict)] if isinstance(rows, list) else []
 
 
 def quiet_hours(settings: Dict[str, Any], wall: float) -> bool:

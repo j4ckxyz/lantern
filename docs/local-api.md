@@ -197,7 +197,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `speak` | `message_id` | `id` | Read a message aloud; `speech.*` events follow |
 | `speak.stop` | | | Stop speaking |
 | `settings.set` | `changes` | `settings` | Change settings (keys below) |
-| `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say |
+| `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. The small display says `lock` while it rests or is off |
 | `widgets.clear` | | Remove every lock-screen widget |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
 | `mcp.retry` | | `mcp` | Offer the desk to Hermes again (after it could not reach it) |

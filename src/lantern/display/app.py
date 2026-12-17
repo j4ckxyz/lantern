@@ -81,6 +81,7 @@ class Display:
         self.mic_device = mic_device  # LANTERN_DISPLAY_MIC: overrides the setting
         self.link: Optional[Link] = None
         self._told_page: Optional[Tuple[int, int]] = None  # the size of a page last told to this link
+        self._told_view = ""  # "lock" or "chat", last told to this link
         self.wake = asyncio.Event()
         self._off = False
         # Touch: the panel's file, its reader, and how raw readings become pixels.
@@ -105,7 +106,7 @@ class Display:
         while True:
             try:
                 async with Link(self.socket_path, self.url_file) as link:
-                    self.link, self._told_page = link, None
+                    self.link, self._told_page, self._told_view = link, None, ""
                     await link.send("capture.able")  # Hermes may ask to see the screen, if allowed
                     async for msg in link.events():
                         if not self.model.service:
@@ -178,6 +179,7 @@ class Display:
                 reader.button = button
         wait = self.painter.paint(self.model, now, wall)
         self._tell_page()
+        self._tell_view()
         off = self.painter.mode == "off"
         if not off and self._off:
             self.output.sleep(False)
@@ -196,6 +198,15 @@ class Display:
             return
         self._told_page = page
         self._spawn(link.send("screen.size", cols=page[0], rows=page[1]))
+
+    def _tell_view(self) -> None:
+        """Tell the service when the screen rests on its lock screen (or is off) and when it is
+        back, so Hermes's desk_status says which, and it never sees the lock screen."""
+        view = "lock" if self.painter.mode in ("rest", "off") else "chat"
+        if self.link is None or view == self._told_view:
+            return
+        self._told_view = view
+        self._spawn(self.link.send("screen", view=view))
 
     def _look_for_mic(self, now: float) -> None:
         if now - self._mic_checked < MIC_CHECK_S:
