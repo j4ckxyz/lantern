@@ -72,6 +72,7 @@ class DeskHost:
         self.widgets = Widgets(home, emit)
         self.hermes_theme = theme_mod.load(home)  # the colours Hermes chose, over the look
         self.look: Dict[str, Any] = {}             # the look settings.toml's colours names
+        self.widgets.styles = dict(self.theme.get("widgets") or {})
         self.server: Optional[McpServer] = None
         self.status: Dict[str, Any] = {"state": "off", "url": "", "error": "", "calls": 0}
         self.last_used = 0.0          # when someone last did something on the desk
@@ -208,18 +209,24 @@ class DeskHost:
         return {**self.look, "from": "settings"} if self.look else {}
 
     def set_theme(self, value: Dict[str, Any]) -> None:
-        """Hermes's colours; {} puts the look back."""
+        """Hermes's colours; {} puts the look back, and takes away the colours Hermes gave widgets."""
         self.hermes_theme = value
         theme_mod.save(self.home, value)
+        if not value:
+            self.widgets.drop_styles()
         self.emit({"type": "theme", "theme": self.theme})
+        self.widgets.restyle(self.theme.get("widgets") or {})
 
     def set_look(self, look: Dict[str, Any], chosen: bool = False) -> None:
         """The look from settings.toml. ``chosen``: the person has just picked it, so it goes over
         Hermes's colours, which are dropped (the last one to choose wins)."""
         before = self.theme
         self.look = look
-        if chosen and self.hermes_theme:
-            self.hermes_theme = {}
-            theme_mod.save(self.home, {})
+        if chosen:
+            self.widgets.drop_styles()
+            if self.hermes_theme:
+                self.hermes_theme = {}
+                theme_mod.save(self.home, {})
         if self.theme != before:
             self.emit({"type": "theme", "theme": self.theme})
+        self.widgets.restyle(self.theme.get("widgets") or {})

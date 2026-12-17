@@ -221,9 +221,26 @@ Colours are `#rrggbb`. The desk works out text colours itself, and checks every 
 Hermes's: a file it cannot use leaves the desk's own look, and `lantern config check` says why.
 Edits show within a few seconds. A file named like one of the desk's own looks replaces it.
 
+**Widgets of their own colour.** A look can give lock-screen widgets colours of their own, by a
+widget's id or by its type (`clock`, `weather`, `stat`, `text`, `list`, `progress`): an `accent`
+for its title and big number, and a `background` for its card, which must stay dark enough for
+its words to read (in the light theme it becomes a hint of that colour).
+
+```toml
+[widgets.weather]         # every weather widget: a red card
+accent = "#ff5c5c"
+background = "#2a0a0a"
+
+[widgets.inbox]           # the widget whose id is inbox
+accent = "#7ad7ff"
+```
+
+Hermes can do the same for one widget (its `style`, when it sets it) or for many (`widgets` in
+`set_theme`). A widget's own style goes over its id's, which goes over its type's.
+
 **Hermes can choose colours too**, through the desk's tools (`hermes_tools`). They go over the
-look, and the last one chosen wins: Hermes's colours stay until you choose or edit a look, and
-**Reset colours** in Settings (or Hermes's own `reset_theme`) puts the look back.
+look, and the last one chosen wins: Hermes's colours (its widgets' too) stay until you choose or
+edit a look, and **Reset colours** in Settings (or Hermes's own `reset_theme`) puts the look back.
 
 **On the small display** the look gives the highlight colour. With no look (`lantern`), `accent`
 does: `amber`, `green`, `blue`, `white`, or any `#rrggbb` that reads on black. On the light

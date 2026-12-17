@@ -183,3 +183,78 @@ def test_the_small_display_draws_with_fonts_from_a_folder(tmp_path):
     finally:
         fonts.use_folder(None)
     assert fonts.bundled(1).name == "Uni2-Terminus16.psf.gz"
+
+
+# -- widgets of their own colour ---------------------------------------------------------------------
+
+def test_a_widgets_own_colours_are_checked():
+    assert theme.clean_widget_style({"accent": "#FF5C5C", "background": "#2a0a0a"}) == {
+        "accent": "#ff5c5c", "background": "#2a0a0a"}
+    assert theme.clean_widget_style(None) == {}
+    for raw, says in [({"background": "#ff0000"}, "must stay dark"), ({"accent": "#401010"}, "too dark to read"),
+                      ({"accent": "#ff5c5c", "background": "#4a4a00"}, "too dark to read on its background"),
+                      ({"colour": "#ff5c5c"}, "takes accent and background"), ("red", "must be an object")]:
+        try:
+            theme.clean_widget_style(raw)
+        except theme.ThemeError as exc:
+            assert says in str(exc), (raw, exc)
+        else:
+            raise AssertionError(raw)
+    look = theme.clean_theme({"widgets": {"weather": {"accent": "#ff5c5c"}, "mail": {"background": "#0a1a2a"}}})
+    assert look["widgets"] == {"weather": {"accent": "#ff5c5c"}, "mail": {"background": "#0a1a2a"}}
+    for bad in ({"Weather!": {}}, ["weather"], {f"w{n}": {"accent": "#ffffff"} for n in range(17)}):
+        try:
+            theme.clean_theme({"widgets": bad})
+        except theme.ThemeError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_widget_colours_from_the_look_and_from_hermes(run, short_tmp, desk_ctx, monkeypatch):
+    monkeypatch.setattr("lantern.service.SETTINGS_POLL_S", 0.1)
+    looks = config.themes_dir(short_tmp)
+    looks.mkdir(parents=True)
+    (looks / "red.toml").write_text('[widgets.weather]\naccent = "#ff5c5c"\nbackground = "#2a0a0a"\n'
+                                    '[widgets.london]\naccent = "#ffd166"\n')
+    config.write_settings({"colours": "red"}, short_tmp)
+
+    def shown(event, wid):
+        return next(w for w in event["widgets"] if w["id"] == wid).get("style")
+
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("hello")
+            desk = service.desk
+            seen = len(screen.events)
+            desk._call("set_widgets", {"widgets": [
+                {"id": "london", "type": "clock", "zone": "Europe/London"},
+                {"id": "home", "type": "weather", "latitude": 51.5, "longitude": -0.1},
+                {"id": "note", "type": "text", "data": {"text": "hi"}, "style": {"accent": "#7ad7ff"}}]})
+            event = await screen.wait("widgets", after=seen)
+            assert shown(event, "home") == {"accent": "#ff5c5c", "background": "#2a0a0a"}  # by its type
+            assert shown(event, "london") == {"accent": "#ffd166"}  # by its id
+            assert shown(event, "note") == {"accent": "#7ad7ff"}  # its own, from Hermes
+
+            # Hermes's own colours for a widget go over the look's.
+            seen = len(screen.events)
+            desk._call("put_widget", {"widget": {"id": "home", "type": "weather", "latitude": 51.5,
+                                                 "longitude": -0.1, "style": {"accent": "#7ad7ff"}}})
+            event = await screen.wait("widgets", after=seen)
+            assert shown(event, "home") == {"accent": "#7ad7ff", "background": "#2a0a0a"}
+
+            # Reset colours takes Hermes's away, widgets' too; the look's stay.
+            seen = len(screen.events)
+            await screen.op("theme.reset")
+            event = await screen.wait("widgets", after=seen)
+            assert shown(event, "home") == {"accent": "#ff5c5c", "background": "#2a0a0a"}
+            assert shown(event, "note") is None
+
+            # Editing the look goes over what Hermes chose since.
+            desk._call("put_widget", {"widget": {"id": "note", "type": "text", "data": {"text": "hi"},
+                                                 "style": {"accent": "#7ad7ff"}}})
+            seen = len(screen.events)
+            (looks / "red.toml").write_text('[widgets.text]\naccent = "#ff8a3d"\n')
+            await until(lambda: any(e.get("type") == "widgets" and shown(e, "note") == {"accent": "#ff8a3d"}
+                                    for e in screen.events[seen:]), what="the look's colours again")
+            assert shown(screen.last("widgets"), "home") is None
+    run(main())
