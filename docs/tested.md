@@ -52,7 +52,7 @@ Not yet run live:
 
 Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
 
-- The Python suite: 138 tests, 35 to 55 s (65 of them for the small display, its touch and voice
+- The Python suite: 173 tests, 35 to 55 s (65 of them for the small display, its touch and voice
   messages, below). It covers:
   - sign-in, refresh and the saved password;
   - every operation in `docs/local-api.md`;
