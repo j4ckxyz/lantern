@@ -1,0 +1,139 @@
+// An approval or a question, in the message box's place until it is answered.
+//
+// Allowing a command always takes two deliberate acts. Focus starts on Deny. By touch, Deny is a
+// tap and Allow once must be held until its fill completes; by keyboard, an arrow then Enter; with
+// the one button, a tap moves the focus and a whole hold answers. Nothing listens until the card
+// is armed, a moment after it appears or the screen wakes.
+import { Palette, Metrics, Motion } from "theme.slint";
+import { PromptData } from "types.slint";
+import { Pill, ShieldIcon, QuestionIcon } from "parts.slint";
+
+export component PromptCard inherits Rectangle {
+    in property <PromptData> p;
+    // How long Allow once must be held by touch
+    in property <duration> hold-time: 600ms;
+    callback answer(string);
+    property <float> touch-hold: 0;
+    property <bool> holding;
+    property <bool> approval: p.kind == "approval";
+
+    background: Palette.surface;
+    border-radius: Metrics.radius + 2px;
+    border-width: 1px;
+    border-color: approval ? Palette.warning.with-alpha(0.35) : Palette.line-strong;
+
+    Timer {
+        interval: max(Motion.tick, 16ms);
+        running: root.holding;
+        triggered => {
+            root.touch-hold = min(1, root.touch-hold + max(Motion.tick, 16ms) / root.hold-time);
+            if root.touch-hold >= 1 {
+                root.holding = false;
+                root.touch-hold = 0;
+                root.answer("once");
+            }
+        }
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 9px;
+        padding-bottom: 8px;
+        spacing: 0px;
+        HorizontalLayout {
+            spacing: 6px;
+            padding-bottom: 3px;
+            alignment: start;
+            if root.approval: ShieldIcon { y: 1px; }
+            if !root.approval: QuestionIcon { y: 1px; }
+            Text {
+                text: root.p.title;
+                color: Palette.text;
+                font-size: Metrics.fs-small;
+                font-weight: 600;
+                overflow: elide;
+            }
+        }
+        if root.p.text != "": Text {
+            text: root.p.text;
+            color: Palette.text-2;
+            font-size: Metrics.fs-small;
+            wrap: word-wrap;
+        }
+        if root.p.command != "": VerticalLayout {
+            padding-top: 7px;
+            Rectangle {
+                background: Palette.code-bg;
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: Palette.line;
+                clip: true;
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    Text {
+                        text: root.p.command;
+                        color: Palette.text;
+                        font-family: "JetBrains Mono NL";
+                        font-size: Metrics.fs-code;
+                        wrap: char-wrap;
+                        max-height: Metrics.fs-code * 4.2;
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 8px;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            // An approval: Deny, then Allow once (held by touch).
+            if root.approval: Pill {
+                horizontal-stretch: 1;
+                label: "Deny";
+                focused: root.p.focus == 0;
+                hold: root.p.focus == 0 ? root.p.hold : 0;
+                enabled: root.p.armed;
+                font-size: Metrics.fs-small;
+                clicked => {
+                    root.answer("deny");
+                }
+            }
+            if root.approval: Pill {
+                horizontal-stretch: 1;
+                primary: true;
+                label: root.holding ? "Keep holding" : "Allow once";
+                focused: root.p.focus == 1;
+                hold: max(root.touch-hold, root.p.focus == 1 ? root.p.hold : 0);
+                enabled: root.p.armed;
+                font-size: Metrics.fs-small;
+                down => {
+                    root.touch-hold = 0;
+                    root.holding = true;
+                }
+                up => {
+                    root.holding = false;
+                    root.touch-hold = 0;
+                }
+            }
+            // A question: its choices.
+            if !root.approval: HorizontalLayout {
+                spacing: 6px;
+                for c[i] in root.p.choices: Pill {
+                    horizontal-stretch: 1;
+                    label: c.label;
+                    focused: root.p.focus == i;
+                    hold: root.p.focus == i ? root.p.hold : 0;
+                    enabled: root.p.armed;
+                    font-size: Metrics.fs-small;
+                    clicked => {
+                        root.answer(c.id);
+                    }
+                }
+            }
+        }
+    }
+}

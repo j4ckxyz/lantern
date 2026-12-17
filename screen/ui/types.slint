@@ -1,0 +1,90 @@
+// The shapes bind.rs fills in from the model.
+
+// One block of a message, from markdown.rs: Hermes's Markdown is parsed into these and nothing
+// else, so nothing it sends can add an element of its own.
+export struct BlockData {
+    // "p", "h", "li", "quote", "code", "rule", "img", "file"
+    kind: string,
+    text: styled-text,
+    // Code, a file's name, a picture's description
+    plain: string,
+    // A heading's level, a list item's depth
+    level: int,
+    // A list item's marker: "•" or "3."
+    marker: string,
+    image: image,
+    // The size a picture is shown at, in logical pixels (0 until known)
+    img-width: length,
+    img-height: length,
+    loaded: bool,
+    // A file's size and kind, for its card
+    detail: string,
+}
+
+export struct MessageData {
+    id: string,
+    // "user", "assistant", "command" or "error"
+    role: string,
+    blocks: [BlockData],
+    time: string,
+    interim: bool,
+    // Hermes is still writing this one
+    live: bool,
+    error: string,
+}
+
+export struct ChoiceData {
+    id: string,
+    label: string,
+}
+
+export struct PromptData {
+    shown: bool,
+    // "approval" or "clarify"
+    kind: string,
+    title: string,
+    text: string,
+    command: string,
+    choices: [ChoiceData],
+    // The choice in focus (keyboard and the one button). Approvals start on Deny.
+    focus: int,
+    // 0 to 1 while the one button or a long press is held on the choice in focus
+    hold: float,
+    // The buttons ignore presses for a moment after the card appears or the screen wakes
+    armed: bool,
+    // A question answered in the message box rather than with buttons
+    free-text: bool,
+}
+
+// A list widget's item and its detail.
+export struct WidgetLine {
+    text: string,
+    detail: string,
+}
+
+export struct WidgetData {
+    // "clock", "weather", "stat", "text", "list" or "progress"
+    kind: string,
+    title: string,
+    big: string,
+    unit: string,
+    line: string,
+    wide: bool,
+    progress: float,
+    trend: string,
+    // A list widget's items
+    lines: [WidgetLine],
+}
+
+// One row of the lock screen: one widget, or two side by side.
+export struct WidgetRow {
+    a: WidgetData,
+    b: WidgetData,
+    pair: bool,
+}
+
+export struct ToolData {
+    label: string,
+    // "running", "done" or "failed"
+    state: string,
+}

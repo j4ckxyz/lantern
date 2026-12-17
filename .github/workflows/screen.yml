@@ -1,0 +1,69 @@
+name: screen
+
+# The native screen in screen/ (docs/native-ui.md): checks, the screenshot tour against the
+# stand-in Hermes, and the build for the Pi.
+
+on:
+  push:
+    branches: [main]
+    paths: ["screen/**", "src/lantern/**", "docs/local-api.md", ".github/workflows/screen.yml"]
+  pull_request:
+    paths: ["screen/**", "src/lantern/**", "docs/local-api.md", ".github/workflows/screen.yml"]
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: screen
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: screen
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --no-default-features -- -D warnings
+      - run: cargo test --no-default-features
+
+  shots:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: screen
+      - run: python -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
+      - run: cargo build --release --no-default-features
+        working-directory: screen
+      - run: bash screen/shots.sh shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-shots
+          path: shots
+
+  aarch64:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: rustup target add aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: screen
+      # Zig links against glibc 2.36, so one binary runs on Bookworm and Trixie.
+      - run: python -m pip install -q ziglang && cargo install --locked cargo-zigbuild
+      - run: cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --no-default-features
+        working-directory: screen
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lantern-screen-aarch64
+          path: screen/target/aarch64-unknown-linux-gnu/release/lantern-screen

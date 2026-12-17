@@ -251,7 +251,27 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   and 240x320 looked at by eye at 2x in the dark and light themes.
 - ShellCheck on `install.sh`, `console.sh` and `lantern-admin`: clean.
 
+## The native screen prototype, on a development machine (17 December 2026)
+
+`screen/` (docs/native-ui.md), on an x86-64 laptop, against the stand-in Hermes through the real
+service (`lantern run --dev`).
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`, `clippy -D warnings` (with and without the window), `cargo test` | Clean; 38 tests: the model and turns, approvals offering only Deny and Allow once, Markdown escaping (HTML stays text, links only http, https and mailto), the button's rules, sleep's rules, the light, the dither, the scaler, the picture cache, the backlight's files |
+| The screenshot tour (`screen/shots.sh`), headless | Ran to the end at 320x240 and 240x320 in RGB565 and at 1280x720 and 720x1280 at scale 2, from a fresh home with the stand-in started by the script: a new side chat, tools at work, a reply, an approval, a part-held Allow once that sent nothing, pictures from `/media`, a long reply in Markdown, the lock screen with the stand-in's widgets set over MCP, the light theme |
+| Sleep | The tour put the screen off with an approval open (no backlight, so it drew black and stopped drawing), then held the button 1.5 s: the screen woke, nothing was answered, and the card was back on Deny |
+| Memory and frame times | Peak 20.9 MB at 320x240 and 37.3 MB at 1280x720; the worst frame 6.5 ms and 29.6 ms (laptop; docs/native-ui.md section 5) |
+| The desktop window | Ran under Xvfb at 640x360 against the service and drew the chat |
+| The build for the Pi | `cargo zigbuild` for aarch64 with glibc 2.36: 12.4 MB, needing only `libc` and `libm`. Not run on a Pi or under QEMU |
+| Looked at by eye | Every tour screen at all four sizes, dark and light |
+
 ## Not run yet
+
+- **The native screen on a Pi or on a panel.** Not run: the framebuffer output (written to map
+  `/dev/fb1` and copy only dirty rows), the backlight in `/sys/class/backlight` and `FBIOBLANK`,
+  touch, keyboards and the GPIO button through evdev (not written yet), voice, frame times and
+  memory on a Pi 4, and the aarch64 binary itself.
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk
   message gets a short answer while the same question from another client does not, the main

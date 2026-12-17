@@ -1,0 +1,599 @@
+// Lantern's screen: one window, laid out for the panel's size class (Metrics.layout).
+//
+// mini  320x240 and other small panels: a 40 px header carrying Hermes's state, then the chat.
+// wide  landscape, 1280x720 at scale 2: the presence panel beside the chat.
+// tall  portrait: the mini layout with the larger type scale.
+import "../fonts/Inter-Regular.ttf";
+import "../fonts/Inter-SemiBold.ttf";
+import "../fonts/Inter-Bold.ttf";
+import "../fonts/Inter-Italic.ttf";
+import "../fonts/JetBrainsMonoNL-Regular.ttf";
+
+import { Palette, Metrics, Motion } from "theme.slint";
+import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData } from "types.slint";
+import { Avatar, Ring, Thinking, More, StopIcon } from "parts.slint";
+import { ChatView, Composer } from "chat.slint";
+import { PromptCard } from "prompt.slint";
+import { LockView } from "lock.slint";
+
+export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData }
+
+component AvatarWithRing inherits Rectangle {
+    in property <length> size;
+    in property <string> mood;
+    in property <image> source;
+    in property <bool> has-image;
+    in property <string> initial;
+    width: size;
+    height: size;
+    Avatar {
+        size: root.size;
+        source: root.source;
+        has-image: root.has-image;
+        initial: root.initial;
+        opacity: root.mood == "away" ? 0.55 : 1;
+        animate opacity { duration: 300ms * Motion.local; }
+    }
+    Ring {
+        size: root.size + 7px;
+        spinning: root.mood == "working";
+        full: root.mood == "waiting";
+        tint: root.mood == "waiting" ? Palette.warning : Palette.accent;
+    }
+}
+
+// The small screen's header: the presence panel's job in one line (ui/src/components/Presence.tsx).
+component MiniBar inherits Rectangle {
+    in property <string> mood;
+    in property <string> line1;
+    in property <string> line2;
+    in property <string> time;
+    in property <bool> show-stop;
+    in property <float> progress: -1;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> initial;
+    callback stop();
+    height: Metrics.bar;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 2px;
+        spacing: 2px;
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            padding-left: 4px;
+            padding-right: 6px;
+            spacing: 9px;
+            AvatarWithRing {
+                y: (parent.height - self.height) / 2;
+                size: 26px;
+                mood: root.mood;
+                source: root.avatar;
+                has-image: root.has-avatar;
+                initial: root.initial;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 1px;
+                Text {
+                    text: root.line1;
+                    color: root.mood == "waiting" ? Palette.warning : Palette.text;
+                    font-size: Metrics.fs-name;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if root.line2 != "": Text {
+                    text: root.line2;
+                    color: Palette.text-2;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.show-stop: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 28px;
+                width: stop-row.preferred-width;
+                border-radius: 14px;
+                background: stop-ta.pressed ? Palette.surface-3 : Palette.surface-2;
+                border-width: 1px;
+                border-color: Palette.line;
+                stop-row := HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 11px;
+                    spacing: 5px;
+                    StopIcon {
+                        y: (parent.height - self.height) / 2;
+                        size: 13px;
+                    }
+                    Text {
+                        text: "Stop";
+                        color: Palette.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                stop-ta := TouchArea {
+                    clicked => {
+                        root.stop();
+                    }
+                }
+            }
+        }
+        if !root.show-stop: Text {
+            text: root.time;
+            color: Palette.text-2;
+            font-size: Metrics.fs-small;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 36px;
+            More { }
+        }
+    }
+    // A tool that reports how far it has got draws a hairline along the header's foot.
+    if root.progress >= 0: Rectangle {
+        x: 0;
+        y: root.height - 2px;
+        height: 2px;
+        width: root.width * clamp(root.progress, 0, 1);
+        background: Palette.accent;
+    }
+}
+
+// The landscape panel beside the chat: who, what they are doing (or the time), and Menu.
+component Presence inherits Rectangle {
+    in property <string> mood;
+    in property <string> name;
+    in property <string> status;
+    in property <[ToolData]> tools;
+    in property <bool> working;
+    in property <bool> show-stop;
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> initial;
+    callback stop();
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 18px;
+        spacing: 0px;
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            AvatarWithRing {
+                size: 44px;
+                mood: root.mood;
+                source: root.avatar;
+                has-image: root.has-avatar;
+                initial: root.initial;
+            }
+            Text {
+                text: root.name;
+                color: Palette.text;
+                font-size: Metrics.fs-name;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        if !root.working: VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: root.time;
+                color: Palette.text;
+                font-size: 46px;
+                letter-spacing: -1px;
+            }
+            Text {
+                text: root.day;
+                color: Palette.accent;
+                font-size: Metrics.fs-small;
+            }
+            Text {
+                text: root.date;
+                color: Palette.accent;
+                font-size: Metrics.fs-small;
+            }
+        }
+        if root.working: VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                if root.tools.length == 0 && !root.show-stop: Thinking {
+                    dot: 5px;
+                }
+                Text {
+                    text: root.status;
+                    color: root.mood == "waiting" ? Palette.warning : Palette.text;
+                    font-size: Metrics.fs-small;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+            }
+            for t in root.tools: HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 4px;
+                    background: t.state == "running" ? Palette.accent : t.state == "done" ? Palette.success : Palette.danger;
+                }
+                Text {
+                    text: t.label;
+                    color: t.state == "running" ? Palette.text : Palette.text-2;
+                    font-size: Metrics.fs-meta;
+                    overflow: elide;
+                }
+            }
+            if root.show-stop: Rectangle {
+                height: 32px;
+                width: 84px;
+                border-radius: 16px;
+                background: Palette.surface-2;
+                border-width: 1px;
+                border-color: Palette.line;
+                Text {
+                    text: "Stop";
+                    color: Palette.text;
+                    font-size: Metrics.fs-meta;
+                    font-weight: 600;
+                }
+                TouchArea {
+                    clicked => {
+                        root.stop();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+        Rectangle {
+            height: 44px;
+            border-radius: 22px;
+            background: Palette.surface.with-alpha(0.6);
+            border-width: 1px;
+            border-color: Palette.line;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                More {
+                    y: (parent.height - self.height) / 2;
+                    tint: Palette.text;
+                }
+                Text {
+                    text: "Menu";
+                    color: Palette.text;
+                    font-size: Metrics.fs-small;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// What the connection is doing, when it is not simply ready.
+component StatusLine inherits Rectangle {
+    in property <string> text;
+    in property <bool> warn;
+    callback retry();
+    height: 34px;
+    border-radius: 12px;
+    background: warn ? Palette.danger-soft : Palette.surface;
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 4px;
+        spacing: 8px;
+        Text {
+            text: root.text;
+            color: root.warn ? Palette.danger : Palette.text-2;
+            font-size: Metrics.fs-meta;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if root.warn: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 26px;
+                width: 64px;
+                border-radius: 13px;
+                background: Palette.surface-2;
+                Text {
+                    text: "Retry";
+                    color: Palette.text;
+                    font-size: Metrics.fs-meta;
+                    font-weight: 600;
+                }
+                TouchArea {
+                    clicked => {
+                        root.retry();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    // idle, working, waiting or away
+    in property <string> mood: "away";
+    in property <string> name: "Hermes";
+    in property <string> initial: "H";
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> line1: "Hermes";
+    in property <string> line2;
+    in property <string> status;
+    in property <[ToolData]> tools;
+    in property <bool> working;
+    in property <float> progress: -1;
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    in property <image> light;
+    in property <length> light-width;
+    in property <length> light-height;
+    in property <image> lock-light;
+    in property <[MessageData]> messages;
+    in property <PromptData> prompt;
+    in property <bool> locked;
+    in property <[WidgetRow]> widgets;
+    in property <string> link-text;
+    in property <bool> link-warn;
+    in property <bool> can-send: true;
+    in-out property <string> draft;
+    // 0 on, 1 dimmed, 2 off: while it is not 0 the first touch or key only wakes the screen
+    in property <int> sleep-level;
+    // A black veil, for a panel without a backlight to switch (0 to 1)
+    in property <float> shade;
+
+    callback send(string);
+    callback stop();
+    callback retry();
+    callback answer(string);
+    callback link(string);
+    callback unlock();
+    // The prompt's focus moves by this much (keyboard)
+    callback move-focus(int);
+    // Answer the choice in focus (keyboard)
+    callback answer-focused();
+    // The one button, as a key (F8 on a development machine)
+    callback button(bool);
+    callback touched();
+    // The waking touch or key, which does nothing else
+    callback wake();
+    callback resized(length, length);
+
+    public function focus-composer() {
+        composer.focus-input();
+    }
+
+    property <bool> wide: Metrics.layout == "wide";
+
+    title: "Lantern";
+    background: Palette.bg;
+    default-font-family: "Inter";
+
+    // The state light: drawn by Rust at the panel's own rate, dithered on 16-bit panels.
+    Image {
+        x: 0;
+        y: 0;
+        width: root.light-width;
+        height: root.light-height;
+        source: root.light;
+        image-fit: fill;
+    }
+
+    keys := FocusScope {
+        // Keys pass through here on their way to whatever has focus, so this sees every key.
+        capture-key-pressed(e) => {
+            if e.text == Key.F8 {
+                // The one button decides for itself whether a press only wakes the screen.
+                if !e.repeat {
+                    root.button(true);
+                }
+                return accept;
+            }
+            if root.sleep-level > 0 {
+                root.wake();
+                return accept;
+            }
+            root.touched();
+            if root.locked {
+                root.unlock();
+                return accept;
+            }
+            if root.prompt.shown && !root.prompt.free-text {
+                if e.text == Key.LeftArrow || e.text == Key.UpArrow || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
+                    root.move-focus(-1);
+                    return accept;
+                }
+                if e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == Key.Tab {
+                    root.move-focus(1);
+                    return accept;
+                }
+                if e.text == Key.Return {
+                    root.answer-focused();
+                    return accept;
+                }
+                if e.text == Key.Escape {
+                    root.answer("deny");
+                    return accept;
+                }
+                return accept;
+            }
+            if e.text == Key.Escape && root.working {
+                root.stop();
+                return accept;
+            }
+            reject
+        }
+        capture-key-released(e) => {
+            if e.text == Key.F8 {
+                root.button(false);
+                return accept;
+            }
+            reject
+        }
+        key-pressed(e) => {
+            // Typing with nothing focused goes to the message box.
+            composer.focus-input();
+            reject
+        }
+
+        HorizontalLayout {
+            if root.wide: Presence {
+                width: Metrics.panel;
+                mood: root.mood;
+                name: root.name;
+                status: root.line1;
+                tools: root.tools;
+                working: root.working;
+                show-stop: root.working && root.prompt.shown;
+                time: root.time;
+                day: root.day;
+                date: root.date;
+                avatar: root.avatar;
+                has-avatar: root.has-avatar;
+                initial: root.initial;
+                stop => {
+                    root.stop();
+                }
+            }
+            if root.wide: Rectangle {
+                width: 1px;
+                background: Palette.line;
+            }
+            VerticalLayout {
+                if !root.wide: MiniBar {
+                    mood: root.mood;
+                    line1: root.line1;
+                    line2: root.line2;
+                    time: root.time;
+                    show-stop: root.working && root.prompt.shown;
+                    progress: root.progress;
+                    avatar: root.avatar;
+                    has-avatar: root.has-avatar;
+                    initial: root.initial;
+                    stop => {
+                        root.stop();
+                    }
+                }
+                ChatView {
+                    vertical-stretch: 1;
+                    messages: root.messages;
+                    empty-title: root.name;
+                    empty-text: "Type, or hold the button to talk.";
+                    link(url) => {
+                        root.link(url);
+                    }
+                }
+                if root.link-text != "": HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-bottom: 4px;
+                    StatusLine {
+                        text: root.link-text;
+                        warn: root.link-warn;
+                        retry => {
+                            root.retry();
+                        }
+                    }
+                }
+                // The message box, or a prompt in its place: only as tall as it needs.
+                VerticalLayout {
+                    vertical-stretch: 0;
+                    padding-left: root.wide ? Metrics.gutter : 8px;
+                    padding-right: root.wide ? Metrics.gutter : 8px;
+                    padding-top: 2px;
+                    padding-bottom: root.wide ? 12px : 6px;
+                    if root.prompt.shown: PromptCard {
+                        p: root.prompt;
+                        answer(choice) => {
+                            root.answer(choice);
+                        }
+                    }
+                    composer := Composer {
+                        visible: !root.prompt.shown || root.prompt.free-text;
+                        height: self.visible ? Metrics.hit + 6px : 0px;
+                        working: root.working;
+                        enabled: root.can-send;
+                        text <=> root.draft;
+                        send(t) => {
+                            root.send(t);
+                        }
+                        stop => {
+                            root.stop();
+                        }
+                    }
+                }
+            }
+        }
+
+        // The lock screen, over everything. A touch or a key brings the chat back.
+        lock := Rectangle {
+            visible: self.opacity > 0;
+            opacity: root.locked ? 1 : 0;
+            animate opacity { duration: 300ms * Motion.screen; }
+            background: Palette.bg;
+            LockView {
+                width: 100%;
+                height: 100%;
+                time: root.time;
+                day: root.day;
+                date: root.date;
+                widgets: root.widgets;
+                avatar: root.avatar;
+                has-avatar: root.has-avatar;
+                initial: root.initial;
+                name: root.name;
+                light: root.lock-light;
+            }
+            TouchArea {
+                enabled: root.locked;
+                clicked => {
+                    root.unlock();
+                }
+            }
+        }
+    }
+
+    // Dimmed or off: the first touch wakes the screen and does nothing else.
+    if root.sleep-level > 0: TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.wake();
+            }
+        }
+    }
+
+    if root.shade > 0: Rectangle {
+        background: black;
+        opacity: root.shade;
+    }
+
+    changed prompt => {
+        if root.prompt.shown && !root.prompt.free-text {
+            keys.focus();
+        }
+    }
+    changed width => {
+        root.resized(self.width, self.height);
+    }
+    changed height => {
+        root.resized(self.width, self.height);
+    }
+}

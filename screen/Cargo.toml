@@ -1,0 +1,37 @@
+[package]
+name = "lantern-screen"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+description = "Lantern's screen: one native UI for every display, a client of lantern run's local API"
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+default = ["window"]
+# A desktop window (winit), for development. The device build leaves it out.
+window = ["slint/backend-winit", "slint/unstable-winit-030"]
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Load fontconfig at run time: no C library to link when cross-compiling, and a desk without
+# fontconfig still draws with the built-in fonts.
+fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
+libc = "0.2"
+tzfile = "0.1"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

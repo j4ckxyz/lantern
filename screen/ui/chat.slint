@@ -1,0 +1,362 @@
+// The conversation: messages as blocks, the reply being written, and the message box.
+import { Palette, Metrics, Motion } from "theme.slint";
+import { BlockData, MessageData } from "types.slint";
+import { Thinking, SendIcon, StopIcon, SpeakerIcon, FileIcon } from "parts.slint";
+
+component BlockView inherits VerticalLayout {
+    in property <BlockData> b;
+    in property <color> color: Palette.text;
+    in property <length> avail;
+    callback link(string);
+
+    if b.kind == "p": StyledText {
+        text: b.text;
+        default-font-size: Metrics.fs-body;
+        default-color: root.color;
+        link-color: Palette.accent;
+        link-clicked(url) => {
+            root.link(url);
+        }
+    }
+    if b.kind == "h": VerticalLayout {
+        padding-top: 4px;
+        StyledText {
+            text: b.text;
+            default-font-size: b.level <= 1 ? Metrics.fs-body * 1.2 : Metrics.fs-body * 1.08;
+            default-color: root.color;
+            link-color: Palette.accent;
+        }
+    }
+    if b.kind == "li": HorizontalLayout {
+        padding-left: (b.level - 1) * Metrics.fs-body;
+        spacing: 6px;
+        Text {
+            text: b.marker;
+            width: b.marker == "•" ? Metrics.fs-body * 0.7 : Metrics.fs-body * 1.3;
+            color: Palette.text-3;
+            font-size: Metrics.fs-body;
+            horizontal-alignment: b.marker == "•" ? center : left;
+        }
+        StyledText {
+            text: b.text;
+            default-font-size: Metrics.fs-body;
+            default-color: root.color;
+            link-color: Palette.accent;
+            link-clicked(url) => {
+                root.link(url);
+            }
+        }
+    }
+    if b.kind == "quote": HorizontalLayout {
+        spacing: 10px;
+        Rectangle {
+            width: 3px;
+            border-radius: 1.5px;
+            background: Palette.line-strong;
+        }
+        StyledText {
+            text: b.text;
+            default-font-size: Metrics.fs-body;
+            default-color: Palette.text-2;
+            link-color: Palette.accent;
+        }
+    }
+    if b.kind == "code": Rectangle {
+        background: Palette.code-bg;
+        border-radius: Metrics.radius * 0.7;
+        border-width: 1px;
+        border-color: Palette.line;
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 7px;
+            padding-bottom: 7px;
+            Text {
+                text: b.plain;
+                font-family: "JetBrains Mono NL";
+                font-size: Metrics.fs-code;
+                color: Palette.text;
+                wrap: char-wrap;
+            }
+        }
+    }
+    if b.kind == "rule": VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        Rectangle {
+            height: 1px;
+            background: Palette.line-strong;
+        }
+    }
+    // A picture: its place is kept at the right shape until it arrives, then it fades in.
+    if b.kind == "img": HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            width: b.img-width > 0 ? min(b.img-width, root.avail) : min(root.avail, 160px);
+            height: b.img-width > 0 ? b.img-height * (self.width / b.img-width) : 96px;
+            border-radius: Metrics.radius * 0.85;
+            clip: true;
+            background: Palette.surface;
+            Image {
+                width: 100%;
+                height: 100%;
+                source: b.image;
+                image-fit: fill;
+                opacity: b.loaded ? 1 : 0;
+                animate opacity { duration: 180ms * Motion.local; }
+            }
+        }
+    }
+    if b.kind == "file": Rectangle {
+        background: Palette.surface;
+        border-radius: Metrics.radius * 0.9;
+        border-width: 1px;
+        border-color: Palette.line;
+        HorizontalLayout {
+            padding: 7px;
+            spacing: 9px;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 10px;
+                background: Palette.accent-soft;
+                FileIcon { }
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: b.plain;
+                    color: Palette.text;
+                    font-size: Metrics.fs-small;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: b.detail;
+                    color: Palette.text-3;
+                    font-size: Metrics.fs-meta;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export component Blocks inherits VerticalLayout {
+    in property <[BlockData]> blocks;
+    in property <color> color: Palette.text;
+    in property <length> avail;
+    callback link(string);
+    spacing: Metrics.fs-body * 0.45;
+    for b in blocks: BlockView {
+        b: b;
+        color: root.color;
+        avail: root.avail;
+        link(url) => {
+            root.link(url);
+        }
+    }
+}
+
+export component MessageView inherits VerticalLayout {
+    in property <MessageData> m;
+    in property <length> avail;
+    callback link(string);
+    padding-top: m.role == "user" ? 10px : 4px;
+    padding-bottom: m.role == "user" ? 4px : 10px;
+
+    if m.role == "user": HorizontalLayout {
+        alignment: end;
+        Rectangle {
+            max-width: root.avail * 0.88;
+            background: Palette.user-bubble;
+            border-top-left-radius: 17px;
+            border-top-right-radius: 17px;
+            border-bottom-left-radius: 17px;
+            border-bottom-right-radius: 5px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 6px;
+                padding-bottom: 7px;
+                Blocks {
+                    blocks: root.m.blocks;
+                    avail: root.avail * 0.88 - 24px;
+                }
+            }
+        }
+    }
+    if m.role == "assistant" || m.role == "command": VerticalLayout {
+        spacing: 6px;
+        if m.live && m.blocks.length == 0: HorizontalLayout {
+            alignment: start;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            Thinking {
+                dot: Metrics.fs-body * 0.38;
+            }
+        }
+        Blocks {
+            blocks: root.m.blocks;
+            color: root.m.interim ? Palette.text-2 : Palette.text;
+            avail: root.avail;
+            link(url) => {
+                root.link(url);
+            }
+        }
+        if !m.live && m.time != "": HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            SpeakerIcon { }
+            Text {
+                text: root.m.time;
+                color: Palette.text-3;
+                font-size: Metrics.fs-meta;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if m.role == "error": Rectangle {
+        background: Palette.danger-soft;
+        border-radius: 12px;
+        HorizontalLayout {
+            padding: 9px;
+            Text {
+                text: root.m.error;
+                color: Palette.danger;
+                font-size: Metrics.fs-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// The conversation, scrolled to the newest message unless someone has scrolled up.
+export component ChatView inherits Flickable {
+    in property <[MessageData]> messages;
+    in property <string> empty-title;
+    in property <string> empty-text;
+    callback link(string);
+    property <bool> stick: true;
+    interactive: true;
+    content-height: max(col.preferred-height, root.height);
+    content-width: root.width;
+    col := VerticalLayout {
+        width: root.width;
+        height: root.content-height;
+        alignment: end;
+        padding-left: Metrics.gutter;
+        padding-right: Metrics.gutter;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        if root.messages.length == 0: VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.empty-title;
+                color: Palette.text;
+                font-size: Metrics.fs-body * 1.05;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: root.empty-text;
+                color: Palette.text-2;
+                font-size: Metrics.fs-small;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        for m in root.messages: MessageView {
+            m: m;
+            avail: Metrics.chat-width;
+            link(url) => {
+                root.link(url);
+            }
+        }
+    }
+    changed content-height => {
+        if self.stick {
+            self.content-y = min(0px, self.height - self.content-height);
+        }
+    }
+    changed height => {
+        if self.stick {
+            self.content-y = min(0px, self.height - self.content-height);
+        }
+    }
+    flicked => {
+        self.stick = self.content-y <= self.height - self.content-height + 8px;
+    }
+}
+
+// The message box, and Send (Stop while Hermes works).
+export component Composer inherits Rectangle {
+    in property <bool> working;
+    in property <bool> enabled: true;
+    in-out property <string> text <=> input.text;
+    callback send(string);
+    callback stop();
+    public function focus-input() {
+        input.focus();
+    }
+    height: Metrics.hit + 6px;
+    border-radius: self.height / 2;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: input.has-focus ? Palette.line-strong : Palette.line;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 3px;
+        padding-top: 3px;
+        padding-bottom: 3px;
+        spacing: 6px;
+        Rectangle {
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                font-size: Metrics.fs-body;
+                color: Palette.text;
+                vertical-alignment: center;
+                single-line: true;
+                enabled: root.enabled;
+                accepted => {
+                    if self.text != "" {
+                        root.send(self.text);
+                        self.text = "";
+                    }
+                }
+            }
+            if input.text == "": Text {
+                width: 100%;
+                height: 100%;
+                text: "Message Hermes";
+                color: Palette.text-3;
+                font-size: Metrics.fs-body;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            width: self.height;
+            border-radius: self.height / 2;
+            background: root.working ? Palette.text : (input.text != "" ? Palette.accent-fill : Palette.surface-2);
+            if root.working: StopIcon {
+                size: 13px;
+                tint: Palette.bg;
+            }
+            if !root.working: SendIcon {
+                color: input.text != "" ? Palette.on-accent : Palette.text-3;
+            }
+            TouchArea {
+                clicked => {
+                    if root.working {
+                        root.stop();
+                    } else if input.text != "" {
+                        root.send(input.text);
+                        input.text = "";
+                    }
+                }
+            }
+        }
+    }
+}
