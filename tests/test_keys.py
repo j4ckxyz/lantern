@@ -1,12 +1,17 @@
-"""Keys and buttons for a small display without touch: finding them, reading them, what a press
-means, and how the screens change with them. No real keyboard or button is involved."""
+"""Keys and buttons for a small display without touch: finding them, reading them, typing with
+them, what a press means, and how the screens change with them. No real keyboard or button is
+involved: key reports go through a pipe, as the kernel would write them."""
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
+from conftest import until
 from lantern.display import canvas, demo, keys, touch
-from lantern.display.keys import (BTN_LEFT, BTN_RIGHT, EV_REL, KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_PAGEUP, KEY_SPACE,
+from lantern.display.keys import (BTN_LEFT, BTN_RIGHT, EV_REL, KEY_BACKSPACE, KEY_DOWN, KEY_ENTER, KEY_ESC,
+                                  KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_OK, KEY_PAGEUP, KEY_RIGHT, KEY_SPACE, KEY_U,
                                   KEY_VOICECOMMAND, REL_WHEEL)
 from lantern.display.painter import BUTTON_MIN_HEIGHT, Painter
 from lantern.display.touch import event
@@ -53,8 +58,9 @@ def test_what_the_hints_name_follows_what_is_plugged_in():
 def test_reports_become_roles_and_the_rest_is_dropped():
     keyboard = keys.Reader("keyboard")
     data = (keys.key(KEY_SPACE, 1) + keys.key(KEY_SPACE, 2) + keys.key(KEY_SPACE, 2) + keys.key(KEY_SPACE, 0)
-            + keys.key(30, 1) + keys.key(30, 0))  # held Space repeats; "a" means nothing here
-    assert keyboard.feed(data) == [("select", 1), ("select", 0)]
+            + keys.key(30, 1) + keys.key(30, 0))  # held Space repeats
+    # Space and letters come out as what they type; Keys decides whether they type or do their job
+    assert keyboard.feed(data) == [("text", 32), ("select", 0), ("text", 97)]
     split = keys.key(KEY_DOWN, 1)
     assert keyboard.feed(split[:10]) == [] and keyboard.feed(split[10:]) == [("next", 1)]
     mouse = keys.Reader("mouse")
@@ -175,6 +181,7 @@ def test_a_keyboard_chooses_with_the_arrows_and_answers_with_enter():
 def test_approval_buttons_with_keys_are_slimmer_and_show_the_choice():
     for size in [(320, 240), (240, 320)]:
         model, now, wall = demo.scene("button-approval")
+        model.settings["button_approval"] = "hold"  # a press switches, a hold answers
         painter = Painter(*size, canvas.RGB24)
         painter.paint(model, now, wall)
         once, deny = painter.buttons["once"], painter.buttons["deny"]
@@ -191,6 +198,18 @@ def test_approval_buttons_with_keys_are_slimmer_and_show_the_choice():
     model, now, wall = demo.scene("keyboard-approval")
     painter.paint(model, now, wall)
     assert painter.hint == "← → to choose, Enter to answer"
+
+
+def test_with_the_button_alone_a_tap_allows_and_a_hold_denies_by_default():
+    for size in [(320, 240), (240, 320)]:
+        model, now, wall = demo.scene("button-approval")
+        painter = Painter(*size, canvas.RGB24)
+        painter.paint(model, now, wall)
+        assert painter.hint in ("Tap to allow once, hold to deny", "Tap: allow once. Hold: deny", "Tap: allow. Hold: deny")
+        once, deny = painter.buttons["once"], painter.buttons["deny"]
+        middle = lambda rect: painter.canvas.pixel(rect[0] + 6, rect[1] + rect[3] // 2)  # noqa: E731
+        assert middle(once) == painter.t.accent and middle(deny) == painter.t.bg  # what a tap gives is solid
+        assert painter.focus == "deny"  # a keyboard plugged in later still begins on Deny
 
 
 def test_a_new_question_begins_on_deny():
@@ -239,7 +258,7 @@ def test_with_nothing_to_press_a_question_goes_round_by_itself():
 def test_the_hints_name_the_key_to_hold():
     painter = Painter(320, 240, canvas.RGB24)
     for scene, hint, words in [("button", "Hold the button to talk", None),
-                               ("keyboard", "Hold Space to talk", None),
+                               ("keyboard", "Type, or hold Space to talk", None),
                                ("button-empty", "Hold the button to talk", "Hold the button and speak."),
                                ("keyboard-listening", "Let go to send. Esc to cancel", None),
                                ("watch", "", None),
@@ -282,4 +301,221 @@ def test_a_hold_never_answers_a_question_that_appeared_under_it(run):
         display.act([("answer", "deny", "p1")], now)
         await asyncio.sleep(0)
         assert sent == [("answer", {"id": "p1", "choice": "deny"})]
+    run(main())
+
+
+# -- typing -----------------------------------------------------------------------------------------
+
+def test_the_button_setting_takes_keys_that_never_type():
+    assert keys.button_code("ok") == KEY_OK and keys.button_code(" F13 ") == 183 and keys.button_code("352") == 352
+    assert keys.button_code("") is None and keys.button_code("space") is None and keys.button_code("57") is None
+    assert keys.button_code("enter") is None and keys.button_code("99999") is None
+    assert [keys.button_label(n) for n in ("", "voice", "ok", "f13", "scrolllock", "pause", "352")] == [
+        "the button", "the button", "OK", "F13", "Scroll Lock", "Pause", "the button"]
+    assert keys.types(KEY_SPACE) and keys.types(KEY_ENTER) and keys.types(KEY_LEFTSHIFT) and not keys.types(KEY_OK)
+    from lantern import config
+    assert config.clean_settings({"button": "F13", "button_approval": "hold"}) == {
+        "button": "f13", "button_approval": "hold"}
+    assert config.clean_settings({"button": "a", "button_approval": "sometimes"}) == {}
+
+
+def test_the_layout_comes_from_the_system_unless_set(tmp_path):
+    system = tmp_path / "keyboard"
+    system.write_text('XKBMODEL="pc105"\nXKBLAYOUT="gb"\nXKBVARIANT=""\n')
+    assert keys.layout_name("", str(system)) == "gb"
+    assert keys.layout_name("us", str(system)) == "us"
+    assert keys.layout_name("UK", str(tmp_path / "missing")) == "gb"
+    system.write_text("XKBLAYOUT=fr,gb\n")
+    assert keys.layout_name("", str(system)) == "us"  # one it does not know: American
+    assert keys.layout_name("", str(tmp_path / "missing")) == "us"
+
+
+def _typed(reader: keys.Reader, data: bytes) -> str:
+    return "".join(chr(value) for name, value in reader.feed(data) if name == "text")
+
+
+def test_british_and_american_keys():
+    for layout, two, three, hash_key in (("gb", '"', "£", "#"), ("us", "@", "#", "\\")):
+        reader = keys.Reader("keyboard", layout)
+        assert reader.character(3) == "2" and reader.character(43) == hash_key
+        reader.feed(keys.key(KEY_LEFTSHIFT, 1))
+        assert reader.character(3) == two and reader.character(4) == three and reader.character(30) == "A"
+        reader.feed(keys.key(KEY_LEFTSHIFT, 0) + keys.key(58, 1) + keys.key(58, 0))  # Caps Lock
+        assert reader.character(30) == "A" and reader.character(3) == "2"  # for letters only
+    words = 'Is it £5 or "free"? A #1, 50% off'
+    assert _typed(keys.Reader("keyboard", "gb"), keys.typing(words, "gb")) == words
+    assert _typed(keys.Reader("keyboard", "us"), keys.typing("a@b.com #2", "us")) == "a@b.com #2"
+
+
+def test_held_keys_repeat_and_ctrl_types_nothing():
+    reader = keys.Reader("keyboard")
+    assert reader.feed(keys.key(35, 1) + keys.key(35, 2) + keys.key(35, 0)) == [("text", ord("h"))]
+    assert reader.feed(keys.key(KEY_BACKSPACE, 1) + keys.key(KEY_BACKSPACE, 2)) == [("backspace", 1), ("backspace", 2)]
+    reader.feed(keys.key(KEY_LEFTCTRL, 1))
+    assert reader.feed(keys.key(30, 1)) == [] and reader.feed(keys.key(KEY_U, 1)) == [("clear", 1)]
+    reader.feed(keys.key(KEY_LEFTCTRL, 0))
+    f13 = keys.Reader("keyboard", button=183)  # the button setting's key, on a keyboard
+    assert f13.feed(keys.key(183, 1) + keys.key(183, 0)) == [("button", 1), ("button", 0)]
+
+
+def typed(k: keys.Keys, name: str, value: int = 1, at: float = 5.0, **kw):
+    return k.feed([(name, value)], at, screen(**{"typing": True, **kw}))
+
+
+def test_typing_sending_and_clearing():
+    k = keys.Keys()
+    assert typed(k, "text", ord("h")) == [("type", "h")]
+    assert typed(k, "text", ord(" "), draft="hi") == [("type", " ")]
+    assert typed(k, "enter", draft="hello") == [("submit",)]
+    assert typed(k, "backspace", draft="hello") == [("erase",)]
+    assert typed(k, "backspace", 2, draft="hello") == [("erase",)]  # held, it goes on erasing
+    assert typed(k, "esc", draft="hello") == [("clear",)]
+    assert typed(k, "esc", turn=True) == [("stop",)]  # nothing typed: Esc stops Hermes
+    assert typed(k, "clear", draft="hello") == [("clear",)]
+    assert typed(k, "text", ord("x"), at=0.5, armed_at=1.0) == []  # the key that woke the screen
+    assert typed(k, "text", ord("x"), typing=False) == []  # an approval on screen takes no words
+    assert typed(k, "text", ord("n"), typing=False, page=0, pages=2) == [("page", 1)]
+
+
+def test_with_nothing_typed_space_and_enter_work_like_the_button():
+    k = keys.Keys()
+    assert typed(k, "text", ord(" ")) == [("record",)]
+    assert k.tick(5.0 + keys.HOLD_S) == [("hold",)]  # held: talking
+    assert k.feed([("select", 0)], 7.0, screen(typing=True, voice="listening")) == []
+    assert k.tick(7.0 + keys.BOUNCE_S) == [("send",)]
+    approval = dict(typing=False, buttons=APPROVAL, focus="deny")
+    assert typed(k, "enter", at=9.0, **approval) == [("press", "deny")]  # the choice shown, pressed
+    assert k.feed([("select", 0)], 9.1, screen(**approval)) + k.tick(9.2) == [("press", ""), ("answer", "deny", "")]
+
+
+def test_a_question_takes_a_number_or_typed_words():
+    k = keys.Keys()
+    assert typed(k, "text", ord("2"), choices=3) == [("pick", 2)]
+    assert typed(k, "text", ord("5"), choices=3) == [("type", "5")]  # no fifth answer: it is typed
+    assert typed(k, "text", ord("2"), choices=3, draft="table for ") == [("type", "2")]
+    assert typed(k, "enter", draft="Rudy's", choices=3) == [("submit",)]
+
+
+def test_a_key_of_its_own_taps_to_allow_and_holds_to_deny():
+    approval = screen(buttons=APPROVAL, focus="deny", tap_allows=True, prompt="p1")
+    k = keys.Keys()
+    assert press(k, "button", 1.0, 0.1, approval) == [("answer", "once", "p1")]
+    out = k.feed([("button", 1)], 3.0, approval)
+    out += k.tick(3.0 + keys.HOLD_S)
+    assert out == [("choose", "deny")]  # past a tap: Deny fills as it is held
+    assert k.tick(3.0 + keys.HOLD_S + keys.CHOOSE_S) == [("choose", ""), ("answer", "deny", "p1")]
+    k.feed([("button", 0)], 5.0, approval)
+    assert k.tick(5.1) == []
+    out = press(k, "button", 6.0, keys.HOLD_S + 0.3, approval)  # let go before it filled: nothing
+    assert ("answer", "deny", "p1") not in out and ("answer", "once", "p1") not in out
+
+
+def test_the_typing_screens_fit_and_say_what_to_do():
+    for size in [(320, 240), (240, 320)]:
+        for scene, words in [("keyboard", ("hold Space to talk", "Message Hermes")), ("typing", ("Kinder Scout",)),
+                             ("keyboard-empty", ("Type below",)), ("question", ("number", "Type an answer"))]:
+            painter = Painter(*size, canvas.RGB24)
+            model, now, wall = demo.scene(scene)
+            painter.paint(model, now, wall)
+            seen = painter.hint + " " + " ".join(painter.shown)
+            assert any(w in seen for w in words), (size, scene, painter.hint)
+            assert not painter.overflow, (size, scene)
+    painter = Painter(320, 240, canvas.RGB24)
+    model, now, wall = demo.scene("keyboard-approval")
+    model.settings.update(button="f13")
+    painter.paint(model, now, wall)
+    assert painter.hint == "← → and Enter, or tap F13 to allow"
+
+
+# -- typing on the display, with the service ----------------------------------------------------------
+
+def _shown(display) -> str:
+    return " ".join(display.painter.shown)
+
+
+def test_typing_on_the_display_talks_to_hermes(run, short_tmp, desk_ctx, monkeypatch):
+    from test_voice import pressed
+
+    async def main():
+        async with pressed(short_tmp, desk_ctx, monkeypatch, keymap="gb") as (fake, service, screen_, display, board):
+            await until(lambda: display.model.keyboard and display.painter.composing(display.model), what="the box")
+            board.press(keys.typing('Is it £5 or "free"?', "gb"))
+            await until(lambda: display.painter.hint == 'Is it £5 or "free"?', what="the words as they are typed")
+            board.press(keys.key(KEY_BACKSPACE, 1) + keys.key(KEY_BACKSPACE, 0) + keys.typing("!\n", "gb"))
+            await until(lambda: any(e["message"]["role"] == "user" and e["message"]["text"] == 'Is it £5 or "free"!'
+                                    for e in screen_.of("message")), what="what was typed, sent")
+            assert display.model.draft == ""
+
+            start = len(screen_.events)
+            board.press(keys.typing("/help\n"))  # a slash runs one of Hermes's commands
+            await until(lambda: any(e.get("type") == "message" and "/help" in str(e["message"].get("command", ""))
+                                    for e in screen_.events[start:]), what="the command's output")
+    run(main())
+
+
+def test_the_keyboard_answers_an_approval_and_a_question(run, short_tmp, desk_ctx, monkeypatch):
+    from test_voice import FakeRecorder, pressed
+
+    async def main():
+        async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen_, display, board):
+            start = len(screen_.events)
+            await screen_.op("send", text="please approve this")
+            await until(lambda: "deny" in display.painter.buttons, what="the buttons")
+            assert display.painter.focus == "deny"
+            board.press(keys.key(KEY_RIGHT, 1) + keys.key(KEY_RIGHT, 0) + keys.key(KEY_ENTER, 1))  # too soon
+            await asyncio.sleep(0.05)
+            board.press(keys.key(KEY_ENTER, 0))
+            await asyncio.sleep(0.5)
+            assert display.model.prompt is not None
+            board.press(keys.key(KEY_RIGHT, 1) + keys.key(KEY_RIGHT, 0))
+            await until(lambda: display.painter.focus == "once", what="Allow once chosen")
+            board.press(keys.key(KEY_ENTER, 1) + keys.key(KEY_ENTER, 0))
+            await screen_.wait("turn.end", after=start)
+            assert screen_.last("message")["message"]["text"] == "You chose **once**."
+
+            start = len(screen_.events)
+            await screen_.op("send", text="ask me something")
+            await until(lambda: "Tea or coffee?" in _shown(display), what="the question")
+            await asyncio.sleep(0.5)
+            board.press(keys.typing("2"))  # Coffee
+            await until(lambda: "Anything to go with it?" in _shown(display), what="the second question")
+            await asyncio.sleep(0.5)
+            board.press(keys.typing("A biscuit\n"))
+            await screen_.wait("turn.end", after=start)
+            assert screen_.last("message")["message"]["text"] == 'Noted: {"q1": "Coffee", "q2": "A biscuit"}'
+            assert not FakeRecorder.started  # nothing here opened the microphone
+    run(main())
+
+
+def test_a_key_of_its_own_on_a_keyboard_allows_with_a_tap(run, short_tmp, desk_ctx, monkeypatch):
+    from test_voice import pressed
+
+    async def main():
+        async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen_, display, board):
+            await screen_.op("settings.set", changes={"button": "f13"})
+            await until(lambda: display.button == 183, what="the button setting")
+            start = len(screen_.events)
+            await screen_.op("send", text="please approve this")
+            await until(lambda: "deny" in display.painter.buttons, what="the buttons")
+            await asyncio.sleep(0.4)
+            await board.hold(183, 0.1)
+            await screen_.wait("turn.end", after=start)
+            assert screen_.last("message")["message"]["text"] == "You chose **once**."
+    run(main())
+
+
+def test_an_unplugged_keyboard_lets_go(run):
+    import os
+
+    from lantern.display.app import Display
+    from lantern.display.outputs import Memory
+
+    async def main():
+        display = Display(Memory(320, 240, canvas.RGB565))
+        read, write = os.pipe()
+        os.set_blocking(read, False)
+        display.attach_keys(read, "keyboard", "/test/keys", "Test keyboard")
+        assert display.model.keyboard
+        os.close(write)
+        await until(lambda: not display.model.keyboard, what="the keyboard to go")
     run(main())

@@ -247,6 +247,7 @@ def _without_touch(model: Model, keys: str) -> Model:
     """The same desk with no touch layer: a button on the header, a keyboard, or nothing ("")."""
     model.touch = False
     model.keys = keys
+    model.keyboard = keys == "keyboard"
     model.settings["touch_calibration"] = None
     return model
 
@@ -279,6 +280,25 @@ def _keyboard_listening() -> Model:
     return _without_touch(_listening(), "keyboard")
 
 
+def _typing() -> Model:
+    model = _keyboard()
+    model.draft = "And on Saturday? I'm walking up Kinder Scout"
+    return model
+
+
+def _keyboard_empty() -> Model:
+    return _without_touch(_empty(), "keyboard")
+
+
+def _question() -> Model:
+    model = _without_touch(_model(), "keyboard")
+    _say(model, "Book somewhere for dinner on Friday")
+    model.turn = {"id": "t1", "text": "", "status": "", "tools": []}
+    model.prompt = {"id": "p2", "kind": "clarify", "title": "Hermes asks", "text": "Which restaurant?",
+                    "choices": [{"id": c, "label": c} for c in ("Mowgli", "Rudy's", "Hawksmoor")], "free_text": True}
+    return model
+
+
 def _watch() -> Model:
     return _without_touch(_long(), "")  # nothing to press: the pages turn by themselves
 
@@ -296,7 +316,8 @@ SCENES: Dict[str, Callable[[], Model]] = {
     "empty": _empty, "uncalibrated": _uncalibrated, "calibrate": _calibrate, "check": _check,
     "button": _button, "button-empty": _button_empty, "button-approval": _button_approval,
     "button-choosing": _button_choosing, "keyboard": _keyboard, "keyboard-approval": _keyboard_approval,
-    "keyboard-listening": _keyboard_listening, "watch": _watch, "watch-empty": _watch_empty,
+    "keyboard-listening": _keyboard_listening, "typing": _typing, "keyboard-empty": _keyboard_empty,
+    "question": _question, "watch": _watch, "watch-empty": _watch_empty,
 }
 NAMES = tuple(SCENES)
 
@@ -333,9 +354,9 @@ def draw(name: str, painter: "Painter") -> Model:
     if name in ("button-choosing", "keyboard-approval"):
         painter.paint(model, now - 1, wall)
         painter.focus = "once"
-        if name == "button-choosing":
-            painter.choosing = ("once", now - 0.6)
-    if name in ("reply", "long", "code", "media", "command", "button", "keyboard", "watch"):
+        if name == "button-choosing":  # held past a tap: Deny fills until it answers
+            painter.choosing = ("deny", now - 0.6)
+    if name in ("reply", "long", "code", "media", "command", "button", "keyboard", "typing", "watch"):
         painter.paint(model, now - 1, wall)  # already on screen: no new message rising
     painter.paint(model, now, wall)
     return model

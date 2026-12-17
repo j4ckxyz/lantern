@@ -41,6 +41,7 @@ display-shots:    ## the small display's sample screens at 320x240 (and a few li
 	for scene in reply long page thinking working media approval pressed approval-long holding listening sliding \
 			transcribing voice-error offline setup pairing rest empty uncalibrated calibrate check \
 			button button-empty button-approval button-choosing keyboard keyboard-approval keyboard-listening \
+			typing question keyboard-empty \
 			watch watch-empty elsewhere; do \
 		$(PY) -m lantern display --demo $$scene --theme dark --size 320x240 \
 			--png docs/images/small-display/$$scene.png >/dev/null 2>&1 || exit 1; \

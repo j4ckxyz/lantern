@@ -9,7 +9,9 @@ With a touch panel, a tap turns the page, the two buttons answer an approval, an
 a voice message: the microphone is opened as the finger lands and closed as it lifts, and the
 audio goes to the service as it is recorded (``docs/local-api.md``, "Voice messages"). Without
 one, a button on the Pi's header, a mouse or a keyboard does the same (``keys.py``); with nothing
-at all, the screen shows the conversation, turning long replies' pages by itself.
+at all, the screen shows the conversation, turning long replies' pages by itself. A keyboard also
+types: a message, one of Hermes's commands, or an answer to Hermes's question, sent with the same
+operations as the touch screen's (``send``, ``command``, ``answer``).
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from . import demo, keys, mic, touch
 from .link import DEFAULT_URL_FILE, Link, screen_url
 from .model import Model
 from .outputs import Framebuffer, Output, PngFile, framebuffers, is_main, pick
-from .painter import ARM_S, THEMES, TEXT_SIZES, Painter
+from .painter import ARM_S, THEMES, TEXT_SIZES, Painter, tap_allows
 
 log = logging.getLogger("lantern.display")
 
@@ -65,7 +67,8 @@ class Capture:
 
 class Display:
     def __init__(self, output: Output, rotate: int = 0, theme: str = "", text_size: str = "",
-                 socket_path: Optional[str] = None, url_file: Optional[str] = None, mic_device: str = ""):
+                 socket_path: Optional[str] = None, url_file: Optional[str] = None, mic_device: str = "",
+                 keymap: str = ""):
         self.output = output
         self.rotate = rotate % 360
         width, height = (output.height, output.width) if self.rotate in (90, 270) else (output.width, output.height)
@@ -86,6 +89,8 @@ class Display:
         # Keys: each device's file and reader, by path, and what their presses mean.
         self.keys = keys.Keys()
         self._keyboards: Dict[str, Tuple[int, keys.Reader, str]] = {}
+        self.layout = keys.layout_name(keymap)  # LANTERN_DISPLAY_KEYMAP, else the system's
+        self.button: Optional[int] = None  # the key the ``button`` setting names
         self._unreadable: set = set()  # devices that could not be opened, said once
         self.capture: Optional[Capture] = None
         self._mic_checked = -math.inf
@@ -135,6 +140,11 @@ class Display:
     def draw(self, now: Optional[float] = None, wall: Optional[float] = None) -> float:
         now = time.monotonic() if now is None else now
         self._look_for_mic(now)
+        button = keys.button_code(self.model.settings.get("button"))
+        if button != self.button:  # the setting changed: every reader learns the new key
+            self.button = button
+            for _, reader, _ in self._keyboards.values():
+                reader.button = button
         wait = self.painter.paint(self.model, now, wall)
         off = self.painter.mode == "off"
         if not off and self._off:
@@ -283,9 +293,15 @@ class Display:
                     and model.turn is None and model.prompt is None and not model.pairing and self.link is not None
                     and self.capture is None and painter.mode == "chat" and self._mic() is not None)
         page, pages = painter.page
-        prompt = str((model.prompt or {}).get("id") or "")
+        asked = model.prompt or {}
+        prompt = str(asked.get("id") or "")
+        question = asked.get("kind") == "clarify"
+        typing = (model.keyboard and painter.mode == "chat" and not voice and self.link is not None
+                  and model.state == "ready" and (not asked or question))
+        choices = len(asked.get("choices") or []) if question else 0
         return touch.Screen(painter.mode, dict(painter.buttons), painter.armed_at, painter.buttons_armed_at,
-                            voice, can_talk, painter.focus, page, pages, prompt)
+                            voice, can_talk, painter.focus, page, pages, prompt, typing, model.draft, choices,
+                            model.turn is not None, tap_allows(model))
 
     def act(self, actions: List[touch.Action], now: float) -> None:
         for action in actions:
@@ -314,6 +330,28 @@ class Display:
             elif name == "pause":
                 self.painter.pause_paging()
                 self.model.activity_at = now
+            elif name in ("type", "erase", "clear"):
+                draft = self.model.draft
+                self.model.draft = (draft + action[1] if name == "type" else draft[:-1] if name == "erase" else "")
+                self.model.notice = None  # typing again: whatever went wrong has been read
+                self.model.activity_at = now
+            elif name == "submit":
+                text, self.model.draft = self.model.draft.strip(), ""
+                if text:
+                    self._spawn(self._submit(text))
+                self.model.activity_at = now
+            elif name == "pick":
+                prompt = self.model.prompt or {}
+                choices = prompt.get("choices") or []
+                if 0 < action[1] <= len(choices):
+                    choice = choices[action[1] - 1]
+                    self._spawn(self._submit(str(choice.get("label") or choice.get("id") or ""),
+                                             choice=str(choice.get("id") or ""), prompt=str(prompt.get("id") or "")))
+                self.model.activity_at = now
+            elif name == "stop" and self.link is not None:
+                log.info("stopped from the keyboard")
+                self._spawn(self.link.send("stop"))
+                self.model.activity_at = now
             elif name == "page":
                 self.painter.turn_page(int(action[1]), now)
                 self.model.activity_at = now
@@ -335,6 +373,28 @@ class Display:
         if actions:
             self.wake.set()
 
+    async def _submit(self, text: str, choice: str = "", prompt: str = "") -> None:
+        """What was typed: an answer to Hermes's question (or one of its choices), one of Hermes's
+        commands, or a message. When it fails, it goes back where it was typed, with the reason."""
+        link, asked = self.link, self.model.prompt or {}
+        try:
+            if link is None:
+                raise LanternError("Not connected to Lantern.")
+            if choice or asked.get("kind") == "clarify":
+                if prompt and prompt != str(asked.get("id") or ""):
+                    return  # that question has gone
+                fields: Dict[str, Any] = {"choice": choice} if choice else {"text": text}
+                await link.request("answer", id=asked.get("id"), **fields)
+            elif text.startswith("/") and len(text) > 1 and not text.startswith("//"):
+                await link.request("command", text=text, timeout=60)
+            else:
+                await link.request("send", text=text, timeout=60)
+        except (LanternError, asyncio.TimeoutError) as exc:
+            if not choice and not self.model.draft:
+                self.model.draft = text  # put it back, to try again
+            self.model.notice = (str(exc) or "That wasn't sent.", "error", time.monotonic() + 10)
+            self.wake.set()
+
     def _cancel(self) -> None:
         capture = self.capture
         voice_id = (capture.id if capture else "") or str(self.model.voice.get("id") or "")
@@ -350,7 +410,7 @@ class Display:
         """Read presses from ``fd`` (a keyboard, a mouse or a button's event device, opened
         non-blocking). ``kind`` is what :func:`keys.find` called it."""
         path = path or f"fd:{fd}"
-        self._keyboards[path] = (fd, keys.Reader(kind), kind)
+        self._keyboards[path] = (fd, keys.Reader(kind, self.layout, self.button), kind)
         asyncio.get_running_loop().add_reader(fd, self._key_readable, path)
         log.info("keys: %s (%s, %s)", path, name or "?", kind)
         self._controls()
@@ -368,6 +428,10 @@ class Display:
     def _controls(self) -> None:
         kinds = [kind for _, _, kind in self._keyboards.values()]
         controls = keys.controls(kinds)
+        keyboard = "keyboard" in kinds
+        if keyboard != self.model.keyboard:
+            self.model.keyboard = keyboard
+            self.wake.set()
         if controls != self.model.keys:
             self.model.keys = controls
             self._mic_checked = -math.inf  # talking may be possible now: look for the microphone again
@@ -380,6 +444,8 @@ class Display:
         except BlockingIOError:
             return
         except OSError:  # unplugged
+            data = b""
+        if not data:  # unplugged (or, in the tests, the other end closed)
             log.info("keys: %s went away", path)
             self.detach_keys(path)
             return
@@ -387,7 +453,8 @@ class Display:
         if not events:
             return  # a mouse moving, or keys with nothing to do here
         now = time.monotonic()
-        self.act(self.keys.feed(events, now, self._screen(now)), now)
+        for event in events:  # one at a time: each key typed changes what the next one means
+            self.act(self.keys.feed([event], now, self._screen(now)), now)
         if self.painter.mode not in ("rest", "off"):
             self.model.activity_at = now  # (waking is the press's own action)
         self.wake.set()  # a press may have started something the loop must time
@@ -399,14 +466,14 @@ class Display:
             return
         while True:
             try:
-                found = {device["path"]: device for device in keys.find()}
+                found = {device["path"]: device for device in keys.find(button=self.button)}
             except OSError:
                 found = {}
             for path, device in found.items():
                 if path in self._keyboards:
                     continue
                 try:
-                    fd = keys.open_device(path)
+                    fd = keys.open_device(path, grab=device["kind"] == "keyboard")
                 except OSError as exc:
                     if path not in self._unreadable:
                         log.warning("can't read %s (%s): %s", path, device["name"], exc)
@@ -702,6 +769,7 @@ def main(args: argparse.Namespace) -> int:
             print(f"keys: {device['path']}  {device['name']}  ({device['kind']})")
         if not pressable:
             print("keys: none found (a keyboard, a mouse or a button on the header)")
+        print(f"typing: {keys.layout_name(os.environ.get('LANTERN_DISPLAY_KEYMAP', ''))} layout")
         device = mic.find(os.environ.get("LANTERN_DISPLAY_MIC", ""))
         print(f"microphone: {device}" if device else "microphone: none found")
         return 0
@@ -725,7 +793,8 @@ def main(args: argparse.Namespace) -> int:
     log.info("drawing on %s (%s, %dx%d, %s)%s", getattr(output, "path", args.png), output.name or "?",
              output.width, output.height, output.fmt.name, f", turned {rotate} degrees" if rotate else "")
     display = Display(output, rotate, theme, text_size, socket_path=args.socket,
-                      url_file=os.environ.get("LANTERN_URL_FILE"), mic_device=os.environ.get("LANTERN_DISPLAY_MIC", ""))
+                      url_file=os.environ.get("LANTERN_URL_FILE"), mic_device=os.environ.get("LANTERN_DISPLAY_MIC", ""),
+                      keymap=os.environ.get("LANTERN_DISPLAY_KEYMAP", ""))
     try:
         if args.demo:
             display.model = demo.draw(args.demo, display.painter)

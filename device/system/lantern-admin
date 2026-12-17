@@ -7,12 +7,13 @@
 case "${1:-}" in
     display|talk)
         LANTERN_DISPLAY_FB="" LANTERN_DISPLAY_ROTATE="" LANTERN_DISPLAY_THEME="" LANTERN_DISPLAY_TEXT_SIZE=""
-        LANTERN_DISPLAY_TOUCH="" LANTERN_DISPLAY_MIC=""
+        LANTERN_DISPLAY_TOUCH="" LANTERN_DISPLAY_MIC="" LANTERN_DISPLAY_KEYS="" LANTERN_DISPLAY_KEYMAP=""
         # shellcheck disable=SC1091
         [ -r /etc/default/lantern-display ] && . /etc/default/lantern-display
         set -- sudo -u kiosk LANTERN_DISPLAY_FB="$LANTERN_DISPLAY_FB" LANTERN_DISPLAY_ROTATE="$LANTERN_DISPLAY_ROTATE" \
             LANTERN_DISPLAY_THEME="$LANTERN_DISPLAY_THEME" LANTERN_DISPLAY_TEXT_SIZE="$LANTERN_DISPLAY_TEXT_SIZE" \
             LANTERN_DISPLAY_TOUCH="$LANTERN_DISPLAY_TOUCH" LANTERN_DISPLAY_MIC="$LANTERN_DISPLAY_MIC" \
+            LANTERN_DISPLAY_KEYS="$LANTERN_DISPLAY_KEYS" LANTERN_DISPLAY_KEYMAP="$LANTERN_DISPLAY_KEYMAP" \
             /opt/lantern/current/venv/bin/lantern "$@"
         calibrate=0
         for arg in "$@"; do [ "$arg" = --calibrate ] && calibrate=1; done

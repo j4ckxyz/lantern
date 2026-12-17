@@ -36,6 +36,8 @@ class Model:
         self.voice: Dict[str, Any] = {}  # {"id", "state", "since", "level", "error", "until"}
         self.touch = False  # the screen has a working touch panel (the display sets this)
         self.keys = ""  # "button" or "keyboard": what else there is to press (keys.controls)
+        self.keyboard = False  # a keyboard is plugged in: the screen takes typing
+        self.draft = ""  # what has been typed and not sent yet
         self.mic = False  # and a microphone
 
     @property

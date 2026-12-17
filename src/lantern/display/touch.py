@@ -252,6 +252,11 @@ class Screen(NamedTuple):
     page: int = 0  # the page on screen, counting from 0
     pages: int = 1
     prompt: str = ""  # the question on screen: an answer is only ever for the one shown as it began
+    typing: bool = False  # a keyboard is plugged in and the screen takes words now
+    draft: str = ""  # what has been typed and not sent
+    choices: int = 0  # a question's numbered choices, which a digit picks
+    turn: bool = False  # Hermes is answering (Esc stops it)
+    tap_allows: bool = False  # the button_approval setting: a tap of the button allows once
 
 
 def _inside(rect: Rect, x: float, y: float) -> bool:

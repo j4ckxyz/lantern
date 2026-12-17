@@ -868,6 +868,9 @@ class Keyboard:
         os.set_blocking(self.read, False)
         display.attach_keys(self.read, kind, "/test/keys", "Test keys")
 
+    def press(self, data: bytes) -> None:
+        os.write(self.write, data)
+
     async def hold(self, code: int, seconds: float) -> None:
         os.write(self.write, keys.key(code, 1))
         await asyncio.sleep(seconds)
@@ -879,7 +882,7 @@ class Keyboard:
 
 
 @contextlib.asynccontextmanager
-async def pressed(short_tmp, desk_ctx, monkeypatch, kind="keyboard"):
+async def pressed(short_tmp, desk_ctx, monkeypatch, kind="keyboard", keymap="us"):
     FakeRecorder.started.clear()
     monkeypatch.setattr(mic, "Recorder", FakeRecorder)
     monkeypatch.setattr(mic, "find", lambda setting="", root="": "plughw:CARD=Fake,DEV=0")
@@ -887,7 +890,7 @@ async def pressed(short_tmp, desk_ctx, monkeypatch, kind="keyboard"):
         await screen.wait("link", where=lambda e: e["state"] == "ready")
         url_file = short_tmp / "start-url"
         url_file.write_text(service.bridge.start_url + "\n")
-        display = Display(Memory(320, 240, canvas.RGB565), url_file=str(url_file))
+        display = Display(Memory(320, 240, canvas.RGB565), url_file=str(url_file), keymap=keymap)
         task = asyncio.ensure_future(display.run())
         board = None
         try:
@@ -907,7 +910,7 @@ def test_holding_space_sends_a_voice_message(run, short_tmp, desk_ctx, openroute
     async def main():
         with_key(short_tmp)
         async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, board):
-            await until(lambda: display.painter.hint == "Hold Space to talk", what="the hint")
+            await until(lambda: display.painter.hint == "Type, or hold Space to talk", what="the hint")
             holding = asyncio.ensure_future(board.hold(keys.KEY_SPACE, 1.4))
             await until(lambda: display.model.voice.get("state") == "listening", what="listening")
             await until(lambda: display.painter.hint == "Let go to send. Esc to cancel", what="how to send")
@@ -935,9 +938,37 @@ def test_esc_throws_a_recording_away(run, short_tmp, desk_ctx, openrouter, monke
     run(main())
 
 
-def test_the_one_button_answers_an_approval(run, short_tmp, desk_ctx, monkeypatch):
+def test_the_one_button_allows_with_a_tap_and_denies_with_a_hold(run, short_tmp, desk_ctx, monkeypatch):
     async def main():
         async with pressed(short_tmp, desk_ctx, monkeypatch, kind="button") as (fake, service, screen, display, board):
+            start = len(screen.events)
+            await screen.op("send", text="please approve this")
+            await until(lambda: "once" in display.painter.buttons, what="the buttons")
+            assert display.painter.hint == "Tap to allow once, hold to deny"
+            await asyncio.sleep(0.4)  # they wait a moment before answering anything
+            await board.hold(keys.KEY_VOICECOMMAND, 0.1)  # a tap: allow once
+            await screen.wait("turn.end", after=start)
+            assert screen.last("message")["message"]["text"] == "You chose **once**."
+
+            start = len(screen.events)
+            await screen.op("send", text="please approve this")
+            await until(lambda: "once" in display.painter.buttons, what="the buttons again")
+            await asyncio.sleep(0.4)
+            await board.hold(keys.KEY_VOICECOMMAND, keys.HOLD_S + 0.3)  # let go before Deny filled: nothing
+            await asyncio.sleep(0.2)
+            assert display.model.prompt is not None
+            await board.hold(keys.KEY_VOICECOMMAND, keys.HOLD_S + keys.CHOOSE_S + 0.2)
+            await screen.wait("turn.end", after=start)
+            assert screen.last("message")["message"]["text"] == "You chose **deny**."
+            assert not FakeRecorder.started  # presses on an approval never open the microphone
+    run(main())
+
+
+def test_the_one_button_can_switch_and_hold_to_answer(run, short_tmp, desk_ctx, monkeypatch):
+    async def main():
+        async with pressed(short_tmp, desk_ctx, monkeypatch, kind="button") as (fake, service, screen, display, board):
+            await screen.op("settings.set", changes={"button_approval": "hold"})
+            await until(lambda: display.model.settings.get("button_approval") == "hold", what="the setting")
             start = len(screen.events)
             await screen.op("send", text="please approve this")
             await until(lambda: "once" in display.painter.buttons, what="the buttons")

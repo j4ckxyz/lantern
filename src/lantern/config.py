@@ -52,6 +52,12 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "accent": "amber",  # the small display's highlight colour
     "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
     "touch_calibration": None,  # six numbers from `lantern display --calibrate`
+    # The small display without touch: the key that is the one button ("" for the usual ones: the
+    # button on the header, a mouse's left button, a small pad's keys), and what it does on an
+    # approval ("tap": a tap allows once and a hold denies; "hold": a tap moves between the two and
+    # a hold answers with the one shown).
+    "button": "",
+    "button_approval": "tap",
 }
 
 _CHOICES = {
@@ -59,6 +65,7 @@ _CHOICES = {
     "theme": ("dark", "light", "auto"),
     "touch_keyboard": ("auto", "always"),
     "accent": ("amber", "green", "blue", "white"),
+    "button_approval": ("tap", "hold"),
 }
 _BOOLS = ("sounds", "read_aloud", "conversations")
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
@@ -66,6 +73,15 @@ _SECONDS = ("dim_after_s", "off_after_s")
 _TIMES = ("quiet_start", "quiet_end")
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to arecord -D, never a shell
+
+
+def button_ok(name: str) -> bool:
+    """Whether the ``button`` setting can be ``name``: empty, or a key that never types (a name
+    from ``lantern.display.keys.KEY_NAMES``, or a key's number)."""
+    from .display.keys import button_code  # standard library only, like this module
+
+    name = name.strip().lower()
+    return not name or button_code(name) is not None
 
 
 def home() -> Path:
@@ -147,6 +163,8 @@ def clean_settings(raw: Any) -> Dict[str, Any]:
         out["default_profile"] = name.strip()
     if isinstance(raw.get("mic"), str) and _MIC_RE.match(raw["mic"]):
         out["mic"] = raw["mic"]
+    if isinstance(raw.get("button"), str) and button_ok(raw["button"]):
+        out["button"] = raw["button"].strip().lower()
     if "touch_calibration" in raw:
         matrix = raw["touch_calibration"]
         if matrix is None:

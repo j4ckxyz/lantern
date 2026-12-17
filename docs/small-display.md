@@ -11,8 +11,10 @@ Hermes as your message ([Voice messages](#voice-messages)). There is no browser,
 
 Touch is optional. On this board it needs three short solder links
 ([Touch needs three links](#touch-needs-three-links)). Without them, **one push button on the
-Pi's header, a USB keyboard or a mouse does everything touch would**, with no soldering: hold it
-to talk, press it to turn the page, and answer approvals with it ([Without touch](#without-touch)).
+Pi's header, a USB or Bluetooth keyboard or a mouse does everything touch would**, with no
+soldering: hold it to talk, press it to turn the page, and answer approvals with it
+([Without touch](#without-touch)). A keyboard also types: messages, Hermes's commands and answers
+to its questions ([Typing](#typing)).
 With nothing plugged in at all, the panel still shows the conversation, turning long replies'
 pages by itself.
 
@@ -34,8 +36,10 @@ pages by itself.
 | An approval: Deny or Allow once | Holding the screen: the microphone swells with your voice, the seconds, the sound so far | Sliding away: the track fills, and past it the recording is thrown away |
 | ![Turning speech into text](images/small-display/transcribing.png) | ![Before any conversation, with touch not yet calibrated](images/small-display/uncalibrated.png) | ![Resting on the clock](images/small-display/rest.png) |
 | Let go: the words come back and are sent as your message | First boot: what to do, and how to calibrate touch | Resting: the clock, then off |
-| ![A reply, with a button instead of touch](images/small-display/button.png) | ![An approval answered with one button](images/small-display/button-approval.png) | ![Holding the button on Allow once](images/small-display/button-choosing.png) |
-| Without touch: the dock names the button to hold | An approval with the button: the choice shown is filled | Holding the button: Allow once fills, and answers when full |
+| ![A reply, with a button instead of touch](images/small-display/button.png) | ![An approval answered with one button](images/small-display/button-approval.png) | ![Holding the button to deny](images/small-display/button-choosing.png) |
+| Without touch: the dock names the button to hold | An approval with the button: a tap gives the filled choice, Allow once | Holding the button: Deny fills, and answers when full |
+| ![Typing a message with a keyboard](images/small-display/typing.png) | ![Hermes's question, with numbered answers](images/small-display/question.png) | ![The first screen with a keyboard](images/small-display/keyboard-empty.png) |
+| A keyboard: the dock is a message box, and Enter sends | Hermes asks: type an answer, or its number | With a keyboard and nothing said yet |
 
 More in [images/small-display](images/small-display): thinking, media, setup, pairing,
 calibrating, offline, a voice error, a keyboard's approval and recording, the screen with
@@ -76,8 +80,8 @@ the panel's size (`make display-shots` draws them).
   command can be read in full first; it never records. Allow once and Deny are the only
   answers, and the service enforces that, whatever a screen sends. Without touch, the buttons
   are slimmer and sit above the dock: the choice a press would give is filled and the other
-  outlined, Deny to begin with, and the dock says how to answer
-  ([What the keys do](#what-the-keys-do)). With nothing to press, there are no buttons, the
+  outlined, and the dock says how to answer ([What the keys do](#what-the-keys-do)). With a
+  keyboard that is Deny to begin with; with the one button, a tap allows once and a hold denies. With nothing to press, there are no buttons, the
   question's pages go round by themselves, and the dock says "Answer this on another device".
 - **Not calibrated yet:** until `lantern display --calibrate` has run, a note above the
   conversation says so, with the command.
@@ -270,9 +274,59 @@ button's contacts bouncing.
 ### A keyboard, a mouse or a remote
 
 Plug it in, at any time; the display finds it within a couple of seconds, and a Bluetooth
-keyboard works once paired. A **USB numpad**, a **one- or three-key USB macro pad** (set its key
-to Space with its own app) or a **presenter remote** makes a tidy desk control. A **USB mouse**
-works too: its left button is the button, and the wheel turns pages.
+keyboard (a Logitech K380, say) works once paired with `bluetoothctl`. A **USB numpad**, a
+**one- or three-key USB macro pad** or a **presenter remote** makes a tidy desk control. A **USB
+mouse** works too: its left button is the button, and the wheel turns pages.
+
+### Typing
+
+With a keyboard plugged in, the dock is a message box, as on the desk's screen:
+
+- **Type** and press **Enter** to send. **Backspace** erases (held, it goes on erasing), **Esc**
+  clears what you typed, and **Ctrl+U** does too. With nothing typed, Esc stops Hermes while it
+  is answering.
+- A message that starts with **`/`** runs one of Hermes's commands (`/help`, say), as `lantern
+  chat` does. Start it with `//` to send a message that begins with a slash.
+- **Hermes's questions** take a typed answer, or a choice's number (the choices are numbered on
+  the screen). A number with words already typed is just typed.
+- **With nothing typed, Space is the button**: a tap turns the page, a hold talks. Once you have
+  typed something, Space is a space.
+- **Approvals take no typing**: ← → choose, Enter or Space answers with the choice shown, which
+  starts on Deny every time.
+
+Keys become letters through the keyboard's layout: British or American, taken from the Pi's own
+setting (`XKBLAYOUT` in `/etc/default/keyboard`, which Raspberry Pi Imager fills in), or from
+`LANTERN_DISPLAY_KEYMAP` (`gb` or `us`). Any other layout is typed as American. With the British
+layout, AltGr gives € and the acute vowels.
+
+While a keyboard is plugged in, the display has it to itself: what you type never reaches the
+Pi's text console or its login prompt. Nothing logs which keys were pressed or what was typed.
+
+### One key as the button
+
+Any key that never types can be **the button**, everywhere: a key on the keyboard you would not
+otherwise use (F13, Pause, Scroll Lock), a one-key USB pad, or a foot switch. It does what the
+button on the header does: a tap turns the page and a hold talks, and on an approval **a tap
+allows once and a hold denies** (Deny fills as you hold it, and answers when full; let go before
+that to answer nothing). The button on the header, a mouse's left button and a small pad's keys
+are the button already.
+
+Two of the desk's settings, in `/var/lib/lantern/settings.json`:
+
+| Setting | Values | What it does |
+|---|---|---|
+| `button` | `""` (the usual buttons), a name (`f13` to `f24`, `f1` to `f12`, `pause`, `scrolllock`, `insert`, `menu`, `home`, `end`, `printscreen`, `compose`, `playpause`, `mute`, `ok`, `select`, `voice`), or a key's number from `linux/input-event-codes.h` | Which key is the button. A key that types (letters, Space, Enter) cannot be |
+| `button_approval` | `tap` (the default), `hold` | What the button does on an approval. `tap`: a tap allows once and a hold denies. `hold`: a tap moves between Deny and Allow once, and holding for a second answers with the one shown |
+
+To change them, stop the service, edit the file as its account, and start it again:
+
+```sh
+sudo systemctl stop lantern
+sudo -u lantern nano /var/lib/lantern/settings.json   # add "button": "f13",
+sudo systemctl start lantern
+```
+
+A value the desk does not recognise is dropped, and the usual buttons are used.
 
 ### Nothing at all
 
@@ -283,26 +337,30 @@ empty screen says to plug in a keyboard or a button to talk.
 
 ### What the keys do
 
-| | One button (on the header, a mouse's left button, a remote's spare key) | Keyboard |
+| | One button (on the header, a mouse's left button, a remote's spare key, the `button` setting's key) | Keyboard |
 |---|---|---|
-| Next page | Press (after the last page, back to the first) | → ↓ Page Down, Space or Enter (a press) |
+| Next page | Press (after the last page, back to the first) | → ↓ Page Down, or with nothing typed a tap of Space |
 | Page before | | ← ↑ Page Up |
-| Talk | Hold; let go to send | Hold Space or Enter; let go to send |
+| Send a message | | Type it, then Enter ([Typing](#typing)) |
+| Talk | Hold; let go to send | With nothing typed, hold Space; let go to send |
 | Throw a recording away | Press while it is transcribing | Esc (while holding, or while transcribing) |
-| Approval: the other choice | Press | ← → or Tab |
-| Approval: answer | Hold for a second: the choice fills, and answers when full | Enter or Space |
+| Stop Hermes answering | | Esc, with nothing typed |
+| Approval: allow once | Tap (with `button_approval` `hold`: press to show Allow once, then hold) | → to Allow once, then Enter or Space |
+| Approval: deny | Hold: Deny fills, and answers when full | Enter or Space (it starts on Deny) |
 | Approval: the question's pages | They go round by themselves | ↑ ↓ Page Up, Page Down |
-| Wake the screen | Any press (it does nothing else) | Any of these keys (it does nothing else) |
+| Hermes's question | | Type an answer, or a choice's number |
+| Wake the screen | Any press (it does nothing else) | Any key (it does nothing else) |
 
 A press is anything shorter than 0.4 seconds; a hold records from the moment the key went down,
 so the first word is not clipped, and a press's audio never leaves the display. An answer counts
 only for the question that was on the screen when the key went down, and not until 0.3 seconds
-after it appeared. Approvals begin on Deny every time. Numpad keys do the same as their arrows
+after it appeared. A keyboard's approvals begin on Deny every time. Numpad keys do the same as their arrows
 (8, 2, 4, 6, 9 and 3 for the pages, 0, 5 and Enter for Space), whether Num Lock is on or not.
 Other keys do nothing, and which keys were pressed is never logged.
 
-Keys also reach the Pi's text console (shown only on an HDMI monitor, if one is plugged in); that is harmless. To stop Lantern
-reading keys at all, set `LANTERN_DISPLAY_KEYS=off`.
+A button's and a mouse's presses also reach the Pi's text console (shown only on an HDMI monitor,
+if one is plugged in); that is harmless. A keyboard's never do ([Typing](#typing)). To stop
+Lantern reading keys at all, set `LANTERN_DISPLAY_KEYS=off`.
 
 ## Installing
 
@@ -370,6 +428,7 @@ What `--small-display` changes from the Touch Display 2 install:
 | `LANTERN_DISPLAY_TEXT_SIZE` | `compact` (about 38 columns by 11 lines at 320x240), `comfortable` (30 by 9) or `large`. Empty: the desk's text size |
 | `LANTERN_DISPLAY_TOUCH` | The touch panel: a device such as `/dev/input/event0`, a name such as `ADS7846 Touchscreen`, or `off`. Empty: found by itself |
 | `LANTERN_DISPLAY_KEYS` | `off` to read no keyboards, mice or buttons. Empty: every one plugged in ([Without touch](#without-touch)) |
+| `LANTERN_DISPLAY_KEYMAP` | The keyboard's layout for typing: `gb` or `us`. Empty: the Pi's own (`XKBLAYOUT` in `/etc/default/keyboard`), else American ([Typing](#typing)) |
 | `LANTERN_DISPLAY_MIC` | The microphone, as an ALSA device such as `plughw:CARD=Device,DEV=0` (`arecord -L` lists them). Empty: the desk's `mic` setting, else the first USB microphone |
 
 ## Checking it
@@ -412,7 +471,9 @@ needed.
 | Touch does nothing | `lantern display --list` should show the touch panel; if not, check the `ads7846` line, T_CS and T_IRQ. If it is listed but taps do nothing, check the three links (T_CLK, T_DIN, T_DO). `journalctl -u lantern-display -b` says which device it reads |
 | The button does nothing | `lantern display --list` should list it, as a button; if not, check the `gpio-key` line. If it is listed, check the wires are on pins 37 and 39 |
 | A press of the button shuts the Pi down | The `gpio-key` line is missing `keycode=582`, so the button is the power key |
-| A keyboard does nothing | `lantern display --list` should list it as a keyboard. `journalctl -u lantern-display -b` says if it could not be read |
+| A keyboard does nothing | `lantern display --list` should list it as a keyboard. `journalctl -u lantern-display -b` says if it could not be read. A Bluetooth keyboard must be paired and connected (`bluetoothctl devices Connected`) |
+| Typing gives the wrong symbols (`@` for `"`) | The layout: `lantern display --list` says which one it types with. Set `LANTERN_DISPLAY_KEYMAP=gb` |
+| The `button` setting's key does nothing | A key that types cannot be the button: pick F13 or another from [One key as the button](#one-key-as-the-button). `lantern display --list` lists the device it is on |
 | A tap turns two pages, or a hold starts by itself | A noisy panel: shorter wires; the stylus rather than a fingertip; `speed=1000000` on the `ads7846` line |
 | "Ready" where you expect "Hold to talk" | No microphone found (`arecord -l`), or no OpenRouter key (`lantern doctor`), or nothing to hold: no touch, button, keyboard or mouse |
 
@@ -466,7 +527,8 @@ how long Hermes took to start answering, and the answer.
 - **Slide away** while holding to throw the recording away: the dock fills as you slide, and at
   four tenths of the screen's width the recording is gone. Slide back before that to keep it.
   **Tap** while it is transcribing to cancel. Nothing is sent to Hermes. With a keyboard, Esc
-  throws a recording away; with one button, a press while it is transcribing does.
+  throws a recording away; with one button, a press while it is transcribing does. With a
+  keyboard, Space talks only while nothing is typed.
 - A minute is the most; at a minute it sends what it has.
 - Voice is off while Hermes is answering, during an approval, before setup, and while the desk is
   offline. A missing microphone, a missing key, an unreachable OpenRouter or a slow answer each

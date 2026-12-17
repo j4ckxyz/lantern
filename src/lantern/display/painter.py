@@ -33,6 +33,7 @@ import time
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from . import icons
+from .keys import button_code, button_label
 from .canvas import Canvas, Colour, Icon, PixelFormat, blend
 from .fonts import LADDER, Font, bundled
 from .model import Model, quiet_hours
@@ -430,8 +431,15 @@ class Painter:
         if self.mode in ("service", "setup", "signin"):
             return math.inf
         if "once" in self.buttons:  # keys: which ones answer
-            hints = (["← → to choose, Enter to answer", "← → choose, Enter answers"] if controls == "keyboard"
-                     else ["Press to switch, hold to answer", "Press: switch. Hold: answer"])
+            if controls == "keyboard" or model.keyboard:
+                hints = ["← → to choose, Enter to answer", "← → choose, Enter answers"]
+                if tap_allows(model):  # a key of its own as well: say what a tap of it does
+                    label = button_label(model.settings.get("button"))
+                    hints = [f"← → and Enter, or tap {label} to allow", f"Enter answers, {label} allows"] + hints
+            elif tap_allows(model):
+                hints = ["Tap to allow once, hold to deny", "Tap: allow once. Hold: deny", "Tap: allow. Hold: deny"]
+            else:
+                hints = ["Press to switch, hold to answer", "Press: switch. Hold: answer"]
             self._dock_text(self._fitting(hints, font), t.text2, y, centre=True)
             return math.inf
         if state == "listening":
@@ -443,6 +451,9 @@ class Painter:
             return math.inf
         right = self._page_dots(top) if model.prompt is None else self.width - lay.gutter
         notice = model.notice_now(now)
+        if self.composing(model) and not notice:
+            self._dock_compose(model, top, right)
+            return math.inf
         if model.prompt is not None:
             self._dock_text("Answer this on another device", t.warning, y, right=right)
         elif notice:
@@ -514,6 +525,53 @@ class Painter:
         c.icon(ix, y + (h - icons.MIC.height * k) // 2, icons.MIC, t.accent if not held and not t.mono else ink, k)
         self._text(ix + icons.MIC.width * k + font.width, y + (h - font.height) // 2, label, font, ink, fill, right=x + w)
         self.hint = label
+
+    def composing(self, model: Model) -> bool:
+        """Whether the dock is the message box: a keyboard is plugged in, Hermes can be written to,
+        and there is something typed or nothing else to show (what Hermes is doing, say)."""
+        prompt = model.prompt
+        return (model.keyboard and self.mode == "chat" and model.state == "ready" and model.service
+                and not model.voice_now(time.monotonic()).get("state")
+                and (prompt is None or prompt.get("kind") == "clarify")
+                and (bool(model.draft) or model.turn is None or prompt is not None))
+
+    def _dock_compose(self, model: Model, top: int, right: int) -> None:
+        """The message box, as on the desk's screen: "Message Hermes" until something is typed,
+        then the end of what has been typed and a cursor. One line: what scrolled away to the left
+        is shown by an ellipsis."""
+        lay, t, c = self.lay, self.t, self.canvas
+        font = lay.small
+        h = min(lay.dock - 2, font.height + 6)
+        x, w = lay.gutter, right - 4 - lay.gutter
+        y = top + (lay.dock - h) // 2
+        fill = t.bg if t.mono else t.surface
+        c.round_rect(x, y, w, h, h / 2, t.edge, t.bg)  # an edge, as the desk's message box has
+        c.round_rect(x + 1, y + 1, w - 2, h - 2, (h - 2) / 2, fill, t.edge)
+        pad = max(font.width, h // 2)
+        room = max(1, (w - 2 * pad) // font.width)
+        ty = y + (h - font.height) // 2
+        draft = model.draft.replace("\n", " ")
+        if not draft:
+            prompt = model.prompt
+            if prompt is not None:
+                options = (["Type an answer, or its number", "An answer, or its number", "Type an answer"]
+                           if prompt.get("choices") else ["Type an answer, then Enter", "Type an answer"])
+            elif self.can_talk(model):
+                key = "Space" if model.controls == "keyboard" else button_label(model.settings.get("button"))
+                options = [f"Message {model.agent}, or hold {key} to talk", f"Type, or hold {key} to talk",
+                           f"Message {model.agent}"]
+            else:
+                options = [f"Message {model.agent}", "Message"]
+            label = self._fitting(options, font, w - 2 * pad)
+            self._text(x + pad, ty, shorten(label, room, lambda ch: ch in font), font, t.text3, fill, right=x + w - pad)
+            self.hint = label
+            return
+        shown = draft if len(draft) < room else "…" + draft[-(room - 2):]
+        shown = "".join(ch if ch in font else "?" for ch in shown)
+        self._text(x + pad, ty, shown, font, t.text, fill, right=x + w - pad)
+        cx = x + pad + len(shown) * font.width
+        c.rect(cx, ty, max(2, font.width // 2), font.height, t.accent)
+        self.hint = draft
 
     def _dock_working(self, turn: Dict[str, Any], y: int, now: float, wall: float, right: int) -> float:
         """Three lights in a slow wave, what Hermes is doing, and for how long."""
@@ -683,6 +741,8 @@ class Painter:
         answers. Returns where the card above must stop, and how soon they change by themselves."""
         lay, t, c = self.lay, self.t, self.canvas
         keyed = bool(model.keys)
+        # The choice a press gives is solid: the focus, or with the button alone, what a tap gives.
+        shown = "once" if tap_allows(model) and not model.keyboard else self.focus
         if model.touch:
             height = min(max(BUTTON_MIN_HEIGHT, lay.font.height * 2 + 16), self.height * 2 // 5)  # (tiny screens)
             top = self.height - lay.gutter - height
@@ -701,7 +761,7 @@ class Painter:
             primary = name == "once"
             if keyed:  # the choice shown is solid, the other an outline
                 solid = (t.accent, t.on_accent) if primary and not t.mono else (t.text, t.bg)
-                fill, ink = solid if name == self.focus else (t.bg, t.text2)
+                fill, ink = solid if name == shown else (t.bg, t.text2)
             else:
                 fill, ink = (t.accent, t.on_accent) if primary else (t.raised, t.text)
                 solid = (fill, ink)
@@ -770,7 +830,7 @@ class Painter:
         cols, has = lay.cols, lay.has
         notes: List[Entry] = []
         if model.prompt:
-            return notes, [("card", line) for line in self._prompt_lines(model.prompt)]
+            return notes, [("card", line) for line in self._prompt_lines(model.prompt, numbered=model.keyboard)]
         if model.voice.get("state") == "error":
             notes += _boxed("danger", plain(str(model.voice.get("error") or ""), cols, has, style="error"))
         if model.state == "offline" and model.error:
@@ -825,7 +885,7 @@ class Painter:
         return plain(text, max(8, width // lay.user.width), lambda ch: ch in lay.user, style="user", kind="user",
                      most=most)
 
-    def _prompt_lines(self, prompt: Dict[str, Any]) -> List[Line]:
+    def _prompt_lines(self, prompt: Dict[str, Any], numbered: bool = False) -> List[Line]:
         cols, has = self.lay.cols, self.lay.has
         lines = plain(str(prompt.get("title") or "Hermes is asking"), cols, has, style="head")
         if prompt.get("text") and prompt.get("text") != prompt.get("title"):
@@ -837,8 +897,9 @@ class Painter:
             choices = [str(choice.get("label") or "") for choice in prompt.get("choices") or []]
             if choices:
                 lines.append(Line(kind=GAP))
-            for label in choices:
-                lines += plain(label, cols, has, first="• ", rest="  ")
+            for n, label in enumerate(choices, 1):
+                mark = f"{n} " if numbered and n < 10 else "• "
+                lines += plain(label, cols, has, first=mark, rest="  ")
         return lines
 
     def _pairing_lines(self, pairing: Dict[str, Any]) -> List[Line]:
@@ -931,7 +992,13 @@ class Painter:
         controls = model.controls
         hold = {"touch": "Hold anywhere on the screen", "button": "Hold the button",
                 "keyboard": "Hold Space"}.get(controls, "")
-        if hold and model.mic and model.voice_available:
+        if model.keyboard and model.mic and model.voice_available:
+            title, sub, picture = (f"Talk to {model.agent}",
+                                   f"Type below and press Enter, or {hold[:1].lower() + hold[1:]} and speak.", "mic")
+        elif model.keyboard:
+            title, sub, picture = (f"Message {model.agent}",
+                                   "Type below and press Enter. Start with / for one of Hermes's commands.", "")
+        elif hold and model.mic and model.voice_available:
             title, sub, picture = f"Talk to {model.agent}", f"{hold} and speak. Let go to send.", "mic"
         elif hold and model.mic:
             title, sub, picture = "Voice is off", model.voice_error or "Voice needs an OpenRouter key.", "off"
@@ -1282,6 +1349,15 @@ class Painter:
             return t.code
         return {"head": t.accent, "dim": t.text3, "link": t.accent, "quote": t.text2, "error": t.danger,
                 "warn": t.warning, "user": t.text, "mark": t.accent}.get(style, t.text)
+
+
+def tap_allows(model: Model) -> bool:
+    """Whether the one button answers an approval with a tap for Allow once and a hold for Deny
+    (the ``button_approval`` setting's ``tap``): the button alone, with no touch, or a key the
+    ``button`` setting names. Otherwise a press of it moves between the two."""
+    if model.settings.get("button_approval", "tap") != "tap":
+        return False
+    return model.controls == "button" or button_code(model.settings.get("button")) is not None
 
 
 def _icon_scale(font: Font) -> int:

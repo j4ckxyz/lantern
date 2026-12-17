@@ -240,6 +240,37 @@ Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, button, microphone or 
 - The Python suite: 172 tests, about 50 s. The UI (not changed): Vitest 31, the build and
   Playwright, all passing.
 
+## Typing on the small display, on a development machine (17 December 2026, later)
+
+Linux (x86_64), Python 3.12. Still no Pi, panel, keyboard on the display, button or microphone.
+
+- **Reading a keyboard** (`keys.Reader`): British and American layouts, Shift, Caps Lock (letters
+  only), AltGr for € on the British one; a sentence with £, quotes, # and % typed through the
+  reports a keyboard sends and read back the same; a held letter typed once, a held Backspace
+  erasing on; Ctrl with a letter typing nothing and Ctrl+U clearing; the layout taken from a
+  made-up `/etc/default/keyboard`, from the setting, and American for one it does not know.
+- **What a key means** (`keys.Keys`): typing, Enter sending, Backspace, Esc clearing and, with
+  nothing typed, stopping Hermes; nothing typed while an approval is on screen, nor by the key
+  that woke the screen; with nothing typed, Space and Enter working as the button did (a tap
+  turns the page, a hold talks, on an approval they answer with the choice shown); a question's
+  choice by its number, and a number typed when there is no such choice or words come first.
+- **The `button` setting**: only keys that never type are taken; on an approval a tap allows
+  once, a hold past 0.4 s fills Deny and answers deny at a further second, and letting go before
+  that answers nothing; `button_approval` `hold` keeps the press-to-switch, hold-to-answer way.
+- **End to end**, keys written into a pipe as a driver would, against the service and the stand-in
+  Hermes: a typed message with £ and quotes sent with Enter after a Backspace, `/help` run as a
+  command, an approval answered with → and Enter (keys in its first 0.3 s ignored), Hermes's two
+  questions answered with "2" and typed words, F13 as the button on a keyboard allowing with a
+  tap, the one button allowing with a tap and denying with a hold, and an unplugged keyboard let
+  go. This found and fixed a real fault: keys arriving together (fast typing) were all judged by
+  the screen as it was before the first, so a space after a word could start a recording.
+- **Screens**: the typing scenes (message box, a draft scrolled to its end with the cursor, the
+  empty screen, a question with numbered answers) and the changed approval hints, looked at by
+  eye at 320x240 dark and 240x320 light; no text cut off at any size, theme or text size.
+- Grabbing the keyboard (`EVIOCGRAB`) so typing never reaches the text console was not tried:
+  this account cannot open input devices.
+- ShellCheck clean on the device scripts. The Python suite and Vitest pass.
+
 ## Not run yet
 
 - **Anything on the Raspberry Pi 4 or the Touch Display 2.** The installer, the units, the splash,
@@ -269,7 +300,9 @@ Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, button, microphone or 
   its device gets, the button's bounce on real contacts (the kernel's own debounce plus 30 ms
   here), a USB keyboard, numpad, macro pad, presenter or mouse read by the `kiosk` account in the
   sandboxed unit (`char-input` is allowed, and the account is in `input`), plugging one in after
-  boot, and how a press and a hold feel at 0.4 seconds.
+  boot, and how a press and a hold feel at 0.4 seconds. Nor typing on a real keyboard (a
+  Bluetooth K380 paired with `bluetoothctl`), its layout from the Pi's `/etc/default/keyboard`,
+  or `EVIOCGRAB` keeping what is typed off the console.
 - **Voice on the device.** Not run: the RILL USB microphone, `arecord` from the `kiosk` account
   in the sandboxed unit, how long it takes to start (logged as "microphone open"), its levels at
   arm's length, `lantern talk`, and **any call to the real OpenRouter**: no key was used, so the
