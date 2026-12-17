@@ -43,6 +43,9 @@ itself (`mock/media.mjs`). Add these to the page address:
 | `mock=empty` | An empty main chat |
 | `mock=fresh` | A new chat after a quiet spell, with the earlier one to go back to |
 | `theme=light`, `size=large` | Those settings |
+| `look=ocean`, `look=ember` | Colours Hermes chose |
+| `look=harbour` | A look from `settings.toml`'s `colours` |
+| `font=Name` | The `font` setting |
 
 Words in a message choose the reply:
 

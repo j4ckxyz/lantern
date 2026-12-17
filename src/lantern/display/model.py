@@ -36,6 +36,7 @@ class Model:
         self.notice: Optional[Tuple[str, str, float]] = None  # text, level, until (monotonic)
         self.pairing: Optional[Dict[str, Any]] = None
         self.settings: Dict[str, Any] = dict(config.SETTINGS_DEFAULTS)
+        self.theme: Dict[str, Any] = {}  # the desk's look (settings.toml's colours, or Hermes's): its accent
         self.activity_at = time.monotonic()  # the last thing worth waking the screen for
         self.prompt_at = 0.0  # when the prompt on screen arrived: its buttons wait a moment first
         # Voice messages: whether the service can take them, and where the current one is.
@@ -80,6 +81,7 @@ class Model:
             self.prompt = msg.get("prompt") or None
             self.prompt_at = now if self.prompt else 0.0
             self.settings.update(msg.get("settings") or {})
+            self.theme = dict(msg.get("theme") or {})
             self.pairing = msg.get("pairing") or None
             voice = msg.get("voice") or {}
             self.voice_available = bool(voice.get("available"))
@@ -150,6 +152,8 @@ class Model:
             self.activity_at = now
         elif kind == "settings":
             self.settings.update(msg.get("settings") or {})
+        elif kind == "theme":
+            self.theme = dict(msg.get("theme") or {})
         elif kind == "pair":
             pairing = msg.get("pairing") or {}
             self.pairing = pairing if pairing.get("state") in ("waiting", "working") else None

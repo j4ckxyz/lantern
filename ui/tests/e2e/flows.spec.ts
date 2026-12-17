@@ -455,6 +455,21 @@ test('a theme Hermes chose colours the desk, and Settings can reset it', async (
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'))).not.toBe('#3fb6ff')
 })
 
+test('a look from settings.toml colours the desk, and there is no Hermes colour to reset', async ({ page }) => {
+  await openChat(page, { look: 'harbour' })
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'))).toBe('#5cc8ff')
+  await page.keyboard.press('Control+,')
+  await expect(page.getByRole('button', { name: 'Reset colours' })).toBeDisabled()
+})
+
+test('the font setting changes the typeface, and a name that is not one changes nothing', async ({ page }) => {
+  const font = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--font').trim())
+  await openChat(page, { font: 'Atkinson Hyperlegible' })
+  await expect.poll(font).toBe(`"Atkinson Hyperlegible", 'Inter', system-ui, sans-serif`)
+  await openChat(page, { font: 'x"; color: red' })
+  await expect.poll(font).toMatch(/^["']Inter["'], system-ui, sans-serif$/)  // Lantern's own, untouched
+})
+
 /** A finger held on an element (Playwright has no long-press of its own). */
 async function hold(page: import('@playwright/test').Page, selector: import('@playwright/test').Locator) {
   const box = (await selector.boundingBox())!

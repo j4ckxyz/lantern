@@ -33,10 +33,12 @@ export interface OpenOptions {
   oldHermes?: boolean
   /** The lock screen's demo widgets, as Hermes might set them. */
   widgets?: boolean
-  /** A theme Hermes chose (the mock knows ocean and ember). */
-  look?: 'ocean' | 'ember'
+  /** A theme Hermes chose (the mock knows ocean and ember), or harbour, a look from settings.toml. */
+  look?: 'ocean' | 'ember' | 'harbour'
   /** Seconds without use before the lock screen. */
   lock?: number
+  /** The font setting. */
+  font?: string
 }
 
 export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void> {
@@ -50,6 +52,7 @@ export async function openApp(page: Page, opts: OpenOptions = {}): Promise<void>
   if (opts.widgets) q.set('widgets', 'demo')
   if (opts.look) q.set('look', opts.look)
   if (opts.lock) q.set('lock', String(opts.lock))
+  if (opts.font) q.set('font', opts.font)
   await page.goto(`/?${q}`)
   await page.evaluate(() => document.fonts.ready)
 }

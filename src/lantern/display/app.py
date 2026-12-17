@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..errors import LanternError
 from ..stt import MAX_SECONDS, BYTES_PER_SECOND, TIMEOUT_S, level
-from . import demo, keys, mic, touch
+from . import demo, fonts, keys, mic, touch
 from .link import DEFAULT_URL_FILE, Link, screen_url
 from .model import Model
 from .outputs import Framebuffer, Output, PngFile, framebuffers, is_main, pick
@@ -853,6 +853,22 @@ def main(args: argparse.Namespace) -> int:
     text_size = _setting(args.text_size, "LANTERN_DISPLAY_TEXT_SIZE")
     if text_size and text_size not in TEXT_SIZES:
         raise LanternError(f"LANTERN_DISPLAY_TEXT_SIZE takes {', '.join(TEXT_SIZES)}.")
+    accent = getattr(args, "accent", None) or ""
+    if accent:
+        from ..config import check_setting
+
+        try:
+            accent = check_setting("accent", accent)
+        except ValueError as exc:
+            raise LanternError(str(exc)) from None
+    folder = _setting(getattr(args, "font", None), "LANTERN_DISPLAY_FONT")
+    if folder:
+        try:
+            used = fonts.use_folder(folder)
+        except LanternError as exc:  # the panel still lights, in Terminus
+            log.warning("%s", exc)
+            used = []
+        log.info("lettering from %s: %s", folder, ", ".join(used) if used else "none of its sizes fit, so Terminus")
 
     if getattr(args, "calibrate", False):
         return _calibrate(args, rotate)
@@ -862,6 +878,7 @@ def main(args: argparse.Namespace) -> int:
     display = Display(output, rotate, theme, text_size, socket_path=args.socket,
                       url_file=os.environ.get("LANTERN_URL_FILE"), mic_device=os.environ.get("LANTERN_DISPLAY_MIC", ""),
                       keymap=os.environ.get("LANTERN_DISPLAY_KEYMAP", ""))
+    display.painter.accent_override = accent
     try:
         if args.demo:
             display.model = demo.draw(args.demo, display.painter)

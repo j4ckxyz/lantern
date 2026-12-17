@@ -145,6 +145,18 @@ make_accounts() {
     # settings.toml lives here, for people and agents to edit (docs/configuration.md). The service
     # writes the screens' changes back into it, so the folder is its own. No secret is ever here.
     install -d -m 0755 -o lantern -g lantern /etc/lantern
+    # Looks (themes/NAME.toml, named by the colours setting) and typefaces to drop in: fonts/ for
+    # the touch screen (fontconfig reads it, below) and fonts/NAME/ for the small display's PSF fonts.
+    install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts
+    install -d -m 0755 /etc/fonts/conf.d
+    cat >/etc/fonts/conf.d/60-lantern.conf <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!-- Lantern: typefaces dropped into /etc/lantern/fonts, for the font setting (docs/configuration.md). -->
+<fontconfig>
+  <dir>/etc/lantern/fonts</dir>
+</fontconfig>
+EOF
 }
 
 install_release() {

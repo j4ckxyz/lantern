@@ -121,8 +121,10 @@ when it cannot, `error` says what to do, in a sentence.
 `widgets` are the lock screen's, set by Hermes through the desk's MCP tools (`src/lantern/widgets.py`
 has the format): `{id, type: clock|weather|stat|text|list|progress, title, size: small|wide,
 zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?}`. `theme` is
-`{preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}}` (colours as
-`#rrggbb`; `{}` is the desk's own look). `mcp` is the desk's standing with Hermes as an MCP server:
+`{from?, preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}}` (colours as
+`#rrggbb`; `{}` is the desk's own look). It is the look `colours` names in settings.toml
+(`from: "settings"`), or the colours Hermes chose over it (`from: "hermes"`); whichever was chosen
+last wins, and `theme.reset` takes Hermes's away. The small display uses only its `accent`. `mcp` is the desk's standing with Hermes as an MCP server:
 `{state: off|registering|connected|unreachable|error, url, error, calls, tools?}`.
 
 `features` says what the connected Hermes can do for the desk. Everything is true until Hermes
@@ -161,7 +163,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
 | `hermes` | `hermes` | Settings of Hermes's that matter to the desk: `reactions_seen` (whether the model hears about reactions) |
 | `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, or fetched values arrived) |
-| `theme` | `theme` | Hermes (or a reset) changed the desk's colours |
+| `theme` | `theme` | The desk's colours changed: Hermes chose some, a reset took them away, or the look in settings.toml changed |
 | `mcp` | `mcp` | The desk's standing with Hermes as an MCP server changed |
 | `features` | `features` | What the connected Hermes can do changed (an older Hermes showed it lacks something). The screen hides what is false |
 | `speech.clip` | `id`, `message_id`, `url` | The whole reply as one clip (`/media/<id>`), for a Hermes voice that cannot stream; play it instead of PCM frames. `speech.end` follows straight away |
@@ -193,7 +195,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `settings.set` | `changes` | `settings` | Change settings (keys below) |
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say |
 | `widgets.clear` | | Remove every lock-screen widget |
-| `theme.reset` | | Back to the desk's own colours |
+| `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
 | `mcp.retry` | | `mcp` | Offer the desk to Hermes again (after it could not reach it) |
 | `setup.check` | `url` | `url`, `version`, `tried`, `insecure` | Check what was typed before saving it. The service repairs typos (`https//`, a missing scheme, a pasted dashboard route), tries every likely address at once, and answers with the likeliest one that a Hermes dashboard answers on (`url` is null when none does). `insecure` is true for plain `http` outside this network or tailnet |
 | `setup` | `url` | | Set the Hermes address, after the same checks as `setup.check`. When nothing answers yet, the likeliest address is kept and tried again |
@@ -234,7 +236,8 @@ screen can change.
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |
-| `accent` | `amber`, `green`, `blue`, `white`: the highlight colour. The small display uses it; the touch screen does not yet | `amber` |
+| `accent` | `amber`, `green`, `blue`, `white`, or `#rrggbb` that reads on black: the small display's highlight colour when the theme has no accent. The touch screen takes its colours from the theme | `amber` |
+| `font` | A typeface installed on the desk, by its family name (letters, digits, spaces, `.`, `_`, `-`; at most 64), or `""` for Lantern's own. The touch screen uses it | `""` |
 | `mic` | an ALSA capture device such as `plughw:CARD=Device,DEV=0`, or `""` for the first USB microphone | `""` |
 | `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
 | `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
