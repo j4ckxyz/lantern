@@ -13,7 +13,7 @@ default = ["window"]
 window = ["slint/backend-winit", "slint/unstable-winit-030"]
 
 [dependencies]
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "renderer-software", "software-renderer-systemfonts", "unstable-fontique-012"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tungstenite = { version = "0.27", default-features = false, features = ["handshake"] }

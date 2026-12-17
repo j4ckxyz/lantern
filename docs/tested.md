@@ -599,13 +599,43 @@ stand-in `arecord` played a tone in bursts. Pictures from `--snapshot`, looked a
 | Ctrl+L | After a short answer, the longer one came |
 | Settings | `off_during_quiet` and `display_backlight` in `settings.toml`, checked, documented and tested (`make test`) |
 
+## The native screen's menu, pictures and what Hermes changes, on a development machine (17 December 2026, late night)
+
+`screen/` again, on the laptop, headless at 320x240 and 240x320 in RGB565, against the stand-in
+Hermes through the real service. Keys went in through `--keys-from` as before, and the one button
+through the new `--button-from`; Hermes's side was the desk's own MCP server, called as Hermes
+calls it. Pictures from `--snapshot`, looked at by eye.
+
+| Check | Result |
+|---|---|
+| `make screen-test` | Clean, with and without the window feature; 79 tests, now with the menu (its rows, a setting's page, its default, what only you or only the file can change, restoring all, a refused value), the button in a list, the keys for the menu and a picture, and the sleep Hermes holds off |
+| The menu | Ctrl+, opened it on "Back to the chat"; Down, Page Down, Home and End moved, skipping the section names; Esc went back a step at a time and closed it. With a picture near the end, "See the picture" is the second row |
+| A setting's page | Text size: its choices with the one in use marked "Now". Large chosen: written to `settings.toml` and the text changed at once. "Restore default: Comfortable" put it back, its line commented out again |
+| A value of one's own | Highlight colour, "Type another...": the old value chosen, so typing replaced it; "#3fa7d6" saved and the highlight changed at once. "purple": the service refused it, and the page came back with its reason in red and the text still there to put right; "#c38fff" then saved |
+| Restore all | Asked first, with "Keep them as they are" in focus. Confirmed: `settings.toml` back to its layout number alone, and the theme back to dark at once |
+| Pictures | The stand-in's 320x200 picture drew at 172x108 in the chat at 320x240, its shape kept. Enter with nothing typed showed it whole; Esc closed it |
+| Hermes locking the desk | `lock_screen`: the lock screen at once |
+| Widgets in their colours | `set_widgets` with a stat in its own colours, then `set_theme` with `forest` and a clock accent: the cards changed at once on the lock screen, as the web lock screen draws them |
+| A typeface | Lato's files put in `fonts/Lato/`, then `change_settings` with `font: Lato`: the lock screen in Lato at once, and still locked |
+| Hermes and the lock | `change_settings` with `lock_after_s: 0` refused: "The lock is the owner's" |
+| Only a button | No keyboard: the message box no longer takes the focus. A tap opened the menu, taps moved round, a hold chose. Earlier chats: taps moved round to "Back to the chat", which a hold chose. "See the picture" showed it whole, and a press closed it |
+| The screenshot tour | `screen/shots.sh` at 320x240, 240x320, 1280x720 and 720x1280, now with a picture seen whole, the menu and a setting's page. Looked at; long values are cut before the setting's name |
+| `make test` | 300 Python tests and 31 Vitest pass. A test from #16 (the small display's lock screen) failed between 23:00 and 07:00: it used the real clock, and the default quiet hours switch the screen off instead. It no longer depends on the time |
+| Playwright | 172 run, 170 passed. The landscape QR dialog differed once in both themes (the link's title had not arrived when the picture was taken, with Rust building alongside); both passed twice when run again alone |
+
+Not tried here: tapping the menu, a picture or the header's dots with a mouse or a finger (the
+panel has no touch input in the native screen yet); `install_font` fetching from Google Fonts
+(the family was put in the folder by hand); and reading aloud, which the native screen does not
+do yet.
+
 ## Not run yet
 
 - **The native screen on the Pi.** Not run yet: the desk went offline before the build reached
-  it. So not on the panel: the framebuffer (`/dev/fb0` there, found by its driver's name), the
-  backlight through `bl_power` and the udev rule, the K380 through evdev and its grab, the USB
-  microphone, `screen/device/install.sh` and `lantern-screen-use`, and frame times and memory on
-  a Pi 4. Touch and the GPIO button are not written yet.
+  it, and stayed offline through the menu work. So not on the panel: the framebuffer (`/dev/fb0`
+  there, found by its driver's name), the backlight through `bl_power` and the udev rule, the
+  K380 through evdev and its grab, the USB microphone, `screen/device/install.sh` and
+  `lantern-screen-use`, frame times and memory on a Pi 4, and the menu, pictures and fonts on
+  the panel. Touch and the GPIO button are not written yet.
 
 - **Hermes looking at the screen with a real Hermes.** Not run: a live Hermes calling
   `look_at_screen`, what its newer MCP client does with the picture, and its vision model reading

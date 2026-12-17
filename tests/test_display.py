@@ -380,7 +380,12 @@ def test_widget_values_read_as_a_person_writes_them():
     assert len(when) == 5 and (note == "Same time" or note.endswith(" h"))
 
 
-def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, short_tmp, desk_ctx):
+def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, short_tmp, desk_ctx, monkeypatch):
+    # Whatever the time: in the quiet hours (23:00 to 07:00 by default) it would go dark instead.
+    from lantern.display import model as model_mod
+    monkeypatch.setattr(model_mod, "quiet_hours", lambda settings, wall: False)
+    monkeypatch.setattr(painter_mod, "quiet_hours", lambda settings, wall: False)
+
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):
             await screen.wait("link", where=lambda e: e["state"] == "ready")

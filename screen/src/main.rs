@@ -11,11 +11,13 @@ mod button;
 mod config;
 mod dither;
 mod evdev;
+mod fonts;
 mod keys;
 mod light;
 mod link;
 mod markdown;
 mod media;
+mod menu;
 mod model;
 mod platform;
 mod shots;
@@ -49,6 +51,7 @@ Options:
   --keymap us|gb      the keyboard's layout (default: settings.toml's display_keymap, else the Pi's)
   --no-keys           read no keyboards or buttons from /dev/input
   --keys-from PATH    also read raw key reports from this file or FIFO, as a keyboard
+  --button-from PATH  the same, as the one button (any key in it is the button)
   --stats SECONDS     log frame times and memory this often
   --snapshot PATH     write the screen to this PNG whenever the program gets SIGUSR1
   --restart-on-update exit when this program's file changes, for systemd to start the new one
@@ -69,6 +72,7 @@ struct Args {
     keymap: Option<String>,
     no_keys: bool,
     keys_from: Vec<PathBuf>,
+    button_from: Vec<PathBuf>,
     stats: Option<u64>,
     snapshot: Option<PathBuf>,
     restart_on_update: bool,
@@ -96,6 +100,7 @@ fn args() -> Result<Args, String> {
         keymap: None,
         no_keys: false,
         keys_from: Vec::new(),
+        button_from: Vec::new(),
         stats: None,
         snapshot: None,
         restart_on_update: false,
@@ -119,6 +124,7 @@ fn args() -> Result<Args, String> {
             "--keymap" => a.keymap = Some(value()?),
             "--no-keys" => a.no_keys = true,
             "--keys-from" => a.keys_from.push(PathBuf::from(value()?)),
+            "--button-from" => a.button_from.push(PathBuf::from(value()?)),
             "--stats" => a.stats = Some(value()?.parse().map_err(|_| "--stats: seconds")?),
             "--snapshot" => a.snapshot = Some(PathBuf::from(value()?)),
             "--restart-on-update" => a.restart_on_update = true,
@@ -343,13 +349,15 @@ fn run(a: Args) -> Result<(), String> {
     }
 
     // Keyboards and buttons on the desk, through evdev (and keys from a file, anywhere).
-    if (a.fb.is_some() && !a.no_keys) || !a.keys_from.is_empty() {
+    if (a.fb.is_some() && !a.no_keys) || !a.keys_from.is_empty() || !a.button_from.is_empty() {
         let keymap = a.keymap.clone().unwrap_or_else(|| config::string(&settings, "display_keymap"));
         let layout = evdev::layout_name(&keymap, Path::new("/etc/default/keyboard"));
         let devices = a.fb.is_some() && !a.no_keys && config::string(&settings, "display_keys") != "off";
         link::log::info(&format!("keys: typing as {layout}"));
-        let cfg =
-            evdev::Config { layout, button: app.borrow().button_code.clone(), extra: a.keys_from.clone(), devices };
+        let extra = (a.keys_from.iter().map(|p| (p.clone(), evdev::Kind::Keyboard)))
+            .chain(a.button_from.iter().map(|p| (p.clone(), evdev::Kind::Button)))
+            .collect();
+        let cfg = evdev::Config { layout, button: app.borrow().button_code.clone(), extra, devices };
         evdev::spawn(cfg, |event| {
             let _ = slint::invoke_from_event_loop(move || {
                 use slint::platform::WindowEvent;

@@ -241,10 +241,11 @@ Pictures arrive as `Media` of kind `image` (`/media/<id>`), Markdown images and 
 2. **Decoded** with the `image` crate (PNG, JPEG, GIF's first frame, WebP) under limits: 8192
    pixels a side and 64 MB of decoding at most. JPEG orientation is honoured. SVG is not drawn;
    it shows as a file card.
-3. **Scaled once** to the size it is shown at, in physical pixels: the chat's text width and at
-   most about 60% of the screen's height (296x144 at 320x240; about 1000x430 at 1280x720), never
-   enlarged past twice its own size, with a Lanczos filter on premultiplied alpha. The original
-   is dropped straight after.
+3. **Scaled once** to the size it is shown at, in physical pixels, its shape kept: at most the
+   chat's text width, and at most about three quarters of the conversation's visible height
+   (never under 64 px), so some of the words around it stay in view: a 320x200 picture is 172x108
+   at 320x240. Never enlarged past twice its own size, with a Lanczos filter on premultiplied
+   alpha. The original is dropped straight after.
 4. **Dithered for 16-bit panels**: an ordered (4x4 Bayer) dither as it is scaled, so photos and
    soft shadows do not band; the renderer's own conversion to RGB565 is then exact.
 5. **Cached** by source and width in a least-recently-used cache with a byte budget (8 MB at
@@ -253,6 +254,12 @@ Pictures arrive as `Media` of kind `image` (`/media/<id>`), Markdown images and 
 
 A picture takes a placeholder of the right shape as soon as its size is known, so the
 conversation does not jump when it arrives, and it fades in where motion allows.
+
+**Seen whole.** A tap on a picture shows it on its own over the whole screen, as large as the
+screen allows with its shape kept, on black, with its description underneath. With a keyboard,
+Space or Enter with nothing typed does the same for the newest picture in the last few
+messages; Left and Right step through the chat's pictures, and any other key closes it. With
+only the button, the menu offers "See the picture"; a press closes it.
 
 ## 7. Animation
 
@@ -304,10 +311,11 @@ prototype has them (`screen/src/keys.rs`):
 | Key | In a chat |
 |---|---|
 | Typing, Enter | Into the message box, which keeps the focus; Enter sends |
-| Space or Enter with nothing typed | The one button: hold to talk, let go to send |
+| Space or Enter with nothing typed | The one button: hold to talk, let go to send. A tap shows the newest picture whole (section 6), or opens the menu |
+| Ctrl+, | The menu, and every setting (section 10). Up and Down move, Enter or Right chooses, Esc or Left goes back |
 | Esc | Clears what is typed; with nothing typed, stops Hermes. While recording, cancels |
 | Up, Down, Page Up, Page Down | Scroll the conversation a page |
-| Ctrl+O | Earlier chats: Up and Down move, Enter opens, Esc closes |
+| Ctrl+O | Earlier chats: Up and Down move, Enter opens, Esc closes. "Back to the chat" is last |
 | Ctrl+N | A new chat |
 | Ctrl+L | The longer answer, after a short one |
 | Ctrl+U | Clears what is typed |
@@ -319,7 +327,9 @@ Any key wakes a sleeping screen or opens the lock screen and does nothing else.
 
 | Where | Tap | Hold (0.4 s) |
 |---|---|---|
-| Chat | OK: the focused thing (the next page of a long reply, a picture, a card) | Push to talk while held; let go to send |
+| Chat | The menu; on a fresh chat, back to the earlier chat | Push to talk while held; let go to send |
+| The menu, a setting's page, earlier chats | The next row, round to the first | Chooses the one in focus, once: let go before the next |
+| A picture seen whole | Closes it | Closes it |
 | Approval | Move between **Deny** and **Allow once**. It starts on Deny | Fills a ring over 1 s, then answers the one in focus. Let go early and nothing happens |
 | Question with choices | Next choice | Answer the one in focus |
 | Lock screen | Back to the chat | Push to talk |
@@ -410,15 +420,62 @@ the result:
 |---|---|---|
 | Colours | `hello.theme` and `theme` events: `{from, preset, accent, on_accent, background, aura: {idle, working, waiting}}` | Already checked for contrast and black edges by `theme.py`. The screen fills in its surfaces and text from these, as `ui/src/app.tsx` does: accent everywhere, background and aura in the dark theme only |
 | Dark, light or auto, text size, sleep, lock, quiet hours, the button | `hello.settings` and `settings` events | The same keys the web screen and the display read today, plus `off_during_quiet` (section 9) |
-| Typeface | the `font` setting | The screen loads the family's files from `/etc/lantern/fonts/` (or the system) into its font collection when `font` changes, with no restart (Chromium needs `fc-cache` and a restart). Its own fonts, Inter and JetBrains Mono (OFL), are built in |
+| Typeface | the `font` setting | The screen loads the family's files from `/etc/lantern/fonts/<Family>/` (at most 12 `.ttf` or `.otf` files of 8 MB each, the folder's name being the family's; or a family the system has) into its font collection when `font` changes, with no restart (Chromium needs `fc-cache` and a restart). A family Hermes downloads (`install_font`, PR #18) lands there too. Its own fonts, Inter and JetBrains Mono (OFL), are built in |
 | Which panel, rotation, which touch device, keyboards, keymap | `[display]` in `settings.toml`: `display_fb`, `display_rotate`, `display_touch`, `display_keys`, `display_keymap`, `display_theme` | File only, read once at start, exactly as `lantern display` reads them now. This is the only part of the file the screen reads |
 
 So a look file written by hand or by Hermes changes the native screen within the same two
-seconds it changes the web screen, with nothing new in the config work. What retires:
-`display_font` (PSF fonts are for the character grid) and the named `accent` colours' special
-meaning (a look's accent covers it). What the native screen would add to the schema, through
-the config work rather than here: `motion` (`auto`, `full`, `light`, `off`) and `screen_fps`.
-`off_during_quiet` (section 9) and `display_backlight` are in the schema already, from this PR.
+seconds it changes the web screen, with nothing new in the config work. `display_font` stays the
+Python display's alone (PSF fonts are for the character grid). The `accent` setting colours the
+native screen too, when the look has no accent of its own: amber, green, blue, white or a hex
+colour, with the words on it chosen light or dark by its brightness. What the native screen
+would add to the schema, through the config work rather than here: `motion` (`auto`, `full`,
+`light`, `off`) and `screen_fps`. `off_during_quiet` (section 9) and `display_backlight` are in
+the schema already, from this PR.
+
+### What Hermes changes, as it changes it
+
+Everything Hermes can do to the desk through its tools (PR #17's `lock_screen`,
+`change_settings`, `restore_defaults`, `new_chat`, `open_chat`, PR #18's fonts, and the widgets
+and looks before them) reaches the screen as the events it already reads, and shows at once:
+
+| Hermes | The native screen |
+|---|---|
+| `lock_screen` | A `lock` event: the lock screen at once, closing the menu, a picture or the chats list and dropping a recording. With `screen_off`, the backlight goes off too, and stays off through Hermes's own events until a person touches the desk or Hermes asks something |
+| `change_settings`, `restore_defaults` | A `settings` event: text size, theme, accent, font, sleep and the rest apply where they are, and an open menu shows the new values |
+| `set_theme`, `reset_theme` | A `theme` event: colours, the aura and widget colours |
+| `set_widgets`, `put_widget`, `update_widget_data`, `remove_widget` | A `widgets` event: the lock screen's cards, each in its own colours when it has a `style` (an accent for its number and title, a darker card), as the web lock screen draws them |
+| `new_chat`, `open_chat` | The chat events every screen gets |
+| `install_font` with `use` | A `settings` event naming the new family, whose files are in `/etc/lantern/fonts/` by then |
+
+Nothing Hermes has unlocks the desk, answers a question, or changes `lock_after_s`: the service
+refuses those (`config.OWNER_ONLY`, `hermes_may_not`). The desk has no PIN; the lock screen is
+the clock and the widgets, and a person's touch, key or press opens it.
+
+### The menu, and every setting on the screen
+
+![At 320x240: the menu, a setting's page, a typed value the service refused, a picture in the chat and seen whole, and the lock screen with Hermes's widget colours in the typeface Hermes chose](images/native/320x240-menu.png)
+
+Ctrl+, (or a tap of the button, or the dots in the header) opens a menu over the chat. It starts
+with what is done often, then has every setting in `settings.toml`, grouped as the file is:
+
+- **Back to the chat, See the picture** (when there is one near the end), **Earlier chats, New
+  chat, Lock the screen**.
+- **Each setting**, with its value now. Choosing one opens its page: what it does, who may
+  change it ("Hermes may change this too", "Only you can change this. Hermes cannot.", or
+  "Changed in settings.toml only: lantern config set ..."), its choices with the one in use
+  marked "Now", **Restore default: ...** when it is not the default, and **Type another...** for
+  settings that take any text (a colour, a family, a device), with a keyboard. Choosing saves it
+  at once; the service writes `settings.toml` and every screen follows.
+- **Restore all defaults**, last, which asks first ("Keep them as they are" is in focus). It puts
+  back every setting a screen can change and drops Hermes's colours; the touch calibration
+  stays, and file-only settings are left alone.
+
+The screen asks the service what to show (`settings.describe`, `docs/local-api.md`, "A settings
+screen"): every setting with its label, kind, choices, default and who may change it, so the
+menu never has its own list to fall out of step, and a setting added to `config.py` appears in
+it. File-only settings (the panel, the keyboards, speech to text) are listed and can be read,
+not changed, from the screen. While the menu is open, a question or an approval from Hermes
+closes it.
 
 ## 11. Building for the Pi and releasing
 

@@ -16,12 +16,21 @@ pub enum Value {
     Bool(bool),
 }
 
-/// Where settings.toml is: `$LANTERN_CONFIG/settings.toml`, else `/etc/lantern/settings.toml`.
+/// Where settings.toml is, in [`dir`].
 pub fn path() -> PathBuf {
-    match std::env::var_os("LANTERN_CONFIG") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("settings.toml"),
-        _ => PathBuf::from("/etc/lantern/settings.toml"),
+    dir().join("settings.toml")
+}
+
+/// The folder settings.toml and `fonts/` are in, as the service finds it: `$LANTERN_CONFIG`, else
+/// `$LANTERN_HOME` (a development machine's), else `/etc/lantern`.
+pub fn dir() -> PathBuf {
+    for var in ["LANTERN_CONFIG", "LANTERN_HOME"] {
+        match std::env::var_os(var) {
+            Some(d) if !d.is_empty() => return PathBuf::from(d),
+            _ => {}
+        }
     }
+    PathBuf::from("/etc/lantern")
 }
 
 pub fn parse(text: &str) -> HashMap<String, Value> {

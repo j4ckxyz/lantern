@@ -318,3 +318,54 @@ def test_the_reference_covers_every_setting():
         assert f"`{key}`" in api, f"docs/local-api.md does not list {key}"
     for section in config.SECTIONS:
         assert f"`[{section}]`" in reference, f"docs/configuration.md does not mention [{section}]"
+
+
+def test_a_settings_screen_sees_every_setting_and_puts_them_back(run, short_tmp, desk_ctx):
+    """settings.describe, settings.set with the look, and settings.reset (docs/local-api.md)."""
+
+    async def go():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            path = short_tmp / "settings.toml"
+            got = await screen.op("settings.describe")
+            rows = {r["key"]: r for r in got["settings"]}
+            assert list(rows) == list(config.SETTINGS_INFO) and [s["name"] for s in got["sections"]] == list(config.SECTIONS)
+            assert rows["text_size"]["kind"] == "choice" and rows["text_size"]["shown"] == "Comfortable"
+            assert rows["dim_after_s"]["shown"] == "2 min" and {"value": 0, "label": "Never"} in rows["dim_after_s"]["choices"]
+            assert rows["colours"]["screen"] and rows["colours"]["value"] == "lantern"
+            assert rows["default_profile"]["choices"] and not rows["lock_after_s"]["hermes"]
+            # What only the file changes is shown, never offered.
+            for key in ("stt_model", "display_fb", "hermes_screenshots", "touch_calibration"):
+                assert rows[key]["kind"] == "fixed" and not rows[key]["screen"] and not rows[key]["choices"], key
+
+            # The look and a setting, from the screen, into the file.
+            seen = len(screen.events)
+            await screen.op("settings.set", changes={"colours": "ember", "dim_after_s": 45})
+            await screen.wait("theme", after=seen)
+            assert config.read_settings_file(path)[0] == {"colours": "ember", "dim_after_s": 45}
+            rows = {r["key"]: r for r in (await screen.op("settings.describe"))["settings"]}
+            assert rows["colours"]["value"] == "ember" and rows["dim_after_s"]["shown"] == "45 s"
+            assert [c["value"] for c in rows["dim_after_s"]["choices"]][:4] == [0, 30, 45, 60]
+            refused = await screen.op("settings.set", changes={"colours": "no-such-look"})
+            assert not refused["ok"] and "no look" in refused["error"]
+            # A value typed on the screen that will not do: refused, saying what it takes.
+            for changes, says in (({"accent": "purple"}, 'accent takes "amber"'), ({"nope": 1}, "no setting called nope"),
+                                  ({"stt_model": "x"}, "settings.toml only")):
+                refused = await screen.op("settings.set", changes=changes)
+                assert not refused["ok"] and says in refused["error"], changes
+
+            # One back to its default: its line is commented out again.
+            done = await screen.op("settings.reset", keys=["dim_after_s"])
+            assert done["ok"] and done["settings"]["dim_after_s"] == 120
+            assert config.read_settings_file(path)[0] == {"colours": "ember"}
+            for keys, says in ((["stt_model"], "settings.toml only"), (["nope"], "no setting"), ([], "keys")):
+                refused = await screen.op("settings.reset", keys=keys)
+                assert not refused["ok"] and says in refused["error"], keys
+
+            # Everything back, but the calibration.
+            await screen.op("settings.set", changes={"theme": "light", "touch_calibration": [1, 0, 0, 0, 1, 0]})
+            done = await screen.op("settings.reset", all=True)
+            assert done["ok"] and done["settings"]["theme"] == "dark"
+            assert config.read_settings_file(path)[0] == {"touch_calibration": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]}
+
+    run(go())

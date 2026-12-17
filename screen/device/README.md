@@ -120,4 +120,5 @@ mkfifo -m 0660 /opt/lantern-screen/keys.fifo && chgrp video /opt/lantern-screen/
 ```
 
 Take it out of the arguments again afterwards: anyone who can write to the pipe can type on
-the screen.
+the screen. `--button-from PATH` is the same, but every key in that pipe is the one button: a
+way to try the desk as it is with only a button, or to wire a button up from a script.

@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The menu: a few things to do, then every setting the desk has, by section, then putting them
+// all back. bind.rs builds the rows from the service's settings.describe, so a setting added
+// there appears here. A setting opens a page of its own: its choices, and its default.
+//
+// Keys: Up and Down move, Enter chooses, Esc goes back. The one button: a tap moves, a hold
+// chooses. A touch chooses at once.
+import { Palette, Metrics } from "theme.slint";
+import { MenuRow, MenuOption } from "types.slint";
+
+// One line of a list: focused, it has the accent's edge, as the chats sheet's rows do.
+component Line inherits Rectangle {
+    in property <bool> focused;
+    in property <string> label;
+    in property <string> value;
+    in property <bool> strong;
+    in property <bool> faint;
+    in property <bool> danger;
+    in property <bool> mark;
+    in property <string> note;
+    callback chosen();
+    border-radius: 9px;
+    background: root.focused ? Palette.accent-soft : Palette.surface;
+    border-width: 1px;
+    border-color: root.focused ? Palette.accent : Palette.line;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.label;
+            color: root.danger ? Palette.danger : root.faint ? Palette.text-2 : Palette.text;
+            font-size: Metrics.fs-small;
+            font-weight: root.focused || root.strong ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            // The setting's name whole, up to most of the row; its value is cut first.
+            min-width: min(self.preferred-width, (root.width - 28px) * 0.62);
+        }
+        if root.value != "": Text {
+            text: root.value;
+            color: root.mark ? Palette.accent : root.faint ? Palette.text-3 : Palette.text-2;
+            font-size: Metrics.fs-meta;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+        if root.note != "": Text {
+            text: root.note;
+            color: Palette.accent;
+            font-size: Metrics.fs-meta;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        clicked => {
+            root.chosen();
+        }
+    }
+}
+
+export component MenuSheet inherits Rectangle {
+    in property <string> title;
+    // What the keys or the button do here
+    in property <string> hint;
+    in property <[MenuRow]> rows;
+    in property <int> at;
+    in property <bool> loading;
+    // A setting's own page
+    in property <bool> detail;
+    in property <string> detail-title;
+    in property <string> detail-about;
+    in property <string> detail-note;
+    // Why the last change here was refused
+    in property <string> detail-warning;
+    in property <[MenuOption]> options;
+    in property <int> option-at;
+    // Typing a value of one's own (with a keyboard)
+    in property <bool> editing;
+    in-out property <string> edit-text <=> edit.text;
+    callback pick-row(int);
+    callback pick-option(int);
+    callback edit-done(string);
+    public function focus-edit() {
+        edit.focus();
+        // What is there now, chosen: typing replaces it, an arrow key keeps it.
+        edit.select-all();
+    }
+
+    property <length> row-h: Metrics.fs-small * 1.45 + 12px;
+    property <length> step: root.row-h + 3px;
+    background: Palette.bg;
+
+    VerticalLayout {
+        padding-left: Metrics.gutter;
+        padding-right: Metrics.gutter;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 5px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.detail ? root.detail-title : root.title;
+                color: Palette.text;
+                font-size: Metrics.fs-name;
+                font-weight: 600;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.hint;
+                color: Palette.text-3;
+                font-size: Metrics.fs-meta;
+                vertical-alignment: center;
+            }
+        }
+        // A setting's page: what it does, where it is changed, its choices.
+        if root.detail && root.detail-about != "": Text {
+            text: root.detail-about;
+            color: Palette.text-2;
+            font-size: Metrics.fs-meta;
+            wrap: word-wrap;
+            max-height: 3 * 1.35 * self.font-size;
+            overflow: elide;
+        }
+        if root.detail && root.detail-note != "" && root.detail-warning == "": Text {
+            text: root.detail-note;
+            color: Palette.text-3;
+            font-size: Metrics.fs-meta;
+            wrap: word-wrap;
+            max-height: 2 * 1.35 * self.font-size;
+            overflow: elide;
+        }
+        if root.detail && root.detail-warning != "": Text {
+            text: root.detail-warning;
+            color: Palette.danger;
+            font-size: Metrics.fs-meta;
+            wrap: word-wrap;
+            max-height: 3 * 1.35 * self.font-size;
+            overflow: elide;
+        }
+        // Always there (so it can be focused), and of no height unless typing.
+        Rectangle {
+            visible: root.detail && root.editing;
+            height: self.visible ? root.row-h + 4px : 0px;
+            border-radius: 9px;
+            background: Palette.surface;
+            border-width: 1px;
+            border-color: Palette.accent;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                edit := TextInput {
+                    font-size: Metrics.fs-small;
+                    color: Palette.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accepted => {
+                        root.edit-done(self.text);
+                    }
+                }
+            }
+        }
+        // While typing, the field has the page to itself.
+        if root.detail && root.editing: Rectangle {
+            vertical-stretch: 1;
+        }
+        if root.detail && !root.editing: options := Flickable {
+            vertical-stretch: 1;
+            interactive: true;
+            content-height: root.options.length * root.step;
+            // Keep the choice in focus in view.
+            content-y: min(0px, max(self.height - (root.option-at + 1) * root.step, self.height - self.content-height));
+            for o[i] in root.options: Line {
+                x: 0;
+                y: i * root.step;
+                width: options.width;
+                height: root.row-h;
+                focused: i == root.option-at;
+                label: o.label;
+                note: o.note;
+                faint: o.kind == "back" || o.kind == "cancel";
+                danger: o.kind == "danger";
+                strong: o.kind == "default";
+                chosen => {
+                    root.pick-option(i);
+                }
+            }
+        }
+        if !root.detail: list := Flickable {
+            vertical-stretch: 1;
+            interactive: true;
+            content-height: root.rows.length * root.step;
+            content-y: min(0px, max(self.height - (root.at + 1) * root.step, self.height - self.content-height));
+            for r[i] in root.rows: Rectangle {
+                x: 0;
+                y: i * root.step;
+                width: list.width;
+                height: root.row-h;
+                // A section's name, over its settings.
+                if r.kind == "head": Text {
+                    x: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height;
+                    text: r.label;
+                    color: Palette.text-3;
+                    font-size: Metrics.fs-meta;
+                    font-weight: 600;
+                    vertical-alignment: bottom;
+                    overflow: elide;
+                }
+                if r.kind != "head": Line {
+                    width: parent.width;
+                    height: parent.height;
+                    focused: i == root.at;
+                    label: r.label;
+                    value: r.value;
+                    mark: r.changed;
+                    faint: r.fixed;
+                    danger: r.kind == "all";
+                    chosen => {
+                        root.pick-row(i);
+                    }
+                }
+            }
+        }
+        if !root.detail && root.loading: Text {
+            text: "Looking…";
+            color: Palette.text-3;
+            font-size: Metrics.fs-meta;
+        }
+    }
+}
+
+// A picture, whole, over everything: Esc, Enter or a touch closes it; Left and Right step
+// through the chat's pictures.
+export component PictureViewer inherits Rectangle {
+    in property <image> picture;
+    in property <length> picture-width;
+    in property <length> picture-height;
+    in property <bool> loaded;
+    in property <string> caption;
+    in property <string> hint;
+    callback close();
+    background: black;
+    Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.picture-width > 0 ? root.picture-width : 1px;
+        height: root.picture-height > 0 ? root.picture-height : 1px;
+        source: root.picture;
+        image-fit: fill;
+        opacity: root.loaded ? 1 : 0;
+    }
+    if !root.loaded: Text {
+        text: "Fetching the picture…";
+        color: #c8cbe0;
+        font-size: Metrics.fs-small;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    // The caption and what to press, on a dark band along the foot.
+    if root.caption != "" || root.hint != "": Rectangle {
+        y: parent.height - self.height;
+        height: Metrics.fs-meta * 1.5 + 10px;
+        background: #000000b0;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            Text {
+                text: root.caption;
+                color: #e6e8f5;
+                font-size: Metrics.fs-meta;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.hint;
+                color: #a8acc8;
+                font-size: Metrics.fs-meta;
+                vertical-alignment: center;
+            }
+        }
+    }
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+}

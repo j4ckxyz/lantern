@@ -191,6 +191,8 @@ pub struct Changed {
     pub notice: bool,
     /// Something that should wake the screen (a new message in the open chat, a prompt).
     pub attention: bool,
+    /// Hermes asked for the lock screen (`lock_screen`); `Some(true)`: and the screen off.
+    pub lock: Option<bool>,
 }
 
 impl Changed {
@@ -207,6 +209,7 @@ impl Changed {
             voice: true,
             notice: false,
             attention: false,
+            lock: None,
         }
     }
 }
@@ -382,6 +385,7 @@ impl Model {
                 self.notice = Some((str_of(event, "text"), level == "warning" || level == "error", ttl));
                 changed.notice = true;
             }
+            "lock" => changed.lock = Some(event.get("off").and_then(Value::as_bool) == Some(true)),
             _ => {}
         }
         changed

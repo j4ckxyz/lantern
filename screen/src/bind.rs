@@ -10,12 +10,13 @@ use crate::light::{self, Lights, Mix, Rgb, Shape};
 use crate::link::{self, Endpoint, Ops};
 use crate::markdown::{self, Block};
 use crate::media::{self, Cache, Picture};
+use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Row as MenuItem};
 use crate::model::{Changed, Model, Mood, Pacer};
 use crate::sleep::{self, Screen, Sleep, Wake};
 use crate::voice::{self, Phase, Recording};
 use crate::{
-    backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MessageData, Metrics, Motion, Palette, PromptData,
-    ToolData, WidgetData, WidgetLine, WidgetRow,
+    backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
+    Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
 };
 use serde_json::{json, Value};
 use slint::{
@@ -89,6 +90,10 @@ struct Row {
 enum Pending {
     VoiceStart,
     Chats,
+    /// settings.describe, for the menu.
+    Describe,
+    /// A change chosen in the menu (and the text, when it was typed): refused, it is shown there.
+    Setting(String, Option<String>),
     /// Only a failure matters: it is shown, in the service's words.
     Say,
 }
@@ -162,6 +167,14 @@ pub struct App {
     /// Where ALSA lists the sound cards (`/proc/asound`).
     pub asound: std::path::PathBuf,
     backlight_failed: bool,
+    /// The `font` setting's family, found in fonts/ beside settings.toml or on the system.
+    fonts: crate::fonts::Fonts,
+    /// The menu and its settings, while open.
+    menu: Option<Menu>,
+    /// What was typed into the menu, for the change it makes.
+    menu_typed: Option<String>,
+    /// A picture shown whole: the chat's pictures (address, description) and the one shown.
+    viewer: Option<(Vec<(String, String)>, usize)>,
 }
 
 pub struct PictureRequest {
@@ -279,6 +292,10 @@ impl App {
             button_code: Arc::new(AtomicU32::new(0)),
             asound: std::path::PathBuf::from("/proc/asound"),
             backlight_failed: false,
+            fonts: crate::fonts::Fonts::new(crate::config::dir().join("fonts")),
+            menu: None,
+            menu_typed: None,
+            viewer: None,
         }));
         app.borrow_mut().me = Rc::downgrade(&app);
         App::wire(&app, ui);
@@ -400,6 +417,63 @@ impl App {
                 app.borrow_mut().chats_close();
             }
         });
+        // A touch on the menu's dots, its rows and choices, and on pictures.
+        let a = Rc::downgrade(app);
+        ui.on_open_menu(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                if app.menu.is_some() {
+                    app.menu_close();
+                } else {
+                    app.menu_open();
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_menu_row(move |i| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                if let Some(o) = app.menu.as_mut().map(|m| m.pick_row(i.max(0) as usize)) {
+                    app.menu_outcome(o);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_menu_option(move |i| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                if let Some(o) = app.menu.as_mut().map(|m| m.pick_option(i.max(0) as usize)) {
+                    app.menu_outcome(o);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_edit_done(move |text| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                if let Some(o) = app.menu.as_mut().map(|m| m.typed(text.as_str())) {
+                    app.menu_typed = Some(text.to_string());
+                    app.menu_outcome(o);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_view_picture(move |url| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.viewer_open(Some(url.to_string()));
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_close_viewer(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().viewer_close();
+            }
+        });
         let a = Rc::downgrade(app);
         ui.on_link(move |url| {
             if a.upgrade().is_some() {
@@ -480,6 +554,7 @@ impl App {
         if c.settings || c.theme {
             self.apply_layout();
             self.apply_theme();
+            self.apply_font();
             self.lights_key.clear();
             self.draw_lights(true);
         }
@@ -495,7 +570,7 @@ impl App {
         if c.header || c.link || c.prompt || c.turn {
             self.refresh_header();
         }
-        if c.widgets {
+        if c.widgets || c.settings || c.theme {
             self.refresh_widgets();
         }
         if c.settings {
@@ -505,6 +580,26 @@ impl App {
         }
         if c.voice {
             self.voice_event();
+        }
+        if let Some(off) = c.lock {
+            self.hermes_lock(off);
+        }
+        if c.prompt && self.model.prompt.is_some() {
+            // A question or an approval needs the person: it comes before the menu or a picture.
+            self.overlays_close();
+        }
+        if self.menu.is_some() {
+            if c.settings || c.theme {
+                // Hermes, a file or another screen changed something: show it as it is now.
+                self.op("settings.describe", json!({}), Pending::Describe);
+            }
+            if c.messages || c.header || c.turn {
+                let actions = self.menu_actions();
+                if let Some(m) = self.menu.as_mut() {
+                    m.set_actions(actions);
+                }
+                self.refresh_menu();
+            }
         }
         if c.notice {
             if let Some((text, warn, ttl)) = self.model.notice.take() {
@@ -637,6 +732,12 @@ impl App {
             p.set_accent(accent);
             p.set_accent_fill(accent);
             p.set_accent_soft(accent.with_alpha(0.16));
+        } else if let Some((accent, fill)) = accent_setting(&self.model.setting_str("accent", ""), dark) {
+            // A look with no accent: the accent setting, as the small display had it.
+            p.set_accent(accent);
+            p.set_accent_fill(fill);
+            p.set_accent_soft(accent.with_alpha(0.16));
+            p.set_on_accent(if luminance(fill) > 0.45 { c(0x000000) } else { c(0xffffff) });
         }
         if let Some(on) = hex(&t.on_accent) {
             p.set_on_accent(on);
@@ -645,6 +746,15 @@ impl App {
             if let Some(bg) = hex(&t.background) {
                 p.set_bg(bg);
             }
+        }
+    }
+
+    /// The `font` setting's family, or the screen's own: as it changes, with no restart.
+    fn apply_font(&mut self) {
+        let family = self.fonts.family(&self.model.setting_str("font", "")).unwrap_or_else(|| "Inter".into());
+        let ui = self.ui();
+        if ui.get_font_family() != family.as_str() {
+            ui.set_font_family(family.into());
         }
     }
 
@@ -851,10 +961,21 @@ impl App {
         out
     }
 
+    /// The height of the conversation's part of the screen, in logical pixels.
+    fn chat_height(&self) -> f32 {
+        let ui = self.ui();
+        let m = ui.global::<Metrics>();
+        let header = if self.display.layout() == "wide" { 0.0 } else { m.get_bar() };
+        (self.display.height - header - m.get_hit() - 14.0).max(60.0)
+    }
+
+    /// A picture in a message: as wide as the chat at most, its own shape kept, and never taller
+    /// than most of the chat's height, so a tall one leaves the words around it in view. A touch,
+    /// or Enter with a keyboard, shows it whole.
     fn picture_block(&mut self, url: &str, alt: &str) -> BlockData {
         let d = self.display;
-        let (mw, mh) = ((self.avail() * d.scale) as u32, ((d.height * 0.6).min(d.height - 96.0) * d.scale) as u32);
-        let mut out = BlockData { kind: "img".into(), plain: alt.into(), ..Default::default() };
+        let (mw, mh) = ((self.avail() * d.scale) as u32, ((self.chat_height() * 0.72).max(64.0) * d.scale) as u32);
+        let mut out = BlockData { kind: "img".into(), plain: alt.into(), source: url.into(), ..Default::default() };
         if let Some((image, w, h)) = self.cache.get(url, mw) {
             out.img_width = w as f32 / d.scale;
             out.img_height = h as f32 / d.scale;
@@ -885,6 +1006,9 @@ impl App {
                 } else {
                     let bytes = p.rgba.len();
                     self.cache.put(&url, width, (image_of(&p), p.width, p.height), bytes);
+                    if self.viewer.as_ref().is_some_and(|(pics, at)| pics.get(*at).is_some_and(|(u, _)| *u == url)) {
+                        self.refresh_viewer();
+                    }
                     self.refresh_messages();
                 }
             }
@@ -990,6 +1114,9 @@ impl App {
     fn context(&self) -> Option<Context> {
         if self.locked {
             return Some(Context::Lock);
+        }
+        if self.menu.is_some() || self.viewer.is_some() || self.chats.is_some() {
+            return Some(Context::Sheet);
         }
         match &self.model.prompt {
             Some(p) => Some(Context::Prompt {
@@ -1104,12 +1231,41 @@ impl App {
         self.ops.fire("screen", json!({"view": if locked { "lock" } else { "chat" }}));
     }
 
+    /// Closes the menu and a picture shown whole.
+    fn overlays_close(&mut self) {
+        self.menu_close();
+        self.viewer_close();
+    }
+
+    /// Hermes asked for the lock screen (its `lock_screen` tool), and with `off` the screen off.
+    /// Only a person ends it: nothing that arrives meanwhile does, though a prompt still shows.
+    fn hermes_lock(&mut self, off: bool) {
+        if let Some(r) = self.voice.take() {
+            r.cancel();
+            self.voice_start = None;
+            self.voice_ui = VoiceUi::default();
+            self.refresh_voice();
+        }
+        if self.chats.is_some() {
+            self.chats_close();
+        }
+        self.overlays_close();
+        self.set_locked(true);
+        if off {
+            self.sleep.hold_off();
+            self.apply_sleep();
+        }
+        link::log::info(if off { "Hermes locked the screen and switched it off" } else { "Hermes locked the screen" });
+    }
+
     fn refresh_widgets(&mut self) {
         let d = self.display;
         let mini = d.layout() == "mini";
         let portrait = d.height > d.width;
         let list_lines = if mini { 2 } else { 3 };
-        let widgets: Vec<WidgetData> = self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).collect();
+        let dark = self.dark();
+        let widgets: Vec<WidgetData> =
+            self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).map(|w| w.coloured(dark)).collect();
         let rows = arrange(widgets, mini, portrait, d.height);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
     }
@@ -1295,9 +1451,40 @@ impl App {
             match action {
                 button::Action::Ok => {
                     self.voice_drop();
-                    // On a fresh chat, a tap of the button goes back to the earlier one.
                     if self.model.going_back().is_some() && !self.controls.keyboard {
+                        // On a fresh chat, a tap of the button goes back to the earlier one.
                         self.earlier();
+                    } else if self.controls.keyboard {
+                        // Enter or Space, with nothing typed: the picture just sent, whole.
+                        if self.recent_picture() {
+                            self.viewer_open(None);
+                        }
+                    } else {
+                        // The button alone: its tap is the menu (pictures, chats, every setting).
+                        self.menu_open();
+                    }
+                }
+                button::Action::Next => {
+                    if self.viewer.is_some() {
+                        self.viewer_close();
+                    } else if let Some(m) = self.menu.as_mut() {
+                        m.next();
+                        self.refresh_menu();
+                    } else if let Some(c) = self.chats.as_mut() {
+                        // Round the chats and "Back to the chat", once they have come.
+                        if let Some(n) = c.rows.as_ref().map(Vec::len) {
+                            c.at = (c.at + 1) % (n + 1);
+                        }
+                        self.refresh_chats();
+                    }
+                }
+                button::Action::Pick => {
+                    if self.viewer.is_some() {
+                        self.viewer_close();
+                    } else if let Some(o) = self.menu.as_mut().map(Menu::pick) {
+                        self.menu_outcome(o);
+                    } else if self.chats.is_some() {
+                        self.chats_pick();
                     }
                 }
                 button::Action::Unlock => {
@@ -1432,6 +1619,9 @@ impl App {
             can_type: self.model.connected && self.model.state == "ready",
             working: self.model.turn.is_some(),
             fresh: self.model.going_back().is_some(),
+            menu: self.menu.is_some(),
+            editing: self.menu.as_ref().and_then(|m| m.page.as_ref()).is_some_and(|p| p.editing),
+            viewer: self.viewer.is_some(),
         }
     }
 
@@ -1451,7 +1641,7 @@ impl App {
         taken
     }
 
-    fn act(&mut self, act: Act) {
+    pub(crate) fn act(&mut self, act: Act) {
         match act {
             Act::Pass => {}
             Act::Wake => {
@@ -1483,9 +1673,9 @@ impl App {
             Act::Chats => self.chats_open(),
             Act::ChatsMove(d) => {
                 if let Some(c) = self.chats.as_mut() {
-                    let n = c.rows.as_ref().map_or(0, Vec::len);
-                    if n > 0 {
-                        c.at = (c.at as i32 + d).clamp(0, n as i32 - 1) as usize;
+                    // The chats, then "Back to the chat".
+                    if let Some(n) = c.rows.as_ref().map(Vec::len) {
+                        c.at = (c.at as i32 + d).clamp(0, n as i32) as usize;
                     }
                 }
                 self.refresh_chats();
@@ -1504,6 +1694,26 @@ impl App {
             Act::Earlier => self.earlier(),
             Act::Scroll(pages) => self.ui().invoke_scroll(pages),
             Act::CancelVoice => self.voice_cancel(),
+            Act::Menu => self.menu_open(),
+            Act::MenuClose => self.menu_close(),
+            Act::MenuMove(d) => {
+                if let Some(m) = self.menu.as_mut() {
+                    m.step(d);
+                    self.refresh_menu();
+                }
+            }
+            Act::MenuPick => {
+                if let Some(o) = self.menu.as_mut().map(Menu::pick) {
+                    self.menu_outcome(o);
+                }
+            }
+            Act::MenuBack => {
+                if let Some(o) = self.menu.as_mut().map(Menu::back) {
+                    self.menu_outcome(o);
+                }
+            }
+            Act::ViewerClose => self.viewer_close(),
+            Act::ViewerStep(d) => self.viewer_step(d),
         }
     }
 
@@ -1530,6 +1740,7 @@ impl App {
     pub fn set_controls(&mut self, controls: Controls) {
         if self.controls != controls {
             self.controls = controls;
+            self.ui().set_keyboard(controls.keyboard);
             self.refresh_hints();
         }
     }
@@ -1589,6 +1800,28 @@ impl App {
                 c.rows = Some(rows);
                 self.refresh_chats();
             }
+            Some(Pending::Describe) => {
+                let Some(m) = self.menu.as_mut() else { return }; // closed while it was asked
+                if ok {
+                    m.describe(v);
+                    self.refresh_menu();
+                } else if !m.described {
+                    self.say(if error.is_empty() { "The settings could not be read." } else { &error }, true, 8.0);
+                }
+            }
+            Some(Pending::Setting(key, typed)) if !ok => {
+                link::log::info(&format!("settings: {key} refused: {error}"));
+                let shown = self.menu.as_mut().is_some_and(|m| m.refused(&key, &error, typed.is_some()));
+                if shown {
+                    self.refresh_menu();
+                    if let Some(t) = typed {
+                        self.ui().set_edit_text(t.into());
+                    }
+                } else {
+                    self.say(&error, true, 8.0);
+                }
+            }
+            Some(Pending::Setting(..)) => {}
             Some(Pending::Say) | None => {
                 if !ok && !req.is_empty() && !error.is_empty() {
                     self.say(&error, true, 8.0);
@@ -1623,19 +1856,288 @@ impl App {
         }
     }
 
+    // -- the menu and its settings ------------------------------------------------------------------
+
+    /// What the menu offers to do, above the settings.
+    fn menu_actions(&mut self) -> Vec<(MenuDo, String)> {
+        let mut out = vec![(MenuDo::Back, "Back to the chat".to_string())];
+        if !self.pictures().is_empty() {
+            out.push((MenuDo::Picture, "See the picture".into()));
+        }
+        if self.model.going_back().is_some() {
+            out.push((MenuDo::Earlier, "Back to the earlier chat".into()));
+        }
+        out.push((MenuDo::Chats, "Earlier chats".into()));
+        out.push((MenuDo::NewChat, "New chat".into()));
+        out.push((MenuDo::Lock, "Lock the screen".into()));
+        out
+    }
+
+    /// For the screenshot tour: the menu has its settings, and the focus is on `key`'s row.
+    pub(crate) fn menu_at_setting(&mut self, key: &str) -> bool {
+        let found = self.menu.as_mut().is_some_and(|m| m.described && m.focus_setting(key));
+        if found {
+            self.refresh_menu();
+        }
+        found
+    }
+
+    pub(crate) fn menu_described(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.described)
+    }
+
+    pub(crate) fn menu_page_open(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.page.is_some())
+    }
+
+    /// A picture is shown whole, and has been drawn.
+    pub(crate) fn viewer_shown(&self) -> bool {
+        self.viewer.is_some() && self.ui().get_viewer_loaded()
+    }
+
+    fn menu_open(&mut self) {
+        if self.model.prompt.is_some() {
+            return; // a question or an approval first
+        }
+        if self.chats.is_some() {
+            self.chats_close();
+        }
+        self.viewer_close();
+        let actions = self.menu_actions();
+        self.menu = Some(Menu::new(actions, self.controls.keyboard));
+        self.op("settings.describe", json!({}), Pending::Describe);
+        self.refresh_menu();
+    }
+
+    fn menu_close(&mut self) {
+        if self.menu.take().is_some() {
+            self.refresh_menu();
+        }
+    }
+
+    /// What a choice in the menu asked for.
+    fn menu_outcome(&mut self, o: MenuOutcome) {
+        match o {
+            MenuOutcome::Nothing => {}
+            MenuOutcome::Close => self.menu_close(),
+            MenuOutcome::Do(d) => {
+                self.menu_close();
+                match d {
+                    MenuDo::Back => {}
+                    MenuDo::Picture => self.viewer_open(None),
+                    MenuDo::Earlier => self.earlier(),
+                    MenuDo::Chats => self.chats_open(),
+                    MenuDo::NewChat => {
+                        self.op("chat.new", json!({"main": true}), Pending::Say);
+                    }
+                    MenuDo::Lock => self.set_locked(true),
+                }
+            }
+            MenuOutcome::Set(key, value) => {
+                link::log::info(&format!("settings: {key} changed on the screen"));
+                let typed = self.menu_typed.take();
+                self.op("settings.set", json!({ "changes": { key.clone(): value } }), Pending::Setting(key, typed));
+            }
+            MenuOutcome::Reset(key) => {
+                link::log::info(&format!("settings: {key} back to its default"));
+                self.op("settings.reset", json!({ "keys": [key] }), Pending::Say);
+            }
+            MenuOutcome::ResetAll => {
+                link::log::info("settings: every one back to its default");
+                self.op("settings.reset", json!({ "all": true }), Pending::Say);
+                self.say("Every setting is back as the desk came.", false, 6.0);
+            }
+            MenuOutcome::Type(text) => self.ui().set_edit_text(text.into()),
+        }
+        self.refresh_menu();
+    }
+
+    fn refresh_menu(&mut self) {
+        let ui = self.ui();
+        let Some(m) = &self.menu else {
+            ui.set_menu_open(false);
+            ui.set_menu_editing(false);
+            ui.set_menu_rows(ModelRc::default());
+            ui.set_detail_options(ModelRc::default());
+            return;
+        };
+        let rows: Vec<MenuRow> = m
+            .rows
+            .iter()
+            .map(|r| match r {
+                MenuItem::Head(h) => MenuRow { kind: "head".into(), label: h.clone().into(), ..Default::default() },
+                MenuItem::Do(_, label) => {
+                    MenuRow { kind: "act".into(), label: label.clone().into(), ..Default::default() }
+                }
+                MenuItem::Setting(s) => {
+                    let (label, value, changed, fixed) = crate::menu::row_parts(s);
+                    MenuRow { kind: "setting".into(), label: label.into(), value: value.into(), changed, fixed }
+                }
+                MenuItem::RestoreAll => {
+                    MenuRow { kind: "all".into(), label: "Restore all defaults".into(), ..Default::default() }
+                }
+            })
+            .collect();
+        ui.set_menu_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_menu_at(m.at as i32);
+        ui.set_menu_loading(!m.described);
+        ui.set_menu_detail(m.page.is_some());
+        let (keyboard, button) = (self.controls.keyboard, self.controls.button);
+        let hint = match (&m.page, keyboard) {
+            (Some(p), true) if p.editing => "Enter saves. Esc: back",
+            (Some(_), true) => "Esc: back",
+            (None, true) => "Esc closes",
+            _ if button => "Tap: next. Hold: choose",
+            _ => "",
+        };
+        ui.set_menu_hint(hint.into());
+        match &m.page {
+            Some(p) => {
+                ui.set_detail_title(p.title.clone().into());
+                ui.set_detail_about(p.about.clone().into());
+                ui.set_detail_note(p.note.clone().into());
+                ui.set_detail_warning(p.warning.clone().into());
+                let options: Vec<MenuOption> = p
+                    .options
+                    .iter()
+                    .map(|(o, label, note)| MenuOption {
+                        kind: match o {
+                            MenuOpt::Back => "back",
+                            MenuOpt::Choice(_) => "choice",
+                            MenuOpt::Default => "default",
+                            MenuOpt::Type => "type",
+                            MenuOpt::Cancel => "cancel",
+                            MenuOpt::ConfirmAll => "danger",
+                        }
+                        .into(),
+                        label: label.clone().into(),
+                        note: note.clone().into(),
+                    })
+                    .collect();
+                ui.set_detail_options(ModelRc::new(VecModel::from(options)));
+                ui.set_detail_at(p.at as i32);
+                ui.set_menu_editing(p.editing);
+            }
+            None => {
+                ui.set_detail_options(ModelRc::default());
+                ui.set_menu_editing(false);
+            }
+        }
+        ui.set_menu_open(true);
+    }
+
+    // -- pictures, whole ----------------------------------------------------------------------------
+
+    /// Every picture in the open chat, oldest first: its address and its description.
+    fn pictures(&mut self) -> Vec<(String, String)> {
+        let messages = self.model.view.messages.clone();
+        let mut out = Vec::new();
+        for m in &messages {
+            for b in self.blocks_for(&m.id, &m.text) {
+                if let Block::Image { url, alt } = b {
+                    out.push((url, alt));
+                }
+            }
+            for media in m.media.iter().filter(|x| x.kind == "image") {
+                out.push((media.url.clone(), media.name.clone()));
+            }
+        }
+        out
+    }
+
+    /// A picture among the last few messages, which Enter shows whole.
+    fn recent_picture(&mut self) -> bool {
+        let messages = self.model.view.messages.clone();
+        messages.iter().rev().take(3).any(|m| {
+            m.media.iter().any(|x| x.kind == "image")
+                || self.blocks_for(&m.id, &m.text).iter().any(|b| matches!(b, Block::Image { .. }))
+        })
+    }
+
+    /// Shows `url` whole (or the newest picture), over everything but the lock screen.
+    pub(crate) fn viewer_open(&mut self, url: Option<String>) {
+        let pictures = self.pictures();
+        if pictures.is_empty() {
+            return;
+        }
+        let at = url.and_then(|u| pictures.iter().rposition(|(p, _)| *p == u)).unwrap_or(pictures.len() - 1);
+        self.menu_close();
+        self.viewer = Some((pictures, at));
+        self.refresh_viewer();
+    }
+
+    fn viewer_close(&mut self) {
+        if self.viewer.take().is_some() {
+            self.refresh_viewer();
+        }
+    }
+
+    fn viewer_step(&mut self, delta: i32) {
+        if let Some((pictures, at)) = self.viewer.as_mut() {
+            *at = (*at as i32 + delta).clamp(0, pictures.len() as i32 - 1) as usize;
+            self.refresh_viewer();
+        }
+    }
+
+    fn refresh_viewer(&mut self) {
+        let ui = self.ui();
+        let Some((pictures, at)) = self.viewer.clone() else {
+            ui.set_viewer_open(false);
+            ui.set_viewer_image(Image::default());
+            return;
+        };
+        let Some((url, alt)) = pictures.get(at).cloned() else { return };
+        let d = self.display;
+        // The whole screen, its shape kept, at most twice its own size.
+        let (w, h) = ((d.width * d.scale) as u32, (d.height * d.scale) as u32);
+        match self.cache.get(&url, w) {
+            Some((image, pw, ph)) => {
+                ui.set_viewer_image(image);
+                ui.set_viewer_width(pw as f32 / d.scale);
+                ui.set_viewer_height(ph as f32 / d.scale);
+                ui.set_viewer_loaded(true);
+            }
+            None => {
+                ui.set_viewer_loaded(false);
+                self.request(&url, w, h, false);
+            }
+        }
+        let count = if pictures.len() > 1 { format!("{} of {}", at + 1, pictures.len()) } else { String::new() };
+        let keys = if self.controls.keyboard {
+            if pictures.len() > 1 {
+                "← → · Esc"
+            } else {
+                "Esc closes"
+            }
+        } else if self.controls.button {
+            "Press to close"
+        } else {
+            ""
+        };
+        let hint = [count.as_str(), keys].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  ");
+        ui.set_viewer_caption(alt.into());
+        ui.set_viewer_hint(hint.into());
+        ui.set_viewer_open(true);
+    }
+
     // -- chats --------------------------------------------------------------------------------------
 
     fn chats_open(&mut self) {
         let profile = self.model.view.profile.clone();
         self.chats = Some(ChatsList { rows: None, at: 0 });
-        self.op("sessions.list", json!({"profile": profile, "main": true, "limit": 20}), Pending::Chats);
+        let main = !self.model.setting_bool("conversations", false);
+        self.op("sessions.list", json!({"profile": profile, "main": main, "limit": 20}), Pending::Chats);
         self.refresh_chats();
     }
 
     fn chats_pick(&mut self) {
         let Some(c) = self.chats.take() else { return };
-        let Some(row) = c.rows.as_ref().and_then(|rows| rows.get(c.at)).cloned() else {
+        let Some(rows) = c.rows.as_ref() else {
             self.chats = Some(c); // still loading
+            return;
+        };
+        let Some(row) = rows.get(c.at).cloned() else {
+            self.refresh_chats(); // "Back to the chat"
             return;
         };
         let mut fields = json!({"profile": self.model.view.profile.clone()});
@@ -1660,6 +2162,14 @@ impl App {
             return;
         };
         ui.set_chats_loading(c.rows.is_none());
+        let hint = if self.controls.keyboard {
+            "Esc closes"
+        } else if self.controls.button {
+            "Tap: next. Hold: open"
+        } else {
+            ""
+        };
+        ui.set_chats_hint(hint.into());
         let now = chrono::Utc::now().timestamp() as f64;
         let rows: Vec<ChatRow> = c
             .rows
@@ -1719,7 +2229,8 @@ impl App {
         let hint = match (c.keyboard, c.button, talk) {
             (true, _, true) => "Type, or hold Space to talk.",
             (true, _, false) => "Type a message to Hermes.",
-            (false, true, true) => "Hold the button to talk.",
+            (false, true, true) => "Hold the button to talk. A tap opens the menu.",
+            (false, true, false) => "Tap the button for the menu.",
             _ => "Type, or hold the button to talk.",
         };
         ui.set_empty_title(self.model.name().into());
@@ -2077,10 +2588,76 @@ fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
     }
     if w.get("error").is_some_and(|e| !e.is_null()) {
         out.line = "Could not update".into();
+        out.dim = true;
     } else if w.get("stale").and_then(Value::as_bool) == Some(true) {
         out.line = "Out of date".into();
+        out.dim = true;
+    }
+    // Its own colours (style), worked out and checked by the service; coloured() fits them to
+    // the theme.
+    let style = w.get("style");
+    let colour = |k: &str| style.and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_string);
+    if let Some(c) = hex(&colour("accent")) {
+        out.ink = c;
+        out.has_ink = true;
+    }
+    if let Some(c) = hex(&colour("background")) {
+        out.card = c;
+        out.has_card = true;
     }
     Some(out)
+}
+
+impl WidgetData {
+    /// A widget's own colours for the theme, as the web screen has them (ui/src/styles/lock.css):
+    /// its background on the card in the dark theme and a hint of it in the light one; its accent
+    /// on the title, the big number and the bar, deepened in the light theme so it still reads.
+    fn coloured(mut self, dark: bool) -> Self {
+        let black = Color::from_rgb_u8(0, 0, 0);
+        let white = Color::from_rgb_u8(255, 255, 255);
+        if self.has_card {
+            if dark {
+                self.edge = mix(self.card, white, 0.86);
+            } else {
+                let surface = white;
+                let line = Color::from_rgb_u8(0x14, 0x1c, 0x5a);
+                self.edge = mix(self.card, line, 0.3);
+                self.card = mix(self.card, surface, 0.14);
+            }
+        }
+        if self.has_ink && !dark {
+            self.ink = mix(self.ink, black, 0.55);
+        }
+        self
+    }
+}
+
+/// `a` and `b` mixed, `t` of `a`.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    let m = |x: u8, y: u8| (x as f32 * t + y as f32 * (1.0 - t)).round() as u8;
+    Color::from_rgb_u8(m(a.red(), b.red()), m(a.green(), b.green()), m(a.blue(), b.blue()))
+}
+
+/// Roughly how light a colour is, 0 to 1.
+fn luminance(c: Color) -> f32 {
+    (0.2126 * c.red() as f32 + 0.7152 * c.green() as f32 + 0.0722 * c.blue() as f32) / 255.0
+}
+
+/// The `accent` setting (amber, green, blue, white or #rrggbb) as the accent and its fill, for a
+/// look that has none: the small display's colours, brighter on the dark theme.
+fn accent_setting(name: &str, dark: bool) -> Option<(Color, Color)> {
+    let rgb = |r, g, b| Color::from_rgb_u8(r, g, b);
+    let (bright, deep) = match name {
+        "amber" => (rgb(255, 176, 46), rgb(168, 100, 0)),
+        "green" => (rgb(112, 208, 136), rgb(22, 122, 58)),
+        "blue" => (rgb(120, 160, 255), rgb(38, 84, 200)),
+        "white" => (rgb(255, 255, 255), rgb(18, 18, 18)),
+        other => {
+            let c = hex(&Some(other.to_string()))?;
+            (c, c)
+        }
+    };
+    Some(if dark { (bright, bright) } else { (deep, deep) })
 }
 
 /// The time in a zone, and how far it is from here ("+9 h", "Tomorrow, +9 h").

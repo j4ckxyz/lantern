@@ -15,6 +15,8 @@ const FILL_FROM_S: f64 = 0.15;
 pub enum Context {
     Chat,
     Lock,
+    /// The menu, or a picture shown whole: a tap moves on, a hold chooses.
+    Sheet,
     /// A prompt with this many answers, identified so a press that began elsewhere cannot answer it.
     Prompt {
         id: u64,
@@ -36,6 +38,10 @@ pub enum Action {
     Fill(f64),
     /// Answer the prompt with the answer in focus.
     Answer(usize),
+    /// A tap in a sheet: the next row.
+    Next,
+    /// A hold in a sheet: choose the row in focus.
+    Pick,
 }
 
 #[derive(Debug, Default)]
@@ -99,6 +105,13 @@ impl Button {
                 }
                 Vec::new()
             }
+            Context::Sheet => {
+                if held >= HOLD_S {
+                    self.spent = true; // one choice a hold, however long
+                    return vec![Action::Pick];
+                }
+                Vec::new()
+            }
             Context::Prompt { .. } => {
                 if held >= ANSWER_S {
                     self.spent = true;
@@ -140,6 +153,7 @@ impl Button {
         match ctx {
             Context::Chat if held < HOLD_S => vec![Action::Ok],
             Context::Lock if held < HOLD_S => vec![Action::Unlock],
+            Context::Sheet if held < HOLD_S => vec![Action::Next],
             Context::Prompt { answers, .. } => {
                 if held < HOLD_S && answers > 0 {
                     self.focus = (self.focus + 1) % answers;
@@ -252,5 +266,21 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
         b.press(3.0, Context::Chat, true);
         assert!(b.release(3.1, Context::Chat).is_empty());
+    }
+
+    #[test]
+    fn in_a_sheet_a_tap_moves_and_a_hold_chooses_once() {
+        let mut b = Button::default();
+        b.press(0.0, Context::Sheet, false);
+        assert_eq!(b.release(0.1, Context::Sheet), vec![Action::Next]);
+        b.press(1.0, Context::Sheet, false);
+        assert_eq!(b.tick(1.2, Context::Sheet), vec![]);
+        assert_eq!(b.tick(1.45, Context::Sheet), vec![Action::Pick]);
+        assert_eq!(b.tick(3.0, Context::Sheet), vec![], "held on, it chooses nothing more");
+        assert_eq!(b.release(3.1, Context::Sheet), vec![]);
+        // A press that woke the screen does nothing else here either.
+        b.press(5.0, Context::Sheet, true);
+        assert_eq!(b.tick(6.0, Context::Sheet), vec![]);
+        assert_eq!(b.release(6.1, Context::Sheet), vec![]);
     }
 }

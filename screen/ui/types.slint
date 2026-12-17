@@ -20,6 +20,8 @@ export struct BlockData {
     loaded: bool,
     // A file's size and kind, for its card
     detail: string,
+    // A picture's address, to see it whole (the viewer)
+    source: string,
 }
 
 export struct MessageData {
@@ -75,6 +77,15 @@ export struct WidgetData {
     trend: string,
     // A list widget's items
     lines: [WidgetLine],
+    // Its own colours, fitted to the theme (bind.rs): the accent for its title, big number and
+    // bar; the card and its edge.
+    ink: color,
+    has-ink: bool,
+    card: color,
+    edge: color,
+    has-card: bool,
+    // Out of date, or it could not be updated
+    dim: bool,
 }
 
 // One row of the lock screen: one widget, or two side by side.
@@ -96,4 +107,26 @@ export struct ChatRow {
     preview: string,
     // the open one
     current: bool,
+}
+
+// A row of the menu: a section's name ("head"), something to do ("act"), a setting, or
+// putting every setting back ("all").
+export struct MenuRow {
+    kind: string,
+    label: string,
+    // A setting's value as a person reads it
+    value: string,
+    // Not the default
+    changed: bool,
+    // Shown only: changed in settings.toml (or by calibrating)
+    fixed: bool,
+}
+
+// A choice on a setting's own page: "back", "choice", "default", "type" (with a keyboard),
+// "cancel" or "danger" (restoring every setting).
+export struct MenuOption {
+    kind: string,
+    label: string,
+    // "Now" beside the value it has
+    note: string,
 }

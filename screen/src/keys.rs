@@ -10,6 +10,9 @@
 //! - Ctrl+O lists the chats (Up and Down move, Enter opens, Esc closes), Ctrl+N starts a new one,
 //!   Ctrl+L asks for the longer answer, Ctrl+U clears the message. On a fresh chat, Left (with
 //!   nothing typed) goes back to the earlier one.
+//! - Ctrl+, opens the menu and its settings: Up and Down move, Enter (or Right) chooses, Esc (or
+//!   Left) goes back. While a value is typed there, keys go to it, and Esc stops typing.
+//! - A picture shown whole: Left and Right step through the chat's pictures; any other key closes.
 //! - While the screen sleeps a key only wakes it; on the lock screen a key only unlocks.
 //!
 //! A key's release goes the way its press went, so a hold can never turn into something else part
@@ -101,6 +104,12 @@ pub struct Screen {
     pub working: bool,
     /// A fresh chat with an earlier one to go back to.
     pub fresh: bool,
+    /// The menu is open.
+    pub menu: bool,
+    /// A value is being typed in the menu.
+    pub editing: bool,
+    /// A picture is shown whole.
+    pub viewer: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,6 +140,17 @@ pub enum Act {
     /// Scroll the conversation by this many pages (negative: back).
     Scroll(i32),
     CancelVoice,
+    /// Open the menu.
+    Menu,
+    MenuClose,
+    MenuMove(i32),
+    /// Choose what is in focus in the menu.
+    MenuPick,
+    /// Back: from a setting's page (or typing) to the list, from the list to the chat.
+    MenuBack,
+    ViewerClose,
+    /// The next (1) or earlier (-1) picture.
+    ViewerStep(i32),
 }
 
 /// What a press began as, so that its repeats and its release go the same way.
@@ -210,20 +230,53 @@ fn decide(key: Key, mods: Mods, s: &Screen) -> (Began, Vec<Act>) {
             _ => (Swallow, Vec::new()),
         };
     }
+    if s.viewer {
+        return match key {
+            Key::Left | Key::Up | Key::PageUp => (Swallow, vec![Act::ViewerStep(-1)]),
+            Key::Right | Key::Down | Key::PageDown => (Swallow, vec![Act::ViewerStep(1)]),
+            _ => (Swallow, vec![Act::ViewerClose]),
+        };
+    }
+    if s.editing {
+        // Typing a setting's value: the text field has the keys (Enter there saves).
+        return match key {
+            Key::Esc => (Swallow, vec![Act::MenuBack]),
+            _ => (Pass, Vec::new()),
+        };
+    }
     if mods.ctrl {
         let Key::Char(c) = key else { return (Swallow, Vec::new()) };
+        let menu: Vec<Act> = if s.menu { vec![Act::MenuClose] } else { Vec::new() };
         return match c.to_ascii_lowercase() {
-            'u' => (Swallow, if s.draft_empty { Vec::new() } else { vec![Act::Clear] }),
+            ',' if s.prompt.is_none() => (Swallow, vec![if s.menu { Act::MenuClose } else { Act::Menu }]),
+            'u' if !s.menu => (Swallow, if s.draft_empty { Vec::new() } else { vec![Act::Clear] }),
             _ if s.prompt.is_some() => (Swallow, Vec::new()),
-            'o' => (Swallow, vec![if s.chats.is_some() { Act::ChatsClose } else { Act::Chats }]),
+            'o' => (Swallow, [menu, vec![if s.chats.is_some() { Act::ChatsClose } else { Act::Chats }]].concat()),
             'n' => {
-                let mut acts = if s.chats.is_some() { vec![Act::ChatsClose] } else { Vec::new() };
+                let mut acts = menu;
+                if s.chats.is_some() {
+                    acts.push(Act::ChatsClose);
+                }
                 acts.push(Act::NewChat);
                 (Swallow, acts)
             }
-            'l' if s.chats.is_none() => (Swallow, vec![Act::Longer]),
+            'l' if s.chats.is_none() && !s.menu => (Swallow, vec![Act::Longer]),
+            _ if s.menu => (Swallow, Vec::new()),
             // Copy, paste and the rest are the message box's.
             _ => (Pass, Vec::new()),
+        };
+    }
+    if s.menu {
+        return match key {
+            Key::Up | Key::BackTab => (Repeat(Act::MenuMove(-1)), vec![Act::MenuMove(-1)]),
+            Key::Down | Key::Tab => (Repeat(Act::MenuMove(1)), vec![Act::MenuMove(1)]),
+            Key::PageUp => (Repeat(Act::MenuMove(-6)), vec![Act::MenuMove(-6)]),
+            Key::PageDown => (Repeat(Act::MenuMove(6)), vec![Act::MenuMove(6)]),
+            Key::Home => (Swallow, vec![Act::MenuMove(-10_000)]),
+            Key::End => (Swallow, vec![Act::MenuMove(10_000)]),
+            Key::Enter | Key::Right | Key::Char(' ') => (Swallow, vec![Act::MenuPick]),
+            Key::Esc | Key::Left | Key::Backspace => (Swallow, vec![Act::MenuBack]),
+            _ => (Swallow, Vec::new()),
         };
     }
     if s.chats.is_some() {
@@ -417,6 +470,42 @@ mod tests {
         let rec = Screen { voice: true, ..chat() };
         assert_eq!(k.press(Key::Char('a'), NONE, false, &rec), (vec![], true));
         assert_eq!(k.press(Key::Esc, NONE, false, &rec).0, vec![Act::CancelVoice]);
+    }
+
+    #[test]
+    fn the_menu_opens_moves_chooses_and_goes_back() {
+        let mut k = Keys::default();
+        assert_eq!(k.press(Key::Char(','), CTRL, false, &chat()).0, vec![Act::Menu]);
+        let menu = Screen { menu: true, ..chat() };
+        assert_eq!(k.press(Key::Down, NONE, false, &menu).0, vec![Act::MenuMove(1)]);
+        assert_eq!(k.press(Key::Down, NONE, true, &menu).0, vec![Act::MenuMove(1)], "held, it keeps moving");
+        k.release(Key::Down, &menu);
+        assert_eq!(k.press(Key::Enter, NONE, false, &menu).0, vec![Act::MenuPick]);
+        k.release(Key::Enter, &menu);
+        // Space chooses here: it is not the button, so it never starts a recording.
+        assert_eq!(k.press(Key::Char(' '), NONE, false, &menu).0, vec![Act::MenuPick]);
+        assert_eq!(k.press(Key::Esc, NONE, false, &menu).0, vec![Act::MenuBack]);
+        assert_eq!(k.press(Key::Char('a'), NONE, false, &menu), (vec![], true), "nothing types into the chat");
+        assert_eq!(k.press(Key::Char(','), CTRL, false, &menu).0, vec![Act::MenuClose]);
+        assert_eq!(k.press(Key::Char('n'), CTRL, false, &menu).0, vec![Act::MenuClose, Act::NewChat]);
+        // Not over a question: it needs answering first.
+        assert_eq!(k.press(Key::Char(','), CTRL, false, &approval(4)).0, vec![]);
+        // Typing a value: the keys are the text field's, and Esc stops typing.
+        let editing = Screen { editing: true, ..menu };
+        assert_eq!(k.press(Key::Char('x'), NONE, false, &editing), (vec![Act::Pass], false));
+        assert_eq!(k.press(Key::Enter, NONE, false, &editing), (vec![Act::Pass], false));
+        assert_eq!(k.press(Key::Esc, NONE, false, &editing).0, vec![Act::MenuBack]);
+    }
+
+    #[test]
+    fn a_picture_shown_whole_steps_or_closes() {
+        let mut k = Keys::default();
+        let viewer = Screen { viewer: true, ..chat() };
+        assert_eq!(k.press(Key::Left, NONE, false, &viewer).0, vec![Act::ViewerStep(-1)]);
+        assert_eq!(k.press(Key::Right, NONE, false, &viewer).0, vec![Act::ViewerStep(1)]);
+        for key in [Key::Esc, Key::Enter, Key::Char(' '), Key::Char('q')] {
+            assert_eq!(k.press(key, NONE, false, &viewer).0, vec![Act::ViewerClose], "{key:?}");
+        }
     }
 
     #[test]

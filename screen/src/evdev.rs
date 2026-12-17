@@ -384,9 +384,9 @@ pub struct Config {
     pub layout: &'static str,
     /// The `button` setting's key, which the service may change while this runs.
     pub button: Arc<AtomicU32>,
-    /// Extra files to read as keyboards: a FIFO that something writes raw key reports to (for
-    /// trying the desk out over SSH without touching its keyboard).
-    pub extra: Vec<PathBuf>,
+    /// Extra files to read, each as a keyboard or as the one button: a FIFO that something writes
+    /// raw key reports to (for trying the desk out over SSH, or a button wired up by a script).
+    pub extra: Vec<(PathBuf, Kind)>,
     /// Read the devices in /dev/input (false: `display_keys = "off"`).
     pub devices: bool,
 }
@@ -422,8 +422,8 @@ fn run(cfg: Config, deliver: impl Fn(Event)) {
             if cfg.devices {
                 wanted = find(Path::new("/sys/class/input"), button_of(&cfg));
             }
-            for p in &cfg.extra {
-                wanted.push((p.clone(), format!("keys from {}", p.display()), Kind::Keyboard));
+            for (p, kind) in &cfg.extra {
+                wanted.push((p.clone(), format!("keys from {}", p.display()), *kind));
             }
             for (path, name, kind) in &wanted {
                 if open.contains_key(path) {

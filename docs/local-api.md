@@ -197,7 +197,9 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `link.preview` | `url` | `preview` | `{url, title, description, site, favicon, image}`; the pictures are `/proxy/image` paths or null |
 | `speak` | `message_id` | `id` | Read a message aloud; `speech.*` events follow |
 | `speak.stop` | | | Stop speaking |
-| `settings.set` | `changes` | `settings` | Change settings (keys below) |
+| `settings.set` | `changes` | `settings` | Change settings (keys below), and `colours`, the look. Values that will not do are dropped and the rest kept; when none will do, it is refused with what each takes, in a sentence a screen can show |
+| `settings.describe` | | `sections`, `settings` | Every setting in `settings.toml`, with what it takes and its choices, for a settings screen ([below](#a-settings-screen)) |
+| `settings.reset` | `keys`, or `all: true` | `settings` | Settings back to their defaults: their lines in `settings.toml` are commented out again, so the shipped values apply. `all` is every setting a screen may change except `touch_calibration`, and it also takes Hermes's colours away |
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. The small display says `lock` while it rests or is off |
 | `widgets.clear` | | Remove every lock-screen widget |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
@@ -217,6 +219,35 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `screen.size` | `cols`, `rows` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The small display says so when it connects and when its text size changes |
 | `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display says so when it connects |
 | `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
+
+### A settings screen
+
+`settings.describe` answers with every setting the file holds, in the file's order and sections,
+so that a screen can show them all and change those it may:
+
+```json
+{"sections": [{"name": "screen", "about": "How the desk looks"}],
+ "settings": [{"key": "text_size", "section": "screen", "label": "Text size", "about": "How big the text is",
+               "takes": "\"compact\", \"comfortable\" or \"large\"", "kind": "choice",
+               "value": "comfortable", "shown": "Comfortable", "default": "comfortable", "default_shown": "Comfortable",
+               "choices": [{"value": "compact", "label": "Compact"}, {"value": "comfortable", "label": "Comfortable"},
+                           {"value": "large", "label": "Large"}],
+               "free": false, "screen": true, "hermes": true}]}
+```
+
+- `kind` is `choice` (one of `choices`), `bool`, `number` or `time` (`choices` are steps to pick
+  from, and the value now is among them), `text` (`choices` are suggestions; with `free`, anything
+  `takes` describes may be typed instead), or `fixed` (shown, not changed from a screen).
+- `shown` and `default_shown` are the value now and the default as a person reads them ("2 min",
+  "Never", "Lantern's own").
+- `screen` is false for the settings only `settings.toml` changes (speech to text, the panel,
+  `hermes_screenshots`) and for `touch_calibration`, which calibrating sets; a screen shows them as
+  `fixed` and says where they are changed. `colours` is one a screen may change, with
+  `settings.set`, though it is not in `hello.settings`.
+- `hermes` says whether Hermes may change it too ([configuration.md](configuration.md#what-hermes-may-change)).
+
+A screen asks when its settings open; `settings` and `theme` events keep the values current
+after that, and it may ask again.
 
 ### Settings
 

@@ -577,6 +577,49 @@ class Service:
 
     # -- what Hermes may do on the desk (its MCP tools) ---------------------------------------------
 
+    async def _screen_write(self, changes: Dict[str, Any]) -> None:
+        """A screen's changes (None: back to the default) into settings.toml, then applied."""
+        try:
+            self._settings_seen = _stamp(config.write_settings(changes, self.home))
+        except ValueError as exc:  # settings.toml has a mistake a person must fix first
+            raise LanternError(str(exc)) from None
+        except OSError as exc:
+            log.warning("can't save the settings in %s: %s", config.settings_path(self.home), exc)
+            if any(v is None for v in changes.values()) or "colours" in changes:
+                raise LanternError(f"The desk could not save its settings: {exc.strerror or exc}") from None
+            await self._apply_settings(changes)
+            return
+        await self.reload_settings()
+
+    @staticmethod
+    def _why_not(raw: Any) -> str:
+        """Why none of ``raw``'s changes could be made, in a sentence each: what a setting takes,
+        or where it is changed. A change with some good values keeps those and drops the rest."""
+        why = []
+        for key, value in (raw.items() if isinstance(raw, dict) else ()):
+            if key not in config.ALL_DEFAULTS:
+                why.append(f"There is no setting called {key}.")
+            elif key not in config.SETTINGS_DEFAULTS:
+                why.append(f"{key} is changed in settings.toml only (lantern config).")
+            else:
+                try:
+                    config.check_setting(key, value, clamp=True)
+                except ValueError as exc:
+                    why.append(str(exc))
+        return " ".join(why)
+
+    def _describe_settings(self) -> Dict[str, Any]:
+        """Every setting for a settings screen (docs/local-api.md, "A settings screen")."""
+        from . import fontstore
+
+        try:
+            values, _ = config.read_settings_strict(config.settings_path(self.home))
+        except (config.SettingsFileError, OSError):
+            values = {}
+        values = {**config.ALL_DEFAULTS, **values, **self.settings, "colours": self._look_name()}
+        profiles = [str(p.get("name")) for p in self.conversation.profiles if p.get("name")]
+        return config.describe(values, theme_mod.look_names(self.home), profiles, fontstore.installed(self.home))
+
     def desk_details(self) -> Dict[str, Any]:
         """What desk_status adds from here: the screen, the chat on show, and every setting Hermes
         may change (its value, its default and what it takes)."""
@@ -820,16 +863,36 @@ class Service:
             self._wake.set()
             return None
         if op == "settings.set":
-            changes = config.clean_settings(msg.get("changes"))
+            raw = msg.get("changes")
+            changes = config.clean_settings(raw)
+            look = raw.get("colours") if isinstance(raw, dict) else None
+            if look is not None:  # the look: in the file only, but a screen may choose it
+                try:
+                    changes["colours"] = config.check_setting("colours", look)
+                except ValueError as exc:
+                    raise LanternError(str(exc)) from None
+                self._check_choices(changes)
             if not changes:
-                raise LanternError("Nothing to change.")
-            try:
-                self._settings_seen = _stamp(config.write_settings(changes, self.home))
-            except ValueError as exc:  # settings.toml has a mistake a person must fix first
-                raise LanternError(str(exc)) from None
-            except OSError as exc:
-                log.warning("can't save the settings in %s: %s", config.settings_path(self.home), exc)
-            await self._apply_settings(changes)
+                raise LanternError(self._why_not(raw) or "Nothing to change.")
+            await self._screen_write(changes)
+            return {"settings": dict(self.settings)}
+        if op == "settings.describe":
+            return self._describe_settings()
+        if op == "settings.reset":
+            everything = msg.get("all") is True
+            keys = ([k for k in (*config.SETTINGS_DEFAULTS, *config.SCREEN_FILE) if k not in config.KEEP_ON_RESTORE]
+                    if everything else msg.get("keys"))
+            if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
+                raise LanternError("keys is a list of setting names, or all is true.")
+            for key in keys:
+                if key not in config.ALL_DEFAULTS:
+                    raise LanternError(f"There is no setting called {key}.")
+                if key not in config.SETTINGS_DEFAULTS and key not in config.SCREEN_FILE:
+                    raise LanternError(f"{key} is changed in settings.toml only (lantern config).")
+            await self._screen_write({k: None for k in keys})
+            if everything and self.desk.hermes_theme:
+                self.desk.set_theme({})
+            log.info("the screen put back %s", "every setting" if everything else ", ".join(keys))
             return {"settings": dict(self.settings)}
         if op == "setup":
             await self.configure(str(msg.get("url") or ""))

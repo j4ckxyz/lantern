@@ -272,8 +272,9 @@ Hermes can do the same for one widget (its `style`, when it sets it) or for many
 look, and the last one chosen wins: Hermes's colours (its widgets' too) stay until you choose or
 edit a look, and **Reset colours** in Settings (or Hermes's own `reset_theme`) puts the look back.
 
-**On the small display** the look gives the highlight colour. With no look (`lantern`), `accent`
-does: `amber`, `green`, `blue`, `white`, or any `#rrggbb` that reads on black. On the light
+**On the small display and the native screen** the look gives the highlight colour. With no look
+(`lantern`), `accent` does: `amber`, `green`, `blue`, `white`, or any `#rrggbb` that reads on
+black. On the light
 theme the colour is darkened until it reads there too. To see one before choosing it:
 `lantern display --demo reply --png look.png --accent "#5cc8ff"` (and `--theme light`).
 
@@ -332,7 +333,7 @@ How the desk looks.
 | `text_size` | "compact", "comfortable" or "large" | `"comfortable"` | How big the text is |
 | `theme` | "dark", "light" or "auto" | `"dark"` | Colours. auto is light from 07:00 to 19:00 |
 | `colours` (file only) | a look: "lantern", "ember", "forest", "ocean", "rose", "mono", or a file's name in themes/ | `"lantern"` | The desk's look: lantern, ember, forest, ocean, rose, mono, or the name of a file in themes/ beside this one. Hermes may put its own colours over it until it, or this, changes again |
-| `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The small display's highlight colour, when the look does not set one |
+| `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The highlight colour on the small display and the native screen, when the look does not set one |
 | `font` | a font family's name, such as "Atkinson Hyperlegible", or "" | `""` | The touch screen's typeface: a font family installed on the desk, or one in fonts/ beside this file. Empty: Lantern's own |
 | `brightness` | a number from 0.05 to 1 | `0.8` | The backlight. Not used yet |
 | `touch_keyboard` | "auto" or "always" | `"auto"` | When the touch screen offers its own keyboard. Not used yet |

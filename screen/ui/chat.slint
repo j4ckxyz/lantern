@@ -9,6 +9,7 @@ component BlockView inherits VerticalLayout {
     in property <color> color: Palette.text;
     in property <length> avail;
     callback link(string);
+    callback view-picture(string);
 
     if b.kind == "p": StyledText {
         text: b.text;
@@ -106,6 +107,12 @@ component BlockView inherits VerticalLayout {
                 opacity: b.loaded ? 1 : 0;
                 animate opacity { duration: 180ms * Motion.local; }
             }
+            // A touch shows it whole.
+            TouchArea {
+                clicked => {
+                    root.view-picture(b.source);
+                }
+            }
         }
     }
     if b.kind == "file": Rectangle {
@@ -148,6 +155,7 @@ export component Blocks inherits VerticalLayout {
     in property <color> color: Palette.text;
     in property <length> avail;
     callback link(string);
+    callback view-picture(string);
     spacing: Metrics.fs-body * 0.45;
     for b in blocks: BlockView {
         b: b;
@@ -156,6 +164,9 @@ export component Blocks inherits VerticalLayout {
         link(url) => {
             root.link(url);
         }
+        view-picture(url) => {
+            root.view-picture(url);
+        }
     }
 }
 
@@ -163,6 +174,7 @@ export component MessageView inherits VerticalLayout {
     in property <MessageData> m;
     in property <length> avail;
     callback link(string);
+    callback view-picture(string);
     padding-top: m.role == "user" ? 10px : 4px;
     padding-bottom: m.role == "user" ? 4px : 10px;
 
@@ -183,6 +195,9 @@ export component MessageView inherits VerticalLayout {
                 Blocks {
                     blocks: root.m.blocks;
                     avail: root.avail * 0.88 - 24px;
+                    view-picture(url) => {
+                        root.view-picture(url);
+                    }
                 }
             }
         }
@@ -203,6 +218,9 @@ export component MessageView inherits VerticalLayout {
             avail: root.avail;
             link(url) => {
                 root.link(url);
+            }
+            view-picture(url) => {
+                root.view-picture(url);
             }
         }
         if !m.live && m.time != "": HorizontalLayout {
@@ -241,6 +259,7 @@ export component ChatView inherits Flickable {
     in property <string> earlier-title;
     in property <string> earlier-text;
     callback link(string);
+    callback view-picture(string);
     property <bool> stick: true;
     // A page up (negative) or down, as Page Up and Page Down do: most of a screen, so a line or
     // two stays in view.
@@ -305,6 +324,9 @@ export component ChatView inherits Flickable {
             avail: Metrics.chat-width;
             link(url) => {
                 root.link(url);
+            }
+            view-picture(url) => {
+                root.view-picture(url);
             }
         }
     }
@@ -442,15 +464,19 @@ export component VoiceBar inherits Rectangle {
     }
 }
 
-// The chats to go back to (Ctrl+O), the chosen one marked. Up and Down move, Enter opens, Esc
-// closes; a touch opens one.
+// The chats to go back to (Ctrl+O), the chosen one marked, and a way back after them. Up and
+// Down (or the button's taps) move, Enter (or a hold) opens, Esc closes; a touch opens one.
 export component ChatsSheet inherits Rectangle {
     in property <[ChatRow]> rows;
     in property <int> at;
     in property <bool> loading;
+    in property <string> hint;
     callback pick(int);
     callback close();
     property <length> row-height: Metrics.fs-small * 1.4 + Metrics.fs-meta * 1.4 + 14px;
+    property <length> back-height: Metrics.fs-small * 1.45 + 12px;
+    // The list, then "Back to the chat" (at == rows.length) once it has loaded.
+    property <int> count: root.loading && root.rows.length == 0 ? 0 : root.rows.length + 1;
     background: Palette.bg;
     VerticalLayout {
         padding-left: Metrics.gutter;
@@ -466,7 +492,7 @@ export component ChatsSheet inherits Rectangle {
                 horizontal-stretch: 1;
             }
             Text {
-                text: "Esc closes";
+                text: root.hint;
                 color: Palette.text-3;
                 font-size: Metrics.fs-meta;
                 vertical-alignment: center;
@@ -480,9 +506,9 @@ export component ChatsSheet inherits Rectangle {
         list := Flickable {
             vertical-stretch: 1;
             interactive: true;
-            content-height: root.rows.length * (root.row-height + 4px);
+            content-height: root.rows.length * (root.row-height + 4px) + (root.count > 0 ? root.back-height : 0px);
             // Keep the chosen row in view.
-            content-y: min(0px, max(self.height - (root.at + 1) * (root.row-height + 4px), self.height - self.content-height));
+            content-y: min(0px, max(self.height - min((root.at + 1) * (root.row-height + 4px), self.content-height), self.height - self.content-height));
             for r[i] in root.rows: Rectangle {
                 x: 0;
                 y: i * (root.row-height + 4px);
@@ -514,6 +540,31 @@ export component ChatsSheet inherits Rectangle {
                 TouchArea {
                     clicked => {
                         root.pick(i);
+                    }
+                }
+            }
+            if root.count > 0: Rectangle {
+                x: 0;
+                y: root.rows.length * (root.row-height + 4px);
+                width: list.width;
+                height: root.back-height;
+                border-radius: 10px;
+                background: root.at == root.rows.length ? Palette.accent-soft : Palette.surface;
+                border-width: 1px;
+                border-color: root.at == root.rows.length ? Palette.accent : Palette.line;
+                Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    text: "Back to the chat";
+                    color: Palette.text-2;
+                    font-size: Metrics.fs-small;
+                    font-weight: root.at == root.rows.length ? 600 : 400;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea {
+                    clicked => {
+                        root.close();
                     }
                 }
             }

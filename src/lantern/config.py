@@ -73,7 +73,7 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # Off by default: the desk is one conversation with your agent, like talking to an assistant.
     # On, it shows profiles, side chats, New chat and compaction.
     "conversations": False,
-    "accent": "amber",  # the small display's highlight colour, when the look has none
+    "accent": "amber",  # the small display's and the native screen's highlight colour, when the look has none
     "font": "",  # the touch screen's typeface; empty: Lantern's own
     "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
     "touch_calibration": None,  # six numbers from `lantern display --calibrate`
@@ -269,7 +269,7 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "colours": ("screen", "The desk's look: lantern, ember, forest, ocean, rose, mono, or the name of a file "
                           "in themes/ beside this one. Hermes may put its own colours over it until it, or "
                           "this, changes again"),
-    "accent": ("screen", "The small display's highlight colour, when the look does not set one"),
+    "accent": ("screen", "The highlight colour on the small display and the native screen, when the look does not set one"),
     "font": ("screen", "The touch screen's typeface: a font family installed on the desk, or one in fonts/ "
                        "beside this file. Empty: Lantern's own"),
     "brightness": ("screen", "The backlight. Not used yet"),
@@ -513,6 +513,142 @@ def clean_settings(raw: Any) -> Dict[str, Any]:
             with contextlib.suppress(ValueError):
                 out[key] = check_setting(key, raw[key], clamp=True)
     return out
+
+
+# -- a settings screen ---------------------------------------------------------------------------------
+
+# In the file only, yet a screen may change it too (settings.set): it is only how the desk looks.
+SCREEN_FILE = ("colours",)
+# What restore-all on a screen leaves alone: calibrating sets it, and the touch panel needs it.
+KEEP_ON_RESTORE = ("touch_calibration",)
+
+# Each setting's name on a settings screen.
+LABELS: Dict[str, str] = {
+    "text_size": "Text size", "theme": "Theme", "colours": "Look", "accent": "Highlight colour", "font": "Typeface",
+    "brightness": "Brightness", "touch_keyboard": "On-screen keyboard", "default_profile": "Bot",
+    "new_chat_after_s": "New chat after", "conversations": "Many chats", "short_replies": "Short answers",
+    "short_reply_words": "Words in a short answer", "dim_after_s": "Rest after", "off_after_s": "Off after",
+    "lock_after_s": "Lock after", "quiet_start": "Quiet from", "quiet_end": "Quiet until",
+    "off_during_quiet": "Off all through quiet hours", "read_aloud": "Read replies aloud",
+    "speech_volume": "Reading volume", "sounds": "Thinking sounds", "sound_volume": "Sounds volume",
+    "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",
+    "stt_language": "Language you speak", "button": "The one button", "button_approval": "Button on approvals",
+    "touch_calibration": "Touch calibration", "display_fb": "Panel", "display_rotate": "Turn the picture",
+    "display_theme": "Small display's colours", "display_touch": "Touch panel", "display_keys": "Keyboards",
+    "display_keymap": "Keyboard layout", "display_backlight": "Backlight", "display_font": "Small display's lettering",
+    "hermes_tools": "Hermes's desk tools", "hermes_screenshots": "Hermes may see the screen",
+}
+_STEP_SECONDS = (0, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200)
+_STEP_NEW_CHAT = (0, 1800, 3600, 7200, 14400, 28800, 43200, 86400, WEEK_S)
+_STEP_WORDS = (0, 20, 30, 40, 55, 80, 120, 200, 400)
+_CHOICE_LABELS: Dict[str, Dict[Any, str]] = {
+    "theme": {"auto": "Auto (light by day)"},
+    "button_approval": {"hold": "Hold to answer", "tap": "A tap allows once"},
+    "touch_keyboard": {"auto": "When no keyboard is plugged in", "always": "Always"},
+    "display_theme": {"": "As the theme"},
+    "display_keys": {"": "Every one plugged in", "off": "None"},
+    "display_keymap": {"": "The Pi's own", "gb": "British (gb)", "us": "American (us)"},
+}
+_EMPTY: Dict[str, str] = {
+    "font": "Lantern's own", "display_font": "Terminus, built in", "mic": "The first USB microphone",
+    "button": "The usual ones", "stt_language": "Found by itself", "display_fb": "Found by itself",
+    "display_touch": "Found by itself", "display_backlight": "The panel's own",
+}
+
+
+def _seconds(n: float) -> str:
+    n = int(n)
+    if n <= 0:
+        return "Never"
+    for size, one, many in ((WEEK_S, "week", "weeks"), (86400, "day", "days"), (3600, "hour", "hours")):
+        if n >= size and n % size == 0:
+            return f"{n // size} {one if n == size else many}"
+    if n >= 60 and n % 60 == 0:
+        return f"{n // 60} min"
+    return f"{n} s"
+
+
+def say_value(key: str, value: Any) -> str:
+    """``value`` of ``key`` as a person reads it on a settings screen."""
+    if key in _BOOLS:
+        return "On" if value else "Off"
+    if key in _SECONDS or key == "new_chat_after_s":
+        return _seconds(value if _number(value) else 0)
+    if key in _UNIT:
+        return f"{round(float(value or 0) * 100)}%"
+    if key == "short_reply_words":
+        return "As the screen fits" if not value else f"{int(value)} words"
+    if key == "display_rotate":
+        return "Not turned" if not value else f"{int(value)} degrees"
+    if key == "touch_calibration":
+        return "Calibrated" if value else "Not calibrated"
+    if isinstance(value, list):
+        return ", ".join(str(v) for v in value) or "None"
+    named = _CHOICE_LABELS.get(key, {})
+    if value in named:
+        return named[value]
+    if value == "" and key in _EMPTY:
+        return _EMPTY[key]
+    if key in _CHOICES or key == "colours" or (key == "accent" and value in ACCENTS):
+        return str(value).capitalize()
+    return str(value)
+
+
+def describe(values: Dict[str, Any], looks: List[str], profiles: List[str],
+             fonts: Dict[str, List[str]]) -> Dict[str, Any]:
+    """Every setting, for a settings screen (docs/local-api.md, "A settings screen"): what it is,
+    what it takes, its value and default, and the choices to pick from. ``values`` are the
+    settings now (``colours`` as the look's name); the rest are what only the desk knows."""
+    out = []
+    for key, (section, about) in SETTINGS_INFO.items():
+        value, default = values.get(key, ALL_DEFAULTS[key]), ALL_DEFAULTS[key]
+        screen = (key in SETTINGS_DEFAULTS or key in SCREEN_FILE) and key not in KEEP_ON_RESTORE
+        kind, free = "fixed", False
+        options: List[Any] = []
+        if not screen:
+            pass
+        elif key in _BOOLS:
+            kind, options = "bool", [True, False]
+        elif key in _CHOICES:
+            # The safe way of answering approvals first.
+            kind, options = "choice", ["hold", "tap"] if key == "button_approval" else list(_CHOICES[key])
+        elif key in _SECONDS:
+            kind, options = "number", list(_STEP_SECONDS)
+        elif key == "new_chat_after_s":
+            kind, options = "number", list(_STEP_NEW_CHAT)
+        elif key == "short_reply_words":
+            kind, options = "number", list(_STEP_WORDS)
+        elif key in _UNIT:
+            low = _UNIT[key][0]
+            kind, options = "number", sorted({low, *(i / 10 for i in range(11) if i / 10 >= low)})
+        elif key in _TIMES:
+            kind, options = "time", [f"{h:02d}:{m:02d}" for h in range(24) for m in (0, 30)]
+        elif key == "colours":
+            kind, options = "choice", list(looks)
+        elif key == "default_profile":
+            kind, options = "choice", list(profiles) or [value]
+        elif key == "accent":
+            kind, options, free = "text", list(ACCENTS), True
+        elif key == "font":
+            kind, options, free = "text", [""] + list(fonts.get("touch_screen") or []), True
+        elif key == "display_font":
+            kind, options = "choice", [""] + list(fonts.get("small_display") or [])
+        elif key == "button":
+            kind, options, free = "text", ["", "f13", "f14", "f15", "pause", "scrolllock", "insert"], True
+        else:  # mic and anything else typed
+            kind, options, free = "text", [""], True
+        if kind == "number" and _number(value) and value not in options:
+            options = sorted(options + [value], key=float)
+        elif kind == "time" and value not in options:
+            options = sorted(options + [value])
+        elif kind != "fixed" and value not in options:
+            options = [value] + options
+        out.append({"key": key, "section": section, "label": LABELS.get(key, key), "about": about,
+                    "takes": allowed(key) or "", "kind": kind, "value": value, "shown": say_value(key, value),
+                    "default": default, "default_shown": say_value(key, default),
+                    "choices": [{"value": v, "label": say_value(key, v)} for v in options], "free": free,
+                    "screen": screen, "hermes": key in HERMES_SETTINGS})
+    return {"sections": [{"name": n, "about": a} for n, a in SECTIONS.items()], "settings": out}
 
 
 # -- settings.toml ----------------------------------------------------------------------------------

@@ -11,13 +11,14 @@ import "../fonts/Inter-Italic.ttf";
 import "../fonts/JetBrainsMonoNL-Regular.ttf";
 
 import { Palette, Metrics, Motion } from "theme.slint";
-import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow } from "types.slint";
+import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow, MenuRow, MenuOption } from "types.slint";
 import { Avatar, Ring, Thinking, More, StopIcon } from "parts.slint";
 import { ChatView, Composer, VoiceBar, ChatsSheet } from "chat.slint";
 import { PromptCard } from "prompt.slint";
 import { LockView } from "lock.slint";
+import { MenuSheet, PictureViewer } from "menu.slint";
 
-export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow }
+export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow, MenuRow, MenuOption }
 
 component AvatarWithRing inherits Rectangle {
     in property <length> size;
@@ -55,6 +56,7 @@ component MiniBar inherits Rectangle {
     in property <bool> has-avatar;
     in property <string> initial;
     callback stop();
+    callback menu();
     height: Metrics.bar;
     HorizontalLayout {
         padding-left: 6px;
@@ -133,6 +135,11 @@ component MiniBar inherits Rectangle {
         Rectangle {
             width: 36px;
             More { }
+            TouchArea {
+                clicked => {
+                    root.menu();
+                }
+            }
         }
     }
     // A tool that reports how far it has got draws a hairline along the header's foot.
@@ -160,6 +167,7 @@ component Presence inherits Rectangle {
     in property <bool> has-avatar;
     in property <string> initial;
     callback stop();
+    callback menu();
     VerticalLayout {
         padding: 16px;
         padding-top: 18px;
@@ -281,6 +289,11 @@ component Presence inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
+            TouchArea {
+                clicked => {
+                    root.menu();
+                }
+            }
         }
     }
 }
@@ -375,6 +388,35 @@ export component AppWindow inherits Window {
     in property <bool> chats-loading;
     in property <[ChatRow]> chats;
     in property <int> chats-at;
+    in property <string> chats-hint;
+    // A keyboard is plugged in (or this is a window): the message box takes the typing.
+    in property <bool> keyboard: true;
+    // The font setting's family (bind.rs finds it in fonts/ or on the system), else Inter.
+    in property <string> font-family: "Inter";
+    // The menu, with every setting (menu.slint)
+    in property <bool> menu-open;
+    in property <string> menu-title: "Menu";
+    in property <string> menu-hint;
+    in property <[MenuRow]> menu-rows;
+    in property <int> menu-at;
+    in property <bool> menu-loading;
+    in property <bool> menu-detail;
+    in property <string> detail-title;
+    in property <string> detail-about;
+    in property <string> detail-note;
+    in property <string> detail-warning;
+    in property <[MenuOption]> detail-options;
+    in property <int> detail-at;
+    in property <bool> menu-editing;
+    in-out property <string> edit-text;
+    // A picture, whole
+    in property <bool> viewer-open;
+    in property <image> viewer-image;
+    in property <length> viewer-width;
+    in property <length> viewer-height;
+    in property <bool> viewer-loaded;
+    in property <string> viewer-caption;
+    in property <string> viewer-hint;
 
     callback send(string);
     callback stop();
@@ -397,6 +439,12 @@ export component AppWindow inherits Window {
     callback key(string, bool, bool, bool, bool, bool) -> bool;
     callback pick-chat(int);
     callback close-chats();
+    callback open-menu();
+    callback menu-row(int);
+    callback menu-option(int);
+    callback edit-done(string);
+    callback view-picture(string);
+    callback close-viewer();
 
     public function focus-composer() {
         composer.focus-input();
@@ -410,7 +458,7 @@ export component AppWindow inherits Window {
 
     title: "Lantern";
     background: Palette.bg;
-    default-font-family: "Inter";
+    default-font-family: root.font-family;
 
     // The state light: drawn by Rust at the panel's own rate, dithered on 16-bit panels.
     Image {
@@ -460,6 +508,9 @@ export component AppWindow inherits Window {
                 stop => {
                     root.stop();
                 }
+                menu => {
+                    root.open-menu();
+                }
             }
             if root.wide: Rectangle {
                 width: 1px;
@@ -479,6 +530,9 @@ export component AppWindow inherits Window {
                     stop => {
                         root.stop();
                     }
+                    menu => {
+                        root.open-menu();
+                    }
                 }
                 chat := ChatView {
                     vertical-stretch: 1;
@@ -489,6 +543,9 @@ export component AppWindow inherits Window {
                     earlier-text: root.earlier-text;
                     link(url) => {
                         root.link(url);
+                    }
+                    view-picture(url) => {
+                        root.view-picture(url);
                     }
                 }
                 if root.link-text != "": HorizontalLayout {
@@ -548,11 +605,57 @@ export component AppWindow inherits Window {
             rows: root.chats;
             at: root.chats-at;
             loading: root.chats-loading;
+            hint: root.chats-hint;
             pick(i) => {
                 root.pick-chat(i);
             }
             close => {
                 root.close-chats();
+            }
+        }
+
+        // The menu and every setting, over the conversation (below the small screen's header).
+        menu := MenuSheet {
+            visible: root.menu-open;
+            x: root.wide ? Metrics.panel + 1px : 0px;
+            y: root.wide ? 0px : Metrics.bar;
+            width: root.wide ? root.width - Metrics.panel - 1px : root.width;
+            height: root.wide ? root.height : root.height - Metrics.bar;
+            title: root.menu-title;
+            hint: root.menu-hint;
+            rows: root.menu-rows;
+            at: root.menu-at;
+            loading: root.menu-loading;
+            detail: root.menu-detail;
+            detail-title: root.detail-title;
+            detail-about: root.detail-about;
+            detail-note: root.detail-note;
+            detail-warning: root.detail-warning;
+            options: root.detail-options;
+            option-at: root.detail-at;
+            editing: root.menu-editing;
+            edit-text <=> root.edit-text;
+            pick-row(i) => {
+                root.menu-row(i);
+            }
+            pick-option(i) => {
+                root.menu-option(i);
+            }
+            edit-done(t) => {
+                root.edit-done(t);
+            }
+        }
+
+        // A picture, whole, over everything but the lock screen.
+        if root.viewer-open: PictureViewer {
+            picture: root.viewer-image;
+            picture-width: root.viewer-width;
+            picture-height: root.viewer-height;
+            loaded: root.viewer-loaded;
+            caption: root.viewer-caption;
+            hint: root.viewer-hint;
+            close => {
+                root.close-viewer();
             }
         }
 
@@ -601,7 +704,9 @@ export component AppWindow inherits Window {
     // Keys go to whatever has focus, and to nothing when nothing has it, so something always has
     // it: the message box while it takes typing, otherwise the scope that hands every key to Rust.
     public function refocus() {
-        if (root.prompt.shown && !root.prompt.free-text) || root.voice-state != "" || root.chats-open || root.locked || !root.can-send {
+        if root.menu-open && root.menu-editing {
+            menu.focus-edit();
+        } else if !root.keyboard || (root.prompt.shown && !root.prompt.free-text) || root.voice-state != "" || root.chats-open || root.locked || !root.can-send || root.menu-open || root.viewer-open {
             keys.focus();
         } else {
             composer.focus-input();
@@ -614,6 +719,18 @@ export component AppWindow inherits Window {
         root.refocus();
     }
     changed chats-open => {
+        root.refocus();
+    }
+    changed menu-open => {
+        root.refocus();
+    }
+    changed menu-editing => {
+        root.refocus();
+    }
+    changed viewer-open => {
+        root.refocus();
+    }
+    changed keyboard => {
         root.refocus();
     }
     changed locked => {

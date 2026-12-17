@@ -20,9 +20,11 @@ cargo run --release -- --url 'ws://127.0.0.1:8765/ws?t=dev' --window 640x360    
 
 F8 stands in for the one button: tap to move between Deny and Allow once on an approval, hold
 to answer the one in focus. With nothing typed, Space and Enter are the button too, so holding
-Space talks; `docs/native-ui.md` section 8 lists the keys. `--help` lists the options, among
-them `--fb auto` for the panel's framebuffer, `--headless WxH` for drawing in memory, and
-`--keys-from PATH` for keys from a named pipe. `device/README.md` covers a desk.
+Space talks; Ctrl+, opens the menu and every setting. `docs/native-ui.md` section 8 lists the
+keys. `--help` lists the options, among them `--fb auto` for the panel's framebuffer,
+`--headless WxH` for drawing in memory, `--keys-from PATH` for keys from a named pipe, and
+`--button-from PATH` for a pipe read as the one button alone (to try a desk with no keyboard).
+`device/README.md` covers a desk.
 
 `make screen-shots` (with `make fake` and `make dev` stopped) runs a scripted conversation at
 320x240 and 240x320 in 16-bit colour and at 1280x720 and 720x1280 at scale 2, and writes the
@@ -47,16 +49,18 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/markdown.rs` | Hermes's Markdown into a closed set of blocks, escaped for Slint |
 | `src/media.rs` | Pictures: fetch through the service, decode with limits, scale once, dither, cache |
 | `src/bind.rs` | The model into the `.slint` properties; the screen's actions into operations |
+| `src/menu.rs` | The menu and the settings screen: its rows, a setting's page, what choosing does (from the service's `settings.describe`) |
+| `src/fonts.rs` | A family from the fonts folder (`font`), loaded into the font collection while running |
 | `src/platform.rs` | Slint's platform: event loop, frame pacing, dirty regions to memory or a framebuffer |
 | `src/light.rs`, `src/dither.rs` | The state light as a picture; ordered dither for 16-bit panels |
 | `src/button.rs`, `src/sleep.rs`, `src/backlight.rs` | The one button's rules; dim, off, lock and waking; the backlight |
-| `src/keys.rs` | What each key does where: typing, the button (Space or Enter with nothing typed), approvals, the chats sheet, shortcuts |
+| `src/keys.rs` | What each key does where: typing, the button (Space or Enter with nothing typed), approvals, the chats sheet, the menu, a picture, shortcuts |
 | `src/evdev.rs` | Keyboards and buttons from `/dev/input`, grabbed, in the gb or us layout; found again when they reconnect |
 | `src/voice.rs` | The microphone: `arecord` while the button is held, sent to the service as `voice.audio` |
 | `src/config.rs` | The few `[display]` settings read from `settings.toml` as it starts |
 | `device/` | Installing it on a desk beside the text display, switching between them, and trying it against the stand-ins (`device/README.md`) |
 | `src/shots.rs`, `shots.sh` | The screenshot tour |
-| `ui/*.slint` | The screens: header and panel, chat, approval, lock screen |
+| `ui/*.slint` | The screens: header and panel, chat, approval, lock screen, the menu and a picture seen whole |
 | `fonts/` | Inter and JetBrains Mono NL (OFL), built in |
 
 ## Licence

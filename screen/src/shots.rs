@@ -5,6 +5,7 @@
 //! It opens a new side chat first, so it never writes in a main chat (AGENTS.md, rule 6).
 
 use crate::bind::App;
+use crate::keys::Act as Key;
 use crate::platform;
 use serde_json::{json, Value};
 use slint::{Timer, TimerMode};
@@ -144,10 +145,37 @@ impl Tour {
                 700,
                 shot("media"),
             ),
+            // The picture seen whole, then the menu and one setting's page.
+            step("", |_| true, 0, |app, _| app.borrow_mut().viewer_open(None)),
+            step("a picture seen whole", |a| a.viewer_shown(), 500, shot("picture")),
             step(
                 "",
                 |_| true,
                 0,
+                |app, _| {
+                    let mut a = app.borrow_mut();
+                    a.act(Key::ViewerClose);
+                    a.act(Key::Menu);
+                },
+            ),
+            step(
+                "the menu",
+                |a| a.menu_described(),
+                300,
+                |app, tour| {
+                    if !app.borrow_mut().menu_at_setting("text_size") {
+                        tour.failed = Some("the menu has no text size".into());
+                    }
+                },
+            ),
+            step("", |_| true, 400, shot("menu")),
+            step("", |_| true, 0, |app, _| app.borrow_mut().act(Key::MenuPick)),
+            step("a setting's page", |a| a.menu_page_open(), 400, shot("setting")),
+            step("", |_| true, 0, |app, _| app.borrow_mut().act(Key::MenuClose)),
+            step(
+                "",
+                |_| true,
+                300,
                 |app, _| app.borrow_mut().fire("send", json!({"text": "The long version, please.", "length": "full"})),
             ),
             step("a long reply", |a| idle(a) && a.model.view.messages.len() >= 8, 500, shot("long")),

@@ -83,11 +83,14 @@ pub struct Outcome {
 pub struct Sleep {
     pub screen: Screen,
     last: f64,
+    /// Hermes switched the screen off (`lock` with `off`): it stays off, whatever arrives, until
+    /// a person touches it or a prompt needs them.
+    held: bool,
 }
 
 impl Sleep {
     pub fn new(now: f64) -> Self {
-        Sleep { screen: Screen::On, last: now }
+        Sleep { screen: Screen::On, last: now, held: false }
     }
 
     /// The backlight's level for the state the screen is in.
@@ -110,7 +113,14 @@ impl Sleep {
         self.last = now;
         let waking = self.screen != Screen::On;
         self.screen = Screen::On;
+        self.held = false;
         Outcome { swallow: waking, lock: false }
+    }
+
+    /// Hermes asked for the screen off: off now, and kept off until a person or a prompt.
+    pub fn hold_off(&mut self) {
+        self.screen = Screen::Off;
+        self.held = true;
     }
 
     /// Someone is using the screen while it is on (a touch that something on screen took).
@@ -126,8 +136,12 @@ impl Sleep {
         if quiet && (s.off_during_quiet || what == Wake::Attention) {
             return; // a routine at night does not light the desk up
         }
+        if self.held && what != Wake::Prompt {
+            return; // switched off by Hermes: only a question or an approval for you shows
+        }
         self.last = now;
         self.screen = Screen::On;
+        self.held = false;
     }
 
     /// Moves to the state the time calls for. `busy` is a turn, a prompt or a recording.
@@ -264,6 +278,28 @@ mod tests {
         z.input(100.0);
         z.tick(150.0, NOON, false, &s);
         assert_eq!(z.screen, Screen::On);
+    }
+
+    #[test]
+    fn switched_off_by_hermes_only_a_person_or_a_question_lights_it() {
+        let s = Settings::default();
+        let mut z = Sleep::new(0.0);
+        z.hold_off();
+        assert!(!z.drawing());
+        // Messages and work do not light it, however long they go on.
+        z.hermes(5.0, NOON, Wake::Attention, &s);
+        for t in (5..400).step_by(10) {
+            z.tick(t as f64, NOON, true, &s);
+        }
+        assert_eq!(z.screen, Screen::Off);
+        // A question for the person does, and so does a touch (which does nothing else).
+        z.hermes(401.0, NOON, Wake::Prompt, &s);
+        assert_eq!(z.screen, Screen::On);
+        z.hold_off();
+        assert!(z.input(402.0).swallow);
+        assert_eq!(z.screen, Screen::On);
+        z.hermes(403.0, NOON, Wake::Attention, &s);
+        assert_eq!(z.screen, Screen::On, "after a touch, it is an ordinary screen again");
     }
 
     #[test]
