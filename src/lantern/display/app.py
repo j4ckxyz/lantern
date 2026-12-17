@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..errors import LanternError
 from ..stt import MAX_SECONDS, BYTES_PER_SECOND, TIMEOUT_S, level
 from . import demo, fonts, keys, mic, touch
+from .canvas import png
 from .link import DEFAULT_URL_FILE, Link, screen_url
 from .model import Model
 from .outputs import Framebuffer, Output, PngFile, framebuffers, is_main, pick
@@ -104,10 +105,14 @@ class Display:
             try:
                 async with Link(self.socket_path, self.url_file) as link:
                     self.link = link
+                    await link.send("capture.able")  # Hermes may ask to see the screen, if allowed
                     async for msg in link.events():
                         if not self.model.service:
                             self.model.connected(True)
                             log.info("connected to the service")
+                        if msg.get("type") == "capture":
+                            self._spawn(self._picture(link, str(msg.get("id") or "")))
+                            continue
                         if self.model.apply(msg):
                             self.wake.set()
             except asyncio.CancelledError:
@@ -123,6 +128,31 @@ class Display:
                 self.capture.set("cancelled")
             self.wake.set()
             await asyncio.sleep(2)
+
+    def refusal(self) -> str:
+        """Why Hermes may not see the screen as it is now, or "". The service has checked its own
+        side (the setting, the lock screen, setup); this is what only the display knows."""
+        model, mode = self.model, self.painter.mode
+        if mode in ("rest", "off"):
+            return "The screen is resting, so it shows nothing to Hermes."
+        if mode != "chat" or model.state != "ready" or model.pairing:
+            return "The desk is being set up, so it shows nothing to Hermes."
+        if model.draft:
+            return "Someone is typing on the desk."
+        if model.voice or self.capture is not None:
+            return "Someone is talking to the desk."
+        return ""
+
+    async def _picture(self, link: Link, picture_id: str) -> None:
+        """Answer the service's ``capture``: a PNG of the frame on the panel, or why not."""
+        self.draw()  # the screen as it is at this moment, resting or dark if it should be
+        why = self.refusal()
+        if why:
+            await link.send("capture.done", id=picture_id, error=why)
+            return
+        painter = self.painter
+        data = png(painter.frame(0), painter.width, painter.height, painter.canvas.fmt)
+        await link.send("capture.done", id=picture_id, png=base64.b64encode(data).decode("ascii"))
 
     def _spawn(self, coro: Any) -> None:
         task = asyncio.ensure_future(coro)

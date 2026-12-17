@@ -606,6 +606,11 @@ Hermes can reach your email, so voice is built to add as little as possible:
 - **OpenRouter** is asked not to send it to providers that keep or train on data
   (`data_collection: "deny"`). The request goes from the service straight to OpenRouter over
   HTTPS; the address cannot be changed from the local API.
+- **Hermes seeing the screen.** Off unless you set `hermes_screenshots = true` in settings.toml.
+  Then Hermes's `look_at_screen` gets a PNG of what the panel shows, except while it rests or is
+  dark, while you type or record, and while the desk is being set up; the screen says "Hermes
+  looked at the screen." each time
+  ([configuration.md](configuration.md#letting-hermes-see-the-screen)).
 - **The lock.** Lantern has no lock yet. The one planned (a PIN on Settings) leaves chat open,
   and voice only sends chat messages, so it would not get round it; if a lock that closes chat is
   ever added, voice must stop with it ([PLAN.md](../PLAN.md#12-the-small-display)).

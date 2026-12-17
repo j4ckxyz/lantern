@@ -101,8 +101,9 @@ or your own https address behind a reverse proxy. You also need:
 
 For Hermes to fill in the lock screen it has to reach the desk (port 8771): over Tailscale, or on
 your home network. What it can do there is limited to widgets, colours and short notices on the
-screen; it cannot read anything from the desk. Turn it off in Settings and the desk takes itself
-out of Hermes.
+screen; it cannot read anything from the desk, unless you let it see a picture of the screen
+(`hermes_screenshots`, off unless you turn it on in the file, and never of the lock screen). Turn
+it off in Settings and the desk takes itself out of Hermes.
 
 Without Tailscale, install with `--no-tailscale`. The desk warns you if an address would send
 your password across the internet unencrypted.

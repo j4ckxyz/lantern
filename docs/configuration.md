@@ -19,6 +19,7 @@ should read [The settings file](#the-settings-file) and then
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
 | Lining the small display's touch up with its picture | `lantern display --calibrate` |
+| Whether Hermes may see the screen | `hermes_screenshots = true` in the file ([off unless you turn it on](#letting-hermes-see-the-screen)) |
 | Which screen, the boot overlays, Tailscale, SSH | the installer's [options](#install-options) |
 
 To see how things stand: `lantern status` (the connection and the open chat), `lantern config`
@@ -90,7 +91,8 @@ replaces the shipped ocean); `lantern config looks` says which is which.
 `lantern config` or an editor. Hermes reaches the desk only through its tools, which set colours,
 lock-screen widgets and short notices, each checked; they cannot change a setting (when the lock
 screen comes on, whether Hermes may use the desk, who the desk talks to), read the chats or reach
-a secret. Nothing in `/etc/lantern` is secret, so a key pasted there by mistake is refused and
+a secret. The one thing they can read is a picture of the screen, and only once you
+[turn that on](#letting-hermes-see-the-screen) in the file. Nothing in `/etc/lantern` is secret, so a key pasted there by mistake is refused and
 `lantern config check` says so; the sign-in and the OpenRouter key are only ever in
 `/var/lib/lantern`, which only the service's account can read.
 
@@ -369,6 +371,30 @@ What the desk offers Hermes.
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
 | `hermes_tools` | true or false | `true` | Offer the desk to Hermes as an MCP server, so Hermes can set the lock screen's widgets and the desk's colours |
+| `hermes_screenshots` (file only) | true or false | `false` | Let Hermes see a picture of the screen when it asks (look_at_screen). Never of the lock screen, while the desk is set up, resting or off, or while you type; the screen says so each time. Only this file can turn it on |
+
+### Letting Hermes see the screen
+
+With `hermes_screenshots = true` in the file, Hermes's `look_at_screen` tool gets a picture (PNG)
+of what the screen shows, so it can check how a look or a reply comes out. It is off unless you
+turn it on, and only the file can: not the screen's Settings, and nothing Hermes can reach.
+
+Even when it is on, the desk says no:
+
+- on the lock screen, which is yours, not Hermes's;
+- while the desk is being set up, or shows a pairing code;
+- while the screen is resting or dark (nobody is looking, so there is nothing to check);
+- while something is typed and not sent, or a voice message is being recorded;
+- more than once every 10 seconds.
+
+Each picture puts "Hermes looked at the screen." on the screen for a few seconds and a line in the
+service's log (`journalctl -u lantern`). The desk never writes it to disk. Where it goes after
+that is up to Hermes: its MCP client keeps the picture in its image cache
+(`~/.hermes/cache/images/` on the Hermes machine, cleared after a day), and the model sees it
+through its vision tool, which sends it to whichever vision model Hermes is set up with. Anything
+on the screen at that moment is in it, so leave this off if the desk shows things you would not
+paste into a chat with Hermes. Only the small display can take a picture of itself for now; with
+the touch screen, Hermes is told that no screen here can.
 
 ## The desk's own configuration
 

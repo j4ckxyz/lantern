@@ -72,6 +72,17 @@ Asked for on 19 November 2026, after the first build:
   `lock_after_s` without use. Hermes must be able to reach the desk (Tailscale or the home
   network); the owner can turn all of it off in Settings, which removes the desk from Hermes.
 
+- **Hermes looking at the screen** (17 December 2026). `look_at_screen` gives Hermes a PNG of the
+  screen, so it can check how a look or a widget comes out. It reads something from the desk, so
+  it is off unless the owner sets `hermes_screenshots = true` in settings.toml: a file-only
+  setting, so neither a screen's Settings nor any tool can turn it on. The service refuses on the
+  lock screen, while setting up or pairing, and more than once every 10 s; the screen that draws
+  the picture refuses too while resting, dark, half typed or recording. Every picture shows a
+  notice and leaves a log line, and none is written to disk. The picture comes from a client that
+  says `capture.able`; only the small display does, as it already holds its frame. The touch
+  screen would need Chromium to draw itself (DevTools, or drawing the page again into a canvas),
+  which is left for later.
+
 - **Short answers on the desk, more when asked** (19 November 2026). Each message typed on the
   desk ends with a short note in brackets asking for a few short lines, key point first; the desk
   hides the note when it shows its own messages. It is per message, not per chat, because the

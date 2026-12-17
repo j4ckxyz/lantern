@@ -154,7 +154,7 @@ _CHOICES = {
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
 }
-_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies")
+_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots")
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
@@ -193,6 +193,9 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "display_font": "",
     # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
     "colours": "lantern",
+    # Hermes may ask for a picture of the screen (its look_at_screen tool). Off unless the person
+    # turns it on here: no screen, and nothing Hermes can reach, can change it.
+    "hermes_screenshots": False,
 }
 ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
 # Each display_* setting, and the variable in /etc/default/lantern-display it stands for.
@@ -271,6 +274,9 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                 "PSF console fonts. Empty: Terminus, built in"),
     "hermes_tools": ("hermes", "Offer the desk to Hermes as an MCP server, so Hermes can set the lock "
                                "screen's widgets and the desk's colours"),
+    "hermes_screenshots": ("hermes", "Let Hermes see a picture of the screen when it asks (look_at_screen). "
+                                     "Never of the lock screen, while the desk is set up, resting or off, or while "
+                                     "you type; the screen says so each time. Only this file can turn it on"),
 }
 
 
