@@ -335,6 +335,28 @@ for (const theme of ['dark', 'light'] as const) {
   })
 }
 
+test('a fresh chat: back to the earlier one, a new one by hand, and the first message starts it', async ({ page }) => {
+  await openApp(page, { mock: 'fresh' })
+  await expect(page.locator('.who-title')).toHaveText('New chat')
+  await page.getByRole('button', { name: /Back to the earlier chat/ }).click()
+  await expect(page.getByText('You have three things today')).toBeVisible()
+  await expect(page.locator('.who-title')).toHaveCount(0) // simply the main chat again
+
+  await page.keyboard.press('Control+n') // without side chats: the main chat's next one
+  const back = page.getByRole('button', { name: /Back to the earlier chat/ })
+  await expect(back).toContainText('You have three things today')
+  await say(page, 'hello there')
+  await expect(back).toHaveCount(0)
+  await expect(page.locator('.who-title')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('button', { name: 'Earlier chats' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Earlier chats' })
+  await expect(sheet.getByText('Yesterday, 18:00')).toBeVisible()
+  await sheet.getByText('What time is the recycling').click()
+  await expect(page.locator('.who-title')).toHaveText('Earlier chat')
+})
+
 test('slash commands: the palette offers them, Enter runs one, and options can be picked', async ({ page }) => {
   await openChat(page)
   const box = page.locator('textarea')

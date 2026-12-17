@@ -23,7 +23,8 @@ export async function pinDate(page: Page): Promise<void> {
 }
 
 export interface OpenOptions {
-  mock?: 'setup' | 'signin' | 'offline' | 'connecting' | 'empty'
+  /** fresh: a new chat after a quiet spell, with the earlier one to go back to. */
+  mock?: 'setup' | 'signin' | 'offline' | 'connecting' | 'empty' | 'fresh'
   theme?: 'dark' | 'light'
   size?: 'compact' | 'comfortable' | 'large'
   /** Profiles, side chats and New chat on screen (the desk's simple mode hides them). */

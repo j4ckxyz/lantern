@@ -11,6 +11,7 @@ should read [The settings file](#the-settings-file) and then
 |---|---|
 | Anything in [every setting](#every-setting): text size, theme, sleep, quiet hours, the bot, the button, voice, the small display's panel | Edit `/etc/lantern/settings.toml`, or `lantern config set KEY=VALUE` |
 | Which bot (Hermes profile) the desk talks to | `lantern bot NAME` (`lantern bot` lists them) |
+| How long before the desk starts a new chat by itself | `lantern config set new_chat_after_s=14400` (seconds; 0 never) |
 | The Hermes address, and the desk's name | `lantern setup <address> [--name Desk]` |
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
@@ -102,6 +103,26 @@ Hermes does not have is refused while the desk is connected; if Hermes later los
 talks to Hermes's own default. Hermes's subagents (the helpers it starts for one task) cannot be
 chosen: they are not bots.
 
+## New chats and earlier ones
+
+After a quiet spell, 4 hours unless `new_chat_after_s` says otherwise, the desk shows a fresh chat
+instead of the old one. A morning, an afternoon and an evening each start afresh, and Hermes is
+not handed a day's worth of old conversation with every message. Waiting changes nothing in Hermes:
+the new chat is made by the first message you send, as the bot's new main chat (as Hermes's own
+apps do after a long break), and from then the phone and computer see it too. If the phone carries
+on with the old chat first, the desk follows it back there.
+
+Nothing is lost. The earlier chat is a step away:
+
+| Screen | Back to the earlier chat | Every earlier chat |
+|---|---|---|
+| Touch screen | **Earlier chat** on the empty chat | Menu, then **Earlier chats** (or **Conversations**, with side chats on) |
+| Small display, keyboard | `Ctrl`+`O`, or `←` on the empty chat | `Ctrl`+`O`, then `↑` `↓` and `Enter` |
+| Small display, one button | A tap on the empty chat | |
+
+Start a new chat yourself with **New chat** in the menu, `Ctrl`+`N`, or `/new`. A setting of `0`
+keeps one chat going for ever, as before.
+
 ## Every setting
 
 The ones marked "file only" are not settings any screen can change: no screen can move your voice
@@ -127,6 +148,7 @@ Who the desk talks to, and its chats.
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
 | `default_profile` | a bot's name (lantern bot lists them) | `"default"` | The bot (a Hermes profile) the desk talks to |
+| `new_chat_after_s` | seconds, from 0 (never) to 604800 (a week) | `14400` | Seconds with nothing new in the open chat before the desk shows a fresh one (the first message makes it, and the earlier chat is a key or tap away). 14400 is 4 hours. 0: never ([more](#new-chats-and-earlier-ones)) |
 | `conversations` | true or false | `false` | On, the touch screen also shows the other bots, side chats, New chat and compaction. Off, the desk is one conversation with the default bot |
 | `short_replies` | true or false | `true` | Ask Hermes for short but complete answers to what is sent from the desk. The chat itself, shared with the phone and computer, is not changed |
 
@@ -292,6 +314,8 @@ command printed, and ask rather than guess.
    [README](../README.md#set-it-up)).
 2. **Ask what they want**, offering the current value as the default. The usual questions:
    - Which bot should the desk talk to? (`lantern bot` lists them.)
+   - After how long a quiet spell should it start a new chat (`new_chat_after_s`, 4 hours now),
+     or never?
    - How big should the text be, and dark, light or following the time of day?
    - (Small display) Which highlight colour? How long before it rests on the clock, and before
      it switches off? When are their quiet hours? Is there a key they want as the one button?

@@ -297,11 +297,13 @@ class Display:
         prompt = str(asked.get("id") or "")
         question = asked.get("kind") == "clarify"
         typing = (model.keyboard and painter.mode == "chat" and not voice and self.link is not None
-                  and model.state == "ready" and (not asked or question))
+                  and model.state == "ready" and (not asked or question) and model.chats is None)
         choices = len(asked.get("choices") or []) if question else 0
+        listing = len(model.chats) if model.chats is not None and painter.mode == "chat" else -1
+        fresh = model.going_back and not asked and model.state == "ready" and self.link is not None
         return touch.Screen(painter.mode, dict(painter.buttons), painter.armed_at, painter.buttons_armed_at,
                             voice, can_talk, painter.focus, page, pages, prompt, typing, model.draft, choices,
-                            model.turn is not None, tap_allows(model))
+                            model.turn is not None, tap_allows(model), fresh, listing)
 
     def act(self, actions: List[touch.Action], now: float) -> None:
         for action in actions:
@@ -370,7 +372,69 @@ class Display:
                 self.capture.set("dropped")
             elif name == "cancel":
                 self._cancel()
+            elif name in ("chats", "chats.move", "chats.open", "chats.close", "new", "earlier"):
+                self._chats(action, now)
         if actions:
+            self.wake.set()
+
+    def _chats(self, action: touch.Action, now: float) -> None:
+        """The list of chats (Ctrl+O), a new chat (Ctrl+N), and back from a fresh chat to the
+        earlier one."""
+        model, link, name = self.model, self.link, action[0]
+        model.activity_at = now
+        if name == "chats.move" and model.chats:
+            model.chat_at = min(max(model.chat_at + int(action[1]), 0), len(model.chats) - 1)
+        elif name == "chats.close":
+            model.chats, model.chats_loading = None, False
+        elif link is None:
+            return
+        elif name == "chats":
+            model.chats, model.chats_loading, model.chat_at = [], True, 0
+            self._spawn(self._load_chats())
+        elif name == "chats.open" and model.chats:
+            row = model.chats[min(model.chat_at, len(model.chats) - 1)]
+            model.chats, model.chats_loading = None, False
+            log.info("opening an earlier chat from the list")
+            self._spawn(self._open(session_id=None if row.get("is_main") else str(row.get("id") or "")))
+        elif name == "new":
+            log.info("a new chat from the keyboard")
+            self._spawn(self._open(new=True))
+        elif name == "earlier" and model.earlier:
+            log.info("back to the earlier chat")
+            self._spawn(self._open(session_id=str(model.earlier.get("session_id") or "")))
+
+    async def _load_chats(self) -> None:
+        model, link = self.model, self.link
+        try:
+            if link is None:
+                raise LanternError("Not connected to Lantern.")
+            found = await link.request("sessions.list", profile=model.profile, main=True, limit=20)
+        except (LanternError, asyncio.TimeoutError) as exc:
+            if model.chats is not None:
+                model.chats, model.chats_loading = None, False
+                model.notice = (str(exc) or "The chats could not be listed.", "error", time.monotonic() + 10)
+            self.wake.set()
+            return
+        if model.chats is None:
+            return  # closed while it loaded
+        rows = [r for r in found.get("sessions") or [] if isinstance(r, dict) and r.get("id")]
+        model.chats, model.chats_loading = rows, False
+        here = [n for n, r in enumerate(rows) if r.get("id") == model.session_id]
+        model.chat_at = here[0] if here else 0
+        self.wake.set()
+
+    async def _open(self, session_id: Optional[str] = None, new: bool = False) -> None:
+        link = self.link
+        try:
+            if link is None:
+                raise LanternError("Not connected to Lantern.")
+            if new:
+                await link.request("chat.new", main=True, timeout=60)
+            else:
+                await link.request("chat.open", profile=self.model.profile, timeout=60,
+                                   **({"session_id": session_id} if session_id else {}))
+        except (LanternError, asyncio.TimeoutError) as exc:
+            self.model.notice = (str(exc) or "That chat could not be opened.", "error", time.monotonic() + 10)
             self.wake.set()
 
     async def _submit(self, text: str, choice: str = "", prompt: str = "") -> None:

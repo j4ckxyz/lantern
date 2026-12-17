@@ -1,10 +1,10 @@
 import { Fragment } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { dayKey, dayLabel } from '../format'
-import { Down } from '../icons'
+import { ago, dayKey, dayLabel } from '../format'
+import { Down, History } from '../icons'
 import { prependMessages, type AppState } from '../protocol/state'
 import type { Message } from '../protocol/types'
-import { client, run } from '../ui'
+import { client, overlays, run } from '../ui'
 import { Avatar } from './Avatar'
 import { LiveReply } from './Live'
 import { AgentMessage, UserMessage } from './MessageItem'
@@ -127,12 +127,34 @@ export function ChatView({ s }: { s: AppState }) {
           {!messages.length && !s.turn ? (
             <div class="welcome">
               {profile ? <Avatar profile={profile} size={72} /> : null}
-              <h2>{view?.kind === 'session' ? 'New chat' : profile?.display_name || 'Hermes'}</h2>
+              <h2>{view?.kind === 'session' || view?.fresh ? 'New chat' : profile?.display_name || 'Hermes'}</h2>
               <p>
-                {view?.kind === 'session'
-                  ? 'A fresh conversation. Your main chat is still there in Conversations.'
-                  : 'Ask anything. This chat is the same one you see on your phone and computer.'}
+                {view?.fresh
+                  ? 'A fresh start. Your first message begins it, here and on your phone and computer.'
+                  : view?.kind === 'session'
+                    ? 'A fresh conversation. Your main chat is still there in Conversations.'
+                    : 'Ask anything. This chat is the same one you see on your phone and computer.'}
               </p>
+              {view?.fresh && view.earlier ? (
+                <button
+                  class="earlier"
+                  onClick={() => void run('chat.open', { profile: view.profile, session_id: view.earlier!.session_id })}
+                  aria-label={`Back to the earlier chat${view.earlier.preview ? `: ${view.earlier.preview}` : ''}`}
+                >
+                  <History size={18} />
+                  <span class="e-text">
+                    <span class="e-head">
+                      Earlier chat{view.earlier.last_active ? <span class="e-ago">{ago(view.earlier.last_active)}</span> : null}
+                    </span>
+                    {view.earlier.preview ? <span class="e-preview">{view.earlier.preview}</span> : null}
+                  </span>
+                </button>
+              ) : null}
+              {view?.fresh ? (
+                <button class="e-all" onClick={() => overlays.open({ kind: 'earlier' })}>
+                  All earlier chats
+                </button>
+              ) : null}
             </div>
           ) : null}
           {messages.map((m) => {

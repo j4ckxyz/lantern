@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { ago, domain, sourceLabel } from '../format'
-import { Back, ChevronRight, Chats, Close, Compact, Compose, Copy, Edit, Expand, Keyboard, Lock, Reply, Search, Settings as SettingsIcon, Speaker } from '../icons'
+import { ago, domain, sourceLabel, when } from '../format'
+import { Back, ChevronRight, Chats, Close, Compact, Compose, Copy, Edit, Expand, History, Keyboard, Lock, Reply, Search, Settings as SettingsIcon, Speaker } from '../icons'
 import { plainText } from '../markdown'
 import { REACTIONS } from '../press'
 import { composerApi } from './Composer'
@@ -141,12 +141,75 @@ function SessionsView({ s, profile, onBack }: { s: AppState; profile: Profile; o
   )
 }
 
+/** The main chats of the open profile: the one it has now, then earlier ones a quiet spell (or New
+ * chat) set aside. How a desk without side chats goes back to an earlier conversation. */
+export function EarlierSheet({ s }: { s: AppState }) {
+  const profile = s.view?.profile || s.settings.default_profile || 'default'
+  const [rows, setRows] = useState<Session[] | null>(null)
+
+  useEffect(() => {
+    let live = true
+    client()
+      .request<{ sessions: Session[] }>('sessions.list', { profile, main: true, limit: 30 })
+      .then((r) => live && setRows(r.sessions), () => live && setRows([]))
+    return () => {
+      live = false
+    }
+  }, [profile])
+
+  return (
+    <Sheet tall label="Earlier chats">
+      <Head title="Earlier chats" />
+      <div class="sheet-body">
+        <button
+          class="menu-item"
+          disabled={s.link !== 'ready' || !!s.view?.fresh}
+          onClick={async () => {
+            overlays.closeAll()
+            await run('chat.new', { main: true })
+          }}
+        >
+          <Compose /> New chat
+        </button>
+        <div class="list">
+          {(rows || []).map((r) => (
+            <button key={r.id} class="list-item" onClick={() => void open({ profile, session_id: r.is_main ? undefined : r.id })}>
+              <span class="list-text">
+                <span class="list-title">
+                  <span>{when(r.last_active) || 'Not used yet'}</span>
+                  {s.view?.session_id === r.id ? <span class="badge accent">Open</span> : null}
+                </span>
+                <span class="list-sub">{r.preview || 'Nothing said yet'}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        {rows && !rows.length ? <div class="empty">No earlier chats yet.</div> : null}
+        {!rows ? <div class="empty">Loading</div> : null}
+      </div>
+    </Sheet>
+  )
+}
+
 export function MenuSheet({ s }: { s: AppState }) {
   const ready = s.link === 'ready'
   const full = s.settings.conversations
   return (
     <Sheet label="Menu">
       <div class="sheet-body">
+        {!full ? (
+          <>
+            <button class="menu-item" disabled={!ready || !!s.view?.fresh} onClick={async () => {
+              overlays.closeAll()
+              await run('chat.new', { main: true })
+            }}>
+              <Compose /> New chat
+            </button>
+            <button class="menu-item" onClick={() => overlays.open({ kind: 'earlier' })}>
+              <History /> Earlier chats
+            </button>
+          </>
+        ) : null}
         {full ? (
           <>
             <button class="menu-item" disabled={!ready} onClick={async () => {
@@ -233,7 +296,8 @@ const KEYS: KeyRow[] = [
   { keys: <>{combo('Ctrl', '↑')} {combo('Ctrl', '↓')}</>, what: 'Previous or next message' },
   { keys: combo('Ctrl', 'End'), what: 'Jump to the latest' },
   { keys: combo('Tab'), what: 'Move between buttons' },
-  { keys: combo('Ctrl', 'N'), what: 'New chat', full: true },
+  { keys: combo('Ctrl', 'N'), what: 'New chat' },
+  { keys: combo('Ctrl', 'O'), what: 'Earlier chats' },
   { keys: combo('Ctrl', 'K'), what: 'Profiles and conversations', full: true },
   { keys: combo('Ctrl', ','), what: 'Settings' },
   { keys: combo('?'), what: 'This list' },

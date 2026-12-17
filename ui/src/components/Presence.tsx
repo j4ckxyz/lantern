@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { Check, Chevron, Compose, Cross, More, Spinner, Stop } from '../icons'
 import type { AppState } from '../protocol/state'
-import type { Tool } from '../protocol/types'
+import type { Tool, View } from '../protocol/types'
 import { client, overlays, run } from '../ui'
 import { Avatar } from './Avatar'
 import { Thinking } from './Live'
@@ -32,11 +32,24 @@ function mood(s: AppState): Mood {
   return 'idle'
 }
 
+/** The open chat's name for a header. */
+export function chatTitle(view: View | null): string {
+  if (!view) return ''
+  if (view.fresh) return 'New chat'
+  return view.kind === 'main' ? 'Main chat' : view.title || 'New chat'
+}
+
+/** Whether a header names the chat: always with side chats on, and otherwise only when it is not
+ * simply the main chat (a new one, or an earlier one opened to read). */
+export function namesChat(s: AppState): boolean {
+  return !!s.settings.conversations || !!s.view?.fresh || s.view?.kind === 'session'
+}
+
 export function Presence({ s }: { s: AppState }) {
   const view = s.view
   const profile = s.profiles.find((p) => p.name === view?.profile) || s.profiles.find((p) => p.is_default)
   const name = profile?.display_name || profile?.name || 'Hermes'
-  const title = view ? (view.kind === 'main' ? 'Main chat' : view.title || 'New chat') : ''
+  const title = chatTitle(view)
   const m = mood(s)
   const ready = s.link === 'ready'
   const full = s.settings.conversations
@@ -48,7 +61,7 @@ export function Presence({ s }: { s: AppState }) {
           <span>{name}</span>
           {full ? <Chevron size={15} /> : null}
         </span>
-        {title && full ? <span class="p-title">{title}</span> : null}
+        {title && namesChat(s) ? <span class="p-title">{title}</span> : null}
       </span>
     </>
   )
@@ -97,17 +110,18 @@ export function MiniBar({ s }: { s: AppState }) {
   const view = s.view
   const profile = s.profiles.find((p) => p.name === view?.profile) || s.profiles.find((p) => p.is_default)
   const name = profile?.display_name || profile?.name || 'Hermes'
-  const title = view ? (view.kind === 'main' ? 'Main chat' : view.title || 'New chat') : ''
+  const title = chatTitle(view)
   const m = mood(s)
   const full = s.settings.conversations
+  const named = namesChat(s)
   const now = useNow(15_000)
   const turn = m === 'away' ? null : s.turn
   const running = turn ? turn.tools.filter((t) => t.state === 'running') : []
   const tool = running[running.length - 1]
   const line1 = turn ? (s.prompt ? 'Waiting for you' : turn.status || (tool ? 'Working' : turn.text ? 'Writing' : 'Thinking')) : name
-  const line2 = turn ? (tool && !s.prompt ? toolLabel(tool) : '') : full ? title : ''
+  const line2 = turn ? (tool && !s.prompt ? toolLabel(tool) : '') : named ? title : ''
   const progress = tool?.progress != null ? Math.round(tool.progress * 100) : null
-  const label = turn ? `${line1}${line2 ? `: ${line2}` : ''}` : `${name}${full && title ? `, ${title}` : ''}`
+  const label = turn ? `${line1}${line2 ? `: ${line2}` : ''}` : `${name}${named && title ? `, ${title}` : ''}`
   const who = (
     <>
       <span class="mb-avatar">{profile ? <Avatar profile={profile} size={26} /> : null}</span>

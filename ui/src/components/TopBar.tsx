@@ -2,12 +2,13 @@ import { Chevron, Compose, More } from '../icons'
 import type { AppState } from '../protocol/state'
 import { overlays, run } from '../ui'
 import { Avatar } from './Avatar'
+import { chatTitle, namesChat } from './Presence'
 
 export function TopBar({ s }: { s: AppState }) {
   const view = s.view
   const profile = s.profiles.find((p) => p.name === view?.profile) || s.profiles.find((p) => p.is_default)
   const name = profile?.display_name || profile?.name || 'Hermes'
-  const title = view ? (view.kind === 'main' ? 'Main chat' : view.title || 'New chat') : ''
+  const title = chatTitle(view)
   const ready = s.link === 'ready'
   const full = s.settings.conversations
   const who = (
@@ -18,7 +19,7 @@ export function TopBar({ s }: { s: AppState }) {
           <span>{name}</span>
           {full ? <Chevron size={16} /> : null}
         </span>
-        {title && full ? <span class="who-title">{title}</span> : null}
+        {title && namesChat(s) ? <span class="who-title">{title}</span> : null}
       </span>
     </>
   )

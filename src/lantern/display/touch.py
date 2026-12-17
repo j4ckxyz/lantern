@@ -257,6 +257,8 @@ class Screen(NamedTuple):
     choices: int = 0  # a question's numbered choices, which a digit picks
     turn: bool = False  # Hermes is answering (Esc stops it)
     tap_allows: bool = False  # the button_approval setting: a tap of the button allows once
+    fresh: bool = False  # a fresh chat with nothing in it, and an earlier one a tap away
+    chats: int = -1  # the list of chats is on screen, with this many rows (-1: it is not)
 
 
 def _inside(rect: Rect, x: float, y: float) -> bool:
@@ -276,7 +278,8 @@ class Gestures:
     - ``("record",)`` as a finger lands where a hold could talk, then ``("hold",)`` once it has
       stayed for :data:`HOLD_S`, and ``("send",)`` when it lifts. A tap or a swipe ends in
       ``("drop",)``, and its audio never leaves the display;
-    - ``("cancel",)``: a recording slid away from, or a tap while one is being transcribed.
+    - ``("cancel",)``: a recording slid away from, or a tap while one is being transcribed;
+    - ``("earlier",)``: a tap on a fresh chat, which goes back to the one before it.
     """
 
     def __init__(self, width: int, height: int):
@@ -305,6 +308,7 @@ class Gestures:
             touch["kind"] = "tap"
             return []
         touch["kind"] = "chat"
+        touch["fresh"] = screen.fresh
         actions: List[Action] = [("pause",)]
         if screen.can_talk:
             touch["recording"] = True
@@ -346,7 +350,7 @@ class Gestures:
             return [("send",)]
         out: List[Action] = [("drop",)] if touch["recording"] else []
         if kind == "chat":
-            return out + [("page", 1 if x >= self.width / 2 else -1)]
+            return out + ([("earlier",)] if touch.get("fresh") else [("page", 1 if x >= self.width / 2 else -1)])
         if kind == "swipe":
             return out + [("page", 1 if x < touch["x"] else -1)]
         if kind == "tap" and max(abs(x - touch["x"]), abs(y - touch["y"])) <= self.width * SWIPE:

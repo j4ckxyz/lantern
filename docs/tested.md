@@ -384,6 +384,37 @@ Linux (x86_64), Python 3.12, against the stand-in Hermes. Not run on a Pi or und
   `display_rotate` in the file. None of this was tried under systemd.
 - The Python suite (238), Vitest (31) and Playwright (154) pass.
 
+## A new chat after a quiet spell, on a development machine (17 December 2026, last)
+
+Linux (x86_64), Python 3.12, against the stand-in Hermes. Not run against a real Hermes, or on the
+Pi.
+
+- **The service**: a desk that connects after 5 quiet hours shows a fresh chat at once, in its
+  first `hello`, with the earlier one (`earlier`, its last words as plain text) and nothing made in
+  Hermes; the first message then makes a hidden "Bot Chat" (`session.create`), the `view` comes
+  before the `message`, and the turn runs in the new chat, which the stand-in then names the main
+  chat. Going back before writing makes nothing; the phone carrying on with the main chat brings
+  the desk back to it; a reconnect keeps the fresh chat; a waiting prompt holds it off;
+  `new_chat_after_s` at 0 never starts one, and a changed value applies within the 30 s it looks.
+  `chat.new` with `main`, `/new` without side chats, and a command as the first message work.
+  `sessions.list` with `main` lists both main chats, the earlier one titled "Earlier chat", and
+  the usual list calls only the current one the main chat.
+- **The touch screen**, against its mock: the fresh chat with its way back in landscape,
+  portrait and the small layout (320x240 and 240x320, large text too), both themes; the Earlier
+  chats sheet (Ctrl+O, and the menu); New chat (Ctrl+N) without side chats; the header naming a
+  new or earlier chat. Looked at by eye. The flow test goes back, starts one by hand, sends, and
+  opens an earlier chat from the sheet.
+- **The small display**: the fresh chat with a keyboard and with the one button, and the list of
+  chats, at 320x240 and 240x320 in dark, light and mono, looked at by eye; no text cut off at any
+  size, theme or text size. End to end through a pipe, against the service and the stand-in
+  Hermes: ← back to the earlier chat, Ctrl+N for a new one, Ctrl+O and Esc, a typed first message
+  making the new chat, and the list opening the earlier one with ↓ and Enter. A tap of the one
+  button (and of the screen) going back is covered by unit tests only.
+- **Not tried against a real Hermes:** that its `profiles.list` then gives the new "Bot Chat" as
+  the profile's main chat (Hermes Desktop's "New session" after a long break relies on the same,
+  and the stand-in does it), and so that the phone's app follows it.
+- The Python suite (248), Vitest (31) and Playwright (167) pass.
+
 ## Not run yet
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk

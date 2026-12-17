@@ -62,6 +62,18 @@ export interface View {
   title: string
   messages: Message[]
   has_more: boolean
+  /** A new main chat after a quiet spell (or New chat): made in Hermes by the first message. */
+  fresh?: boolean
+  /** The chat that was open before a fresh one, to go back to. */
+  earlier?: Earlier
+}
+
+export interface Earlier {
+  session_id: string
+  kind: 'main' | 'session'
+  title: string
+  preview: string
+  last_active: number | null
 }
 
 export interface Tool {
@@ -129,6 +141,8 @@ export interface Settings {
   quiet_end: string
   touch_keyboard: 'auto' | 'always'
   default_profile: string
+  /** Seconds of quiet before the desk shows a fresh chat; 0 never. */
+  new_chat_after_s: number
   conversations: boolean
   /** The highlight colour. The small display uses it; this screen does not yet. */
   accent: 'amber' | 'green' | 'blue' | 'white'
@@ -198,6 +212,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quiet_end: '07:00',
   touch_keyboard: 'auto',
   default_profile: 'default',
+  new_chat_after_s: 14400,
   conversations: false,
   accent: 'amber',
   mic: '',

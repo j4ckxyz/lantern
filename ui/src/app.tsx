@@ -5,7 +5,7 @@ import { Composer, composerHandle } from './components/Composer'
 import { SetupScreen, SigninScreen, Splash } from './components/Gate'
 import { ImageViewer } from './components/ImageViewer'
 import { PromptCard } from './components/PromptCard'
-import { MenuSheet, MessageMenu, ProfilesSheet, QrSheet, SettingsSheet, ShortcutsSheet } from './components/Sheets'
+import { EarlierSheet, MenuSheet, MessageMenu, ProfilesSheet, QrSheet, SettingsSheet, ShortcutsSheet } from './components/Sheets'
 import { StatusLine } from './components/StatusLine'
 import { Toasts } from './components/Toasts'
 import { LockScreen } from './components/LockScreen'
@@ -130,11 +130,17 @@ function useKeys(s: AppState) {
         return
       }
       const full = s.settings.conversations
-      // Chromium keeps Ctrl+N for itself in some modes, so Alt+N does the same.
-      if (full && (mod || e.altKey) && e.key.toLowerCase() === 'n') {
+      // Chromium keeps Ctrl+N for itself in some modes, so Alt+N does the same. Without side chats,
+      // a new chat is the main chat's next one.
+      if ((mod || e.altKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         overlays.closeAll()
-        if (s.link === 'ready') void run('chat.new', {})
+        if (s.link === 'ready') void run('chat.new', full ? {} : { main: true })
+        return
+      }
+      if (mod && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        overlays.open({ kind: 'earlier' })
         return
       }
       if (full && mod && e.key.toLowerCase() === 'k') {
@@ -203,6 +209,8 @@ function OverlayView({ o, s }: { o: Overlay; s: AppState }) {
       return <SettingsSheet s={s} />
     case 'shortcuts':
       return <ShortcutsSheet s={s} />
+    case 'earlier':
+      return <EarlierSheet s={s} />
     case 'message':
       return <MessageMenu s={s} id={o.id} />
     case 'qr':

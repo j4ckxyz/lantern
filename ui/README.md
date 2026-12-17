@@ -41,6 +41,7 @@ itself (`mock/media.mjs`). Add these to the page address:
 | `mock=offline` | Offline, counting down to a retry |
 | `mock=connecting` | Connecting |
 | `mock=empty` | An empty main chat |
+| `mock=fresh` | A new chat after a quiet spell, with the earlier one to go back to |
 | `theme=light`, `size=large` | Those settings |
 
 Words in a message choose the reply:

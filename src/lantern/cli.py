@@ -184,7 +184,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     say(f"account:  {status['account']['username'] or '(signed out)'}"
         + ("  password kept" if status["account"].get("remembered") else ""))
     say(f"profiles: {', '.join(p['display_name'] for p in status.get('profiles') or []) or '-'}")
-    say(f"open:     {view.get('profile')} / {'main chat' if view.get('kind') == 'main' else view.get('title') or view.get('session_id')}")
+    if view.get("fresh"):
+        chat = "a new chat (the first message starts it; the earlier one is a key away)"
+    else:
+        chat = "main chat" if view.get("kind") == "main" else view.get("title") or view.get("session_id")
+    say(f"open:     {view.get('profile')} / {chat}")
     return 0
 
 

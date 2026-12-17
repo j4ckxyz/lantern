@@ -103,7 +103,7 @@ Asked for on 19 November 2026, after the first build:
 |---|---|---|
 | UI stack | Chromium in kiosk mode under `cage` (a Wayland kiosk compositor), with GPU acceleration | Markdown, code highlighting, images, emoji, font shaping, Web Audio and touch scrolling come for free, and the whole UI can be developed in a browser on a Mac. It costs an estimated 300 to 450 MB of RAM and a few seconds of boot, which 2 GB affords (section 4.6) |
 | Existing code | Keep the Python service and its Hermes connection, and rebuild the UI as a local web app. Remove the critter, the shared look, every write the device makes into Hermes, the LVGL app, the plugin route and the third-party app SDK | The service already works against your Hermes **(live)**; the rest does not fit a professional single-purpose device |
-| Conversations | Follow Hermes's official clients (Bot Mode): each profile has one **main chat**, its canonical "Bot Chat", shared with your phone and Mac. **New chat** opens an ordinary side session. **Compact** keeps the main chat going with fresh context | The same model as the Hermes apps you showed, so the desk, phone and Mac agree |
+| Conversations | Follow Hermes's official clients (Bot Mode): each profile has one **main chat**, its canonical "Bot Chat", shared with your phone and Mac. **New chat** opens an ordinary side session. **Compact** keeps the main chat going with fresh context. After a quiet spell (`new_chat_after_s`, 4 hours) the desk shows a fresh main chat, made by the first message, with the earlier one a key or tap away | The same model as the Hermes apps you showed, so the desk, phone and Mac agree. Hermes Desktop's "long break" offers the same fresh start (its default is to compact after 6 hours); a desk's day breaks into a morning, an afternoon and an evening, so 4 hours |
 | Profiles | All profiles, opening on Hermes's main chat; a sheet lists each profile with its main chat and its other sessions | Matches the app you showed; `profiles.list` returns each profile and its main chat **(live)** |
 | Text size | "Comfortable": about 3.2 mm body text, about 34 characters a line; Compact and Large in Settings | Readable from 60 to 70 cm without making replies tiresome to scroll |
 | OS and boot | Raspberry Pi OS Lite 64-bit (Trixie), cage and Chromium as a systemd unit on tty1, a quiet kernel and a Plymouth splash | No desktop session, about 300 MB lighter than the desktop image, fully under our control |
@@ -238,6 +238,7 @@ or continue other surfaces' conversations.
 | Send | `prompt.submit` (adds `submission_id` and `attachments` in authority mode) |
 | Stop | `session.interrupt` (adds `execution_generation` in authority mode) |
 | New chat | `session.create` on the current profile, as a normal (not hidden) session |
+| A new chat after a quiet spell | Nothing until the first message, then `session.create {title: "Bot Chat", hidden: true, ...}` as for a profile's first main chat, as Hermes Desktop does after a long break. Earlier main chats: `session.list {title: "Bot Chat", include_hidden: true}` |
 | Compact | `session.compress`, falling back to `session.mutate {operation: "compress"}` |
 | History and search | `GET /api/sessions` and `/api/sessions/search`, leaving out cron, kanban, tool and oneshot sessions |
 | Approvals, questions | Server requests `approval` and `clarify` (plain mode), or the `approval.request` and `clarify.request` events (authority mode). Only `once` and `deny` are ever sent |
@@ -371,8 +372,8 @@ tap opens the same sheet.
 
 **Keyboard.** The Keychron works everywhere:
 - **Sending and stopping:** Enter sends, Esc stops a turn or closes a sheet.
-- **Chats and screens:** Ctrl+N starts a new chat; Ctrl+K opens the profile and session sheet;
-  Ctrl+, opens Settings.
+- **Chats and screens:** Ctrl+N starts a new chat; Ctrl+O lists the earlier ones; Ctrl+K opens
+  the profile and session sheet; Ctrl+, opens Settings.
 - **Scrolling:** Page Up and Page Down scroll the chat; Ctrl+Up and Ctrl+Down jump between
   messages.
 

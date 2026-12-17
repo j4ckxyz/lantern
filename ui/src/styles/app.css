@@ -1747,6 +1747,62 @@ button.card:active {
   max-width: 280px;
 }
 
+/* A fresh chat's way back: the chat that was open before it, one tap away. */
+.welcome .earlier {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 340px;
+  margin-top: 6px;
+  padding: 10px 14px;
+  text-align: left;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.welcome .earlier:active {
+  background: var(--surface-2);
+}
+
+.earlier .e-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.earlier .e-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.earlier .e-ago {
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.earlier .e-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  color: var(--text);
+}
+
+.welcome .e-all {
+  padding: 6px 10px;
+  font-size: var(--fs-meta);
+  color: var(--accent);
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -1913,7 +1969,7 @@ button.card:active {
   background: var(--surface-2);
 }
 
-[data-input='mouse'] :is(.who:hover, .p-who:is(button):hover, .list-item:hover, .menu-item:not(:disabled):hover, .subrow:hover) {
+[data-input='mouse'] :is(.who:hover, .p-who:is(button):hover, .list-item:hover, .menu-item:not(:disabled):hover, .subrow:hover, .welcome .earlier:hover) {
   background: color-mix(in srgb, var(--surface) 70%, transparent);
 }
 

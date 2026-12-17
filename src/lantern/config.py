@@ -64,6 +64,9 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "quiet_end": "07:00",
     "touch_keyboard": "auto",
     "default_profile": "default",
+    # After this long with nothing new in the open chat, the desk shows a fresh one; the first
+    # message makes it. 4 hours: a morning, an afternoon and an evening each start afresh. 0: never.
+    "new_chat_after_s": 14400,
     # Off by default: the desk is one conversation with your agent, like talking to an assistant.
     # On, it shows profiles, side chats, New chat and compaction.
     "conversations": False,
@@ -155,6 +158,7 @@ _BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replie
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
+WEEK_S = 7 * 24 * 3600
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to arecord -D, never a shell
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$")
@@ -205,6 +209,9 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "brightness": ("screen", "The backlight. Not used yet"),
     "touch_keyboard": ("screen", "When the touch screen offers its own keyboard. Not used yet"),
     "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
+    "new_chat_after_s": ("chats", "Seconds with nothing new in the open chat before the desk shows a fresh one "
+                                  "(the first message makes it, and the earlier chat is a key or tap away). "
+                                  "14400 is 4 hours. 0: never"),
     "conversations": ("chats", "On, the touch screen also shows the other bots, side chats, New chat and "
                                "compaction. Off, the desk is one conversation with the default bot"),
     "short_replies": ("chats", "Ask Hermes for short but complete answers to what is sent from the desk. The "
@@ -276,6 +283,8 @@ def allowed(key: str) -> str:
         return f"a number from {_UNIT[key][0]:g} to {_UNIT[key][1]:g}"
     if key in _SECONDS:
         return "seconds, from 0 to 86400"
+    if key == "new_chat_after_s":
+        return f"seconds, from 0 (never) to {WEEK_S} (a week)"
     if key in _TIMES:
         return 'a time, "HH:MM"'
     return {
@@ -319,6 +328,10 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
         if not _number(value) or not 0 <= value <= 24 * 3600:
             raise bad
         return int(value)
+    if key == "new_chat_after_s":
+        if not _number(value) or (not clamp and not 0 <= value <= WEEK_S):
+            raise bad
+        return int(min(max(value, 0), WEEK_S))
     if key in _TIMES:
         if not isinstance(value, str) or not _TIME_RE.match(value):
             raise bad
@@ -368,7 +381,7 @@ def parse_setting(key: str, text: str) -> Any:
         if key in _BOOLS:
             value = (True if lowered in ("true", "on", "yes", "1") else False if lowered in ("false", "off", "no", "0")
                      else text)
-        elif key in _UNIT or key in _SECONDS or key == "display_rotate":
+        elif key in _UNIT or key in _SECONDS or key in ("display_rotate", "new_chat_after_s"):
             with contextlib.suppress(ValueError):
                 value = float(text)
                 if value.is_integer():
