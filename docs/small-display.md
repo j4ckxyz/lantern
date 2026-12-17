@@ -7,9 +7,14 @@ like a small app: your message in a bubble, Hermes's reply on a card, a bar alon
 dock along the bottom. Tap to turn pages, answer Hermes's approvals with two big buttons, and
 **hold the screen to talk**: with a USB microphone and an OpenRouter key, what you say is sent to
 Hermes as your message ([Voice messages](#voice-messages)). There is no browser, so it suits a
-2 GB Pi with room to spare. No keyboard is needed, but touch on this board needs three short solder links
-([Touch needs three links](#touch-needs-three-links)); without them the panel shows the
-conversation and nothing more.
+2 GB Pi with room to spare.
+
+Touch is optional. On this board it needs three short solder links
+([Touch needs three links](#touch-needs-three-links)). Without them, **one push button on the
+Pi's header, a USB keyboard or a mouse does everything touch would**, with no soldering: hold it
+to talk, press it to turn the page, and answer approvals with it ([Without touch](#without-touch)).
+With nothing plugged in at all, the panel still shows the conversation, turning long replies'
+pages by itself.
 
 > **Not run on a Pi yet.** Everything below was written from the panel's listing, the Raspberry Pi
 > kernel's overlay documentation, OpenRouter's documentation and the code. Drawing, touch
@@ -29,9 +34,12 @@ conversation and nothing more.
 | An approval: Deny or Allow once | Holding the screen: the microphone swells with your voice, the seconds, the sound so far | Sliding away: the track fills, and past it the recording is thrown away |
 | ![Turning speech into text](images/small-display/transcribing.png) | ![Before any conversation, with touch not yet calibrated](images/small-display/uncalibrated.png) | ![Resting on the clock](images/small-display/rest.png) |
 | Let go: the words come back and are sent as your message | First boot: what to do, and how to calibrate touch | Resting: the clock, then off |
+| ![A reply, with a button instead of touch](images/small-display/button.png) | ![An approval answered with one button](images/small-display/button-approval.png) | ![Holding the button on Allow once](images/small-display/button-choosing.png) |
+| Without touch: the dock names the button to hold | An approval with the button: the choice shown is filled | Holding the button: Allow once fills, and answers when full |
 
 More in [images/small-display](images/small-display): thinking, media, setup, pairing,
-calibrating, offline, a voice error, and the light theme and portrait. These are real output at
+calibrating, offline, a voice error, a keyboard's approval and recording, the screen with
+nothing to press, and the light theme and portrait. These are real output at
 the panel's size (`make display-shots` draws them).
 
 - **The bar along the top:** a dot that is the accent colour when the desk is connected
@@ -45,10 +53,12 @@ the panel's size (`make display-shots` draws them).
   anything the agent sent that this screen cannot show (open it on your phone). While Hermes
   thinks, a bubble of three dots waits for the reply; while it writes, the newest lines stay in
   view.
-- **The dock along the bottom** says what a touch does now: **Hold to talk** on a pill that lights
-  the moment a finger lands; what Hermes is doing and for how long while it works; while you
-  talk, "Let go to send" and a track that fills as you slide away to cancel; "Tap to cancel"
-  while the words come back; or why voice is off (no microphone, or no OpenRouter key yet).
+- **The dock along the bottom** says what a touch (or a key) does now: **Hold to talk** on a
+  pill that lights the moment a finger lands ("Hold the button to talk" or "Hold Space to talk"
+  without touch, where there is room); what Hermes is doing and for how long while it works;
+  while you talk, "Let go to send" and a track that fills as you slide away to cancel; "Tap to
+  cancel" while the words come back; or why voice is off (no microphone, or no OpenRouter key
+  yet).
 - **Long replies page themselves:** each page stays up long enough to read (3 seconds and a third
   of a second a word, between 6 and 45 seconds), and the last page stays. Pages end between
   paragraphs or list items where they can, or at least after a sentence, and a heading always
@@ -56,20 +66,26 @@ the panel's size (`make display-shots` draws them).
   and dots in the dock say which page this is. A page slides in, and a new message rises into
   place, over a quarter of a second; otherwise nothing moves.
 - **Touch:** tap the right half of the screen for the next page, the left half for the one
-  before. Any touch stops the pages turning by themselves until the next reply.
+  before. Any touch stops the pages turning by themselves until the next reply. Without touch,
+  a press of the button turns the page (after the last, back to the first), and a keyboard's
+  arrows turn them either way ([What the keys do](#what-the-keys-do)).
 - **Approvals:** two buttons in place of the dock, Deny (with a cross) and Allow once (with a
   tick), each half the width and at least 56 pixels tall, outlined while pressed. They count only
   if you lift your finger or stylus on the same button, and not until 0.3 seconds after they
   appear (they show dimmed until then). A tap elsewhere on an approval turns its pages, so a long
   command can be read in full first; it never records. Allow once and Deny are the only
-  answers, and the service enforces that, whatever a screen sends. Without touch, the dock says
-  "Answer this on another device".
+  answers, and the service enforces that, whatever a screen sends. Without touch, the buttons
+  are slimmer and sit above the dock: the choice a press would give is filled and the other
+  outlined, Deny to begin with, and the dock says how to answer
+  ([What the keys do](#what-the-keys-do)). With nothing to press, there are no buttons, the
+  question's pages go round by themselves, and the dock says "Answer this on another device".
 - **Not calibrated yet:** until `lantern display --calibrate` has run, a note above the
   conversation says so, with the command.
 - **Resting:** after two minutes with nothing new, it shows a large clock; after ten, the panel
   goes off. Between 23:00 and 07:00 it goes off at two minutes instead of resting. A new message
-  or a touch wakes it, and **the touch that wakes it does nothing else**: touches are ignored for
-  0.3 seconds after waking, so a tap on a dark screen can never answer an approval. These are
+  or a touch (or a key) wakes it, and **the touch that wakes it does nothing else**: touches and
+  keys are ignored for 0.3 seconds after waking, so a tap on a dark screen can never answer an
+  approval. These are
   the desk's own settings (`dim_after_s`, `off_after_s`, `quiet_start`, `quiet_end` in
   `/var/lib/lantern/settings.json`).
 - **Colour:** true black with cards a step lighter, neutral greys and one accent, amber by
@@ -118,6 +134,9 @@ Power the Pi off before wiring.
 | T_IRQ | GPIO 17 | 11 |
 | T_CLK, T_DIN, T_DO | No wire to the Pi: linked to SCK, SDI and SDO on the module ([below](#touch-needs-three-links)) | |
 
+Without touch, T_CS and T_IRQ need no wires either, and a button goes on pins 37 and 39
+([Without touch](#without-touch)).
+
 - **VCC:** 3.3 V works. These boards usually carry their own regulator and also take 5 V (pin 2)
   on VCC; the other pins stay at 3.3 V logic either way, so never wire a signal pin to 5 V.
 - **LED** is the backlight. On GPIO 18 the driver can switch it, so the panel can go properly
@@ -153,9 +172,8 @@ insulated, and check with a multimeter that each link joins only its two pins.
   row, one to each module pin), or a GPIO splitter board that repeats the Pi's header. Both work
   with the jumpers in a DuPont kit, but need a part the kit does not include, and room in the
   case. A Y-splitter crimped into one female housing also works, with a crimping tool.
-- **Without the links** the panel is display-only. The conversation, the clock and the setup
-  screens all work, but there is no touch: no turning pages by hand, no approval buttons, and no
-  voice messages, since holding the screen is how you talk. Leave the `ads7846` line out then
+- **Without the links** there is no touch, but a push button, a keyboard or a mouse does
+  everything touch would ([Without touch](#without-touch)). Leave the `ads7846` line out then
   (or set `LANTERN_DISPLAY_TOUCH=off`): with nothing on its clock and data pins, the touch driver
   would only read noise.
 
@@ -220,11 +238,78 @@ touch layer lines up with the picture, which on a turned panel it usually does n
 A resistive panel is noisy, so a touch counts only with enough pressure, starts after two steady
 readings close together, and ends only once the stylus has been off the glass for 60 ms.
 
+## Without touch
+
+Without the touch links, Lantern reads keys instead, from `/dev/input` like the touch panel. One
+button is enough for everything: turning pages, voice messages and approvals. Nothing needs
+soldering, and nothing needs setting up beyond, for a button on the header, one more driver
+line. Several can be plugged in at once; touch, where there is some, still works beside them.
+
+### A button on the header
+
+A momentary push button between **GPIO 26 (pin 37)** and **ground (pin 39)**, the two pins at the
+end of the header's outer row, which the panel's wiring leaves free. Either way round; no
+resistor, since the Pi's own pull-up is used. Without soldering, use a button that comes with
+female jumper leads (an arcade-style button with leads, or a "push button module" with header
+pins and female-to-female jumpers: its signal pin, often marked S, to pin 37 and its ground
+pin, marked `-` or GND, to pin 39; leave its VCC pin unconnected).
+
+One more line in `config.txt` makes the button a key:
+
+```
+dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern
+```
+
+It loads the kernel's `gpio-keys` driver for GPIO 26, pressed when the pin is pulled to ground,
+with the Pi's pull-up on (both the overlay's defaults). **Keep `keycode=582`.** It is
+`KEY_VOICECOMMAND`, which nothing else on the Pi listens for; without it the overlay's default
+is the power key, and a press would shut the Pi down. The button appears as an input device
+(`lantern display --list` shows it as a button). The kernel and Lantern between them ignore a
+button's contacts bouncing.
+
+### A keyboard, a mouse or a remote
+
+Plug it in, at any time; the display finds it within a couple of seconds, and a Bluetooth
+keyboard works once paired. A **USB numpad**, a **one- or three-key USB macro pad** (set its key
+to Space with its own app) or a **presenter remote** makes a tidy desk control. A **USB mouse**
+works too: its left button is the button, and the wheel turns pages.
+
+### Nothing at all
+
+The panel shows the conversation, Hermes at work, and the clock. Long replies turn their pages by
+themselves at a reading pace, an approval's question goes round its pages until it is answered
+on another device, and messages go in with `lantern chat` or `lantern send` over SSH. The
+empty screen says to plug in a keyboard or a button to talk.
+
+### What the keys do
+
+| | One button (on the header, a mouse's left button, a remote's spare key) | Keyboard |
+|---|---|---|
+| Next page | Press (after the last page, back to the first) | → ↓ Page Down, Space or Enter (a press) |
+| Page before | | ← ↑ Page Up |
+| Talk | Hold; let go to send | Hold Space or Enter; let go to send |
+| Throw a recording away | Press while it is transcribing | Esc (while holding, or while transcribing) |
+| Approval: the other choice | Press | ← → or Tab |
+| Approval: answer | Hold for a second: the choice fills, and answers when full | Enter or Space |
+| Approval: the question's pages | They go round by themselves | ↑ ↓ Page Up, Page Down |
+| Wake the screen | Any press (it does nothing else) | Any of these keys (it does nothing else) |
+
+A press is anything shorter than 0.4 seconds; a hold records from the moment the key went down,
+so the first word is not clipped, and a press's audio never leaves the display. An answer counts
+only for the question that was on the screen when the key went down, and not until 0.3 seconds
+after it appeared. Approvals begin on Deny every time. Numpad keys do the same as their arrows
+(8, 2, 4, 6, 9 and 3 for the pages, 0, 5 and Enter for Space), whether Num Lock is on or not.
+Other keys do nothing, and which keys were pressed is never logged.
+
+Keys also reach the Pi's text console (shown only on an HDMI monitor, if one is plugged in); that is harmless. To stop Lantern
+reading keys at all, set `LANTERN_DISPLAY_KEYS=off`.
+
 ## Installing
 
 1. Flash Raspberry Pi OS Lite (64-bit) and set Wi-Fi, a user and your SSH key in Raspberry Pi
    Imager, as for the Touch Display 2 (the [README](../README.md#set-it-up) has the rest).
-2. Wire the panel as above, with the Pi off, and make the three touch links.
+2. Wire the panel as above, with the Pi off, and make the three touch links, or wire a button
+   instead ([Without touch](#without-touch)).
 3. Plug the USB microphone into one of the Pi's USB ports.
 4. Copy a release bundle to the Pi and install with `--small-display`, giving the three driver
    lines with `--overlay`, one each:
@@ -238,15 +323,24 @@ readings close together, and ends only once the stylus has been off the glass fo
    sudo reboot
    ```
 
-   Without the touch links, leave out the last `--overlay`.
+   Without the touch links, leave out the last `--overlay`; for a button on the header, give its
+   line instead:
+
+   ```sh
+   sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
+       --overlay dtparam=spi=on \
+       --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
+       --overlay dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern
+   ```
 
 5. Give the desk your Hermes address over SSH: `lantern setup hermes.<your-tailnet>.ts.net`, and
    sign in when it asks. It then asks for an OpenRouter key for voice messages, which you can
    skip and give later with `lantern stt-key`. Or run `lantern pair` and do it from your phone:
    the address and code appear on the panel.
-6. Calibrate the touch layer: `lantern display --calibrate`, then press the three targets.
-7. Hold the screen, say something, and let go. Or over SSH: `lantern chat`, or
-   `lantern send "What's on today?"`. The reply appears on the panel as it is written.
+6. With touch, calibrate it: `lantern display --calibrate`, then press the three targets.
+7. Hold the screen (or the button, or Space), say something, and let go. Or over SSH:
+   `lantern chat`, or `lantern send "What's on today?"`. The reply appears on the panel as it is
+   written.
 
 What `--small-display` changes from the Touch Display 2 install:
 
@@ -257,8 +351,8 @@ What `--small-display` changes from the Touch Display 2 install:
   lines replace them.
 - **cmdline.txt** gets the same quiet boot, without the splash.
 - **`lantern-display.service`** runs instead of the kiosk, as the same `kiosk` account: it can draw,
-  read the touch panel, record from the microphone while the screen is held, and read this boot's
-  screen address, but not the sign-in or the OpenRouter key. The machine boots without a
+  read the touch panel and keys, record from the microphone while the screen (or a key) is held,
+  and read this boot's screen address, but not the sign-in or the OpenRouter key. The machine boots without a
   graphical session (`multi-user.target`), and as before there is no console login on a screen.
 - **`/etc/default/lantern-display`** holds the display's own settings (below).
 - Running the installer again keeps the small display. `--touch-display` goes back to the Touch
@@ -273,15 +367,16 @@ What `--small-display` changes from the Touch Display 2 install:
 | `LANTERN_DISPLAY_FB` | Which framebuffer: a driver's name such as `fb_ili9341` (steady across boots, where `/dev/fb` numbers can swap), or a device such as `/dev/fb1`. Empty: found by itself, a small panel's own before the HDMI output's |
 | `LANTERN_DISPLAY_ROTATE` | Turns the picture clockwise in software: 0, 90, 180 or 270. Prefer the driver's `rotate=`, which turns touch too. `install.sh --small-display --rotate 90` sets it |
 | `LANTERN_DISPLAY_THEME` | `dark` (true black, for the panel's black glass), `light`, or `mono` for a one-colour panel. Empty: the desk's theme |
-| `LANTERN_DISPLAY_TEXT_SIZE` | `compact` (about 38 columns by 13 lines at 320x240), `comfortable` (30 by 10) or `large`. Empty: the desk's text size |
+| `LANTERN_DISPLAY_TEXT_SIZE` | `compact` (about 38 columns by 11 lines at 320x240), `comfortable` (30 by 9) or `large`. Empty: the desk's text size |
 | `LANTERN_DISPLAY_TOUCH` | The touch panel: a device such as `/dev/input/event0`, a name such as `ADS7846 Touchscreen`, or `off`. Empty: found by itself |
+| `LANTERN_DISPLAY_KEYS` | `off` to read no keyboards, mice or buttons. Empty: every one plugged in ([Without touch](#without-touch)) |
 | `LANTERN_DISPLAY_MIC` | The microphone, as an ALSA device such as `plughw:CARD=Device,DEV=0` (`arecord -L` lists them). Empty: the desk's `mic` setting, else the first USB microphone |
 
 ## Checking it
 
 ```sh
 cat /proc/fb                       # the framebuffers: "1 fb_ili9341" is the panel
-lantern display --list             # the same, which one it draws on, the touch panel and microphone
+lantern display --list             # the same, which one it draws on, the touch panel, keys and microphone
 dmesg | grep -i -E 'fbtft|ili9341' # the driver starting, or why it did not
 systemctl status lantern-display   # the display itself; journalctl -u lantern-display -b for its log
 ```
@@ -291,7 +386,7 @@ turns:
 
 ```sh
 sudo systemctl stop lantern-display
-lantern display --demo reply       # or long, page, working, approval, listening, sliding, setup, rest, calibrate
+lantern display --demo reply       # or long, page, working, approval, listening, setup, rest, button-approval
 sudo systemctl start lantern-display
 ```
 
@@ -315,15 +410,19 @@ needed.
 | "Waiting for an address" | Run `lantern setup <address>` |
 | Taps land in the wrong place, or turn the wrong page | `lantern display --calibrate` |
 | Touch does nothing | `lantern display --list` should show the touch panel; if not, check the `ads7846` line, T_CS and T_IRQ. If it is listed but taps do nothing, check the three links (T_CLK, T_DIN, T_DO). `journalctl -u lantern-display -b` says which device it reads |
+| The button does nothing | `lantern display --list` should list it, as a button; if not, check the `gpio-key` line. If it is listed, check the wires are on pins 37 and 39 |
+| A press of the button shuts the Pi down | The `gpio-key` line is missing `keycode=582`, so the button is the power key |
+| A keyboard does nothing | `lantern display --list` should list it as a keyboard. `journalctl -u lantern-display -b` says if it could not be read |
 | A tap turns two pages, or a hold starts by itself | A noisy panel: shorter wires; the stylus rather than a fingertip; `speed=1000000` on the `ads7846` line |
-| "Ready" where you expect "Hold to talk" | No microphone found (`arecord -l`), or no OpenRouter key (`lantern doctor`) |
+| "Ready" where you expect "Hold to talk" | No microphone found (`arecord -l`), or no OpenRouter key (`lantern doctor`), or nothing to hold: no touch, button, keyboard or mouse |
 
 The display waits up to a minute after boot for the panel's driver before it settles for HDMI,
 and waits for any framebuffer at all for as long as it takes, so a slow driver is not an error.
 
 ## Voice messages
 
-Hold the screen, say something, and let go. What you said is turned into text and sent to Hermes
+Hold the screen (or the button, or Space), say something, and let go. What you said is turned
+into text and sent to Hermes
 as your message, exactly as if you had typed it, and the reply appears as usual. Voice goes in;
 replies stay as text for now.
 
@@ -362,11 +461,12 @@ how long Hermes took to start answering, and the answer.
 - **Hold** anywhere on the conversation: the dock's pill lights at once, and after a quarter of a
   second the screen says Listening, with a microphone that swells with your voice, the seconds
   so far and the sound as a waveform. A shorter tap turns the page instead, and its audio never
-  leaves the display.
+  leaves the display. With a button or Space, the same after 0.4 seconds.
 - **Let go** to send. The screen says Transcribing, then your words appear as your message.
 - **Slide away** while holding to throw the recording away: the dock fills as you slide, and at
   four tenths of the screen's width the recording is gone. Slide back before that to keep it.
-  **Tap** while it is transcribing to cancel. Nothing is sent to Hermes.
+  **Tap** while it is transcribing to cancel. Nothing is sent to Hermes. With a keyboard, Esc
+  throws a recording away; with one button, a press while it is transcribing does.
 - A minute is the most; at a minute it sends what it has.
 - Voice is off while Hermes is answering, during an approval, before setup, and while the desk is
   offline. A missing microphone, a missing key, an unreachable OpenRouter or a slow answer each
@@ -376,7 +476,7 @@ how long Hermes took to start answering, and the answer.
 
 From letting go to the words appearing is mostly OpenRouter's time. To keep the rest small:
 
-- recording starts the moment a finger lands, so the first word is not clipped, and the audio
+- recording starts the moment a finger lands (or a key goes down), so the first word is not clipped, and the audio
   goes to the service as it is recorded, so nothing is left to send when you let go;
 - silence is trimmed from both ends before it is sent;
 - one HTTPS connection to OpenRouter is kept open, and opened (TLS and all) as you start talking;
@@ -397,7 +497,7 @@ Hermes can reach your email, so voice is built to add as little as possible:
 - **The key** is in `/var/lib/lantern/openrouter-key`, mode 0600, owned by the service's account.
   The display, the touch screen, the pairing page and the local API never see it, and it is never
   logged.
-- **The audio** is recorded only while the screen is held. It is kept in memory, never written to
+- **The audio** is recorded only while the screen (or the button, or Space) is held. It is kept in memory, never written to
   the SD card, and dropped as soon as OpenRouter has answered (or the message is cancelled).
   Neither the audio nor the words are logged.
 - **OpenRouter** is asked not to send it to providers that keep or train on data

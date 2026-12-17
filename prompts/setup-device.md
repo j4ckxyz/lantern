@@ -33,7 +33,7 @@ give.
    so the desk is reachable only over Tailscale SSH. It refuses unless Tailscale SSH already works.
 
 **If the desk has the 2.8-inch small display instead** (an ILI9341 SPI panel wired as in
-`docs/small-display.md`, with its three touch links), change these steps:
+`docs/small-display.md`, with its three touch links or a push button instead), change these steps:
 
 - **Step 3:** install with the panel's three driver lines, one `--overlay` each:
 
@@ -44,12 +44,14 @@ give.
       --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
   ```
 
-  Leave out the last line if I say the touch links are not made.
+  If I say the touch links are not made, leave out the last line; if I have wired a button on
+  pins 37 and 39 instead, give `--overlay dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern`
+  in its place (keep `keycode=582`: without it the button is the power key).
 - **Step 7:** there is no splash and no browser. After the reboot, `lantern display --list` should
-  show `fb_ili9341`, the `ADS7846 Touchscreen` and the USB microphone; tell me what it printed.
-  The panel shows a setup card until step 5 is done. Then ask me to run
-  `lantern display --calibrate` and press the three targets with the stylus (it needs me at the
-  desk). If the picture is upside down, run the installer again with `rotate=90` in the `fbtft`
+  show `fb_ili9341`, the `ADS7846 Touchscreen` (or the button, or a keyboard I plugged in) and the
+  USB microphone; tell me what it printed. The panel shows a setup card until step 5 is done.
+  With touch, ask me to run `lantern display --calibrate` and press the three targets with the
+  stylus (it needs me at the desk); without it there is nothing to calibrate. If the picture is upside down, run the installer again with `rotate=90` in the `fbtft`
   line instead of 270, reboot, and calibrate again.
 - **Voice:** ask me for an OpenRouter key and let me paste it into `lantern stt-key` myself (never
   into this chat). Then `lantern talk --seconds 5` tries the microphone and prints what was heard

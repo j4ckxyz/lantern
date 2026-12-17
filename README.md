@@ -102,7 +102,8 @@ with a resistive touch layer (320x240). There is no browser: the conversation is
 onto the panel like a small app, your message in a bubble and the reply on a card, with a dock
 that says what a touch does. Tap to turn pages and to answer approvals, and with a USB
 microphone and an OpenRouter key, hold the screen to talk: what you say is sent to Hermes as
-your message. `lantern chat` over SSH works too.
+your message. Touch is optional: one push button on the Pi's header, a USB keyboard or a mouse
+does the same, with no soldering. `lantern chat` over SSH works too.
 
 ```sh
 sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
@@ -112,8 +113,8 @@ sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
 ```
 
 Those lines are for the wiring in [docs/small-display.md](docs/small-display.md), which also has
-the three short solder links touch needs on that board, calibrating the touch layer, voice
-messages and what to check. None of it has run on a Pi yet.
+the three short solder links touch needs on that board, the button or keys to use instead,
+calibrating the touch layer, voice messages and what to check. None of it has run on a Pi yet.
 
 ## Developing on a Mac (or any computer)
 

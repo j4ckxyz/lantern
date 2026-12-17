@@ -207,6 +207,39 @@ key.
 - The Python suite: 151 tests, about 40 s. The UI (not changed here): Vitest 31, the build, and
   Playwright 106, all passing.
 
+## The small display without touch, on a development machine (17 December 2026)
+
+Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, button, microphone or OpenRouter key.
+
+- **Every sample screen** (now 36 scenes, the nine new ones without touch: a button, a keyboard,
+  nothing plugged in) drawn at the five sizes, three themes and three text sizes: no text cut
+  off. Looked at by eye at 2x: the new scenes at 320x240 dark, the approvals in light and mono,
+  and five of them at 240x320. The screens with touch came out pixel for pixel as before.
+- **What a press means** (`keys.Keys`, 10 tests): a press of the button turns the page and goes
+  round after the last; a hold records and letting go sends; a press's audio is dropped; a
+  bouncing button is one press; Esc cancels while recording or transcribing; the waking press
+  does nothing else, nor does one in the 0.3 s after; on an approval a press switches, a hold
+  shorter than a second does nothing, a full second answers once; a keyboard chooses with the
+  arrows and Tab and answers with Enter; an answer for a question no longer on screen is not
+  sent.
+- **Reading devices:** reports split across reads, key repeats and keys without a use dropped,
+  the mouse's wheel and other buttons, a presenter's keys. Finding them in a made-up
+  `/sys/class/input` (keyboard, consumer keys, mouse, a `gpio-key` button, a presenter; not a
+  power button, HDMI's remote or the touch panel), and in this laptop's real one: its keyboard,
+  its media keys (as extra), its mouse, and none of the power buttons, the video bus or the
+  sound card's jack sensors. Opening them was not tried here (this account is not in `input`).
+- **End to end**, the display with keys written into a pipe as a driver would, against the
+  service and the stand-in Hermes and OpenRouter: holding Space sends a voice message (the hint
+  reads "Hold Space to talk", then "Let go to send. Esc to cancel"); Esc throws a recording away
+  with nothing sent; the one button answers an approval (a press to show Allow once, a hold let
+  go too soon answering nothing, then a full second answering "once").
+- **The installer:** ShellCheck 0.12.0 clean on every device script; the `gpio-key` line passes
+  `--overlay`'s check. Its parameters were read from the Raspberry Pi firmware's overlays README
+  (`gpio`, `active_low`, `gpio_pull` with pull-up as the default, `label`, `keycode`), and
+  `KEY_VOICECOMMAND` is 582 in the kernel's `input-event-codes.h`.
+- The Python suite: 172 tests, about 50 s. The UI (not changed): Vitest 31, the build and
+  Playwright, all passing.
+
 ## Not run yet
 
 - **Anything on the Raspberry Pi 4 or the Touch Display 2.** The installer, the units, the splash,
@@ -232,6 +265,11 @@ key.
   guesses until then), `EVIOCGABS` on the device, `lantern display --calibrate` with a stylus,
   how steady taps and holds are on a resistive layer, and the wrapper stopping and restarting the
   display around calibration.
+- **A button or keys on the device.** Not run: the `gpio-key` overlay on GPIO 26 and the name
+  its device gets, the button's bounce on real contacts (the kernel's own debounce plus 30 ms
+  here), a USB keyboard, numpad, macro pad, presenter or mouse read by the `kiosk` account in the
+  sandboxed unit (`char-input` is allowed, and the account is in `input`), plugging one in after
+  boot, and how a press and a hold feel at 0.4 seconds.
 - **Voice on the device.** Not run: the RILL USB microphone, `arecord` from the `kiosk` account
   in the sandboxed unit, how long it takes to start (logged as "microphone open"), its levels at
   arm's length, `lantern talk`, and **any call to the real OpenRouter**: no key was used, so the

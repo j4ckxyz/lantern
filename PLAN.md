@@ -683,8 +683,9 @@ version (an XPT2046 resistive layer, with a stylus), the microphone is a RILL US
 microphone, and there is no keyboard. Later the same day: the first desk's wiring, inside its
 case, puts RESET on GPIO 24 and DC on GPIO 25 with `rotate=270`, and on this board touch needs
 three short solder links (T_CLK, T_DIN and T_DO to SCK, SDI and SDO), since a Pi pin takes one
-jumper; without them the panel is display-only. Setup notes, wiring and the driver lines:
-`docs/small-display.md`.
+jumper; without them the panel is display-only. On 17 December 2026: those links may not be
+made, so the display must also work without touch (below, "Without touch"). Setup notes, wiring
+and the driver lines: `docs/small-display.md`.
 
 | Area | Decision | Why |
 |---|---|---|
@@ -713,11 +714,25 @@ or speaker, the USB microphone as the only voice input), with no new dependency.
 | Not calibrated | A note above the conversation, with the command, until `touch_calibration` is set; the calibration screen has targets and progress dots | First boot on a turned panel: taps land in the wrong place until then |
 | Checked | The tests draw every scene at five sizes, three themes and three text sizes and fail if any text is cut off | Small screens hide overflow easily |
 
+**Without touch (decided and built 17 December 2026; not yet run on a Pi).** Asked for: a UI that
+does not need the touchscreen, since the touch links need soldering. Still no speaker, no audio
+out and no new dependency, and no protocol change.
+
+| Area | Decision | Why |
+|---|---|---|
+| Input | Anything Linux sees as keys, read from `/dev/input` with `struct` like the touch panel (`display/keys.py`): one push button on GPIO 26 and ground (pins 37 and 39, free beside the panel's wiring) made a key by the kernel's `gpio-key` overlay with `keycode=582` (`KEY_VOICECOMMAND`), a USB or Bluetooth keyboard, a numpad, a macro pad, a presenter remote, or a mouse (left button and wheel). Found by capability, every 2 s, so they can be plugged in at any time; never the touch panel, a power button or HDMI's remote control | No soldering and no part beyond a button with leads or a spare keyboard. 582 because nothing else on the Pi reacts to it: the overlay's default keycode is the power key |
+| One button | A press (under 0.4 s) turns the page, going round to the first after the last; a hold records from the moment it went down and sends on release; a press while transcribing cancels. On an approval a press moves between Deny and Allow once, and a hold of one second answers with the one shown, which fills from the left as it is held | Everything with a single control, and a deliberate, visible second before anything is allowed |
+| Keyboard | Space or Enter as the button, and on an approval they answer at once; arrows and Page Up/Down turn pages (on an approval, Left/Right choose and Up/Down page the question); Esc cancels a recording | What a keyboard user would try first |
+| Approvals | Slimmer buttons above the dock; the choice a press would give is filled and the other outlined, Deny at the start of every question; the dock says which keys answer. An answer carries the question shown when its press began, and the display drops it if the question changed (this also now covers touch). The 0.3 s arm and the waking press still count | Rule 4 holds in the service as before; a hold must never answer a question that appeared under it |
+| Nothing plugged in | The conversation only: long replies page themselves, an approval's question goes round its pages, the dock says to answer on another device, and the empty screen says what to plug in to talk | A glanceable screen is still worth having; `lantern chat` covers input |
+| Hints | The dock and the empty screen name the control ("Hold the button to talk", "Hold Space to talk") where there is room. A button wins over a keyboard, and a keyboard over a mouse, when several are plugged in | The screen is the only manual |
+| Not done | Keys are not grabbed from the text console (harmless there, and a console on HDMI keeps working). No wake word or always-on listening. Touch over the Pi's second SPI bus (separate pins, so no links) looks possible with a custom overlay but is untried | Simple first; nothing listens unless a key is held |
+
 **Voice in (decided and built 16 December 2026; not yet run on a Pi).**
 
 | Area | Decision | Why |
 |---|---|---|
-| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most | The panel has touch, so no button or wake word is needed; nothing listens unless the screen is held |
+| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most. Without touch, the same with a button or Space held for 0.4 s ("Without touch", above) | Nothing listens unless the screen or a key is held; no wake word is needed |
 | Capture | Beside the display (the `kiosk` account is in `audio`), with `arecord` at 16 kHz mono S16_LE, started on touch-down so the first word is not clipped, and stopped on release. The first USB card is found in `/proc/asound`; the `mic` setting or `LANTERN_DISPLAY_MIC` overrides it | No new dependency; the device is only open while the screen is held |
 | Hand-off | New operations `voice.start`, `voice.audio`, `voice.end`, `voice.cancel` and `voice.check`, and a `voice` event (`docs/local-api.md`). Audio goes to the service as it is recorded, about 100 ms at a time | Rule 5. The service is the only holder of credentials, so it makes the call |
 | Transcription | OpenRouter's `POST /api/v1/audio/transcriptions`, called by the service itself with a key only it can read. Hermes has no documented endpoint for it, and rule 1 rules out relying on an undocumented one. The transcript goes to Hermes through the same path as a typed message | A small HTTPS call instead of a local model on 2 GB |
