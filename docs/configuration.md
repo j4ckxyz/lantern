@@ -14,6 +14,7 @@ should read [The settings file](#the-settings-file) and then
 | The desk's colours | `lantern config set colours=ocean`, or [a look of your own](#looks-colours-and-typefaces) in `/etc/lantern/themes/` |
 | The typeface | `font` (touch screen) and `display_font` (small display), with the fonts in `/etc/lantern/fonts/` |
 | How long before the desk starts a new chat by itself | `lantern config set new_chat_after_s=14400` (seconds; 0 never) |
+| How long Hermes's answers to the desk are | `lantern config set short_reply_words=40` ([short answers](#short-answers); 0 fits the screen) |
 | Which chat is open: an earlier one, or a new one | `lantern chats`, then `lantern chats open N` or `lantern chats new` |
 | The Hermes address, and the desk's name | `lantern setup <address> [--name Desk]` |
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
@@ -194,6 +195,32 @@ lantern chats --json     # for scripts: {"fresh", "open", "chats": [{"id", "prev
 Start a new chat yourself with **New chat** in the menu, `Ctrl`+`N`, `/new`, or `lantern chats new`. A setting of `0`
 keeps one chat going for ever, as before.
 
+## Short answers
+
+Hermes has no setting for one client's answer length: its own messaging apps get a line about
+their platform in its system prompt, but a client cannot choose one, and a personality would
+change every chat. So, with `short_replies` on, each message typed or spoken on the desk carries a
+short note at its end, which the desk hides again when it shows the message. The phone and
+computer see it in the shared chat, and answer as usual.
+
+The small display tells the service how much of a reply it shows at once (30 characters by 9 lines
+on the 2.8 inch panel, more in portrait), and the note gives Hermes a budget in words to fit:
+
+```text
+(Sent from my Lantern desk. Its screen shows 30 characters by 9 lines. Answer in at most 55 words,
+in plain sentences, with the answer itself first. Be complete but brief. I can ask for more.)
+```
+
+That is about a screenful and a quarter. `short_reply_words` sets a budget of your own (20 to 400
+words) for every screen; `0` works it out from the screen, and then the touch screen, which shows
+more and does not say its size, asks for "a few short lines" instead. Models keep to a number far better than to "brief", but
+not always: a longer answer still turns its own pages.
+
+For the whole answer: **Ctrl+L** on the small display (the longer version of the newest reply,
+with no budget), or **Longer answer** in a reply's menu on the touch screen. Hold Send (or
+`Ctrl`+`Enter`) on the touch screen to ask for a full answer to begin with. Typing or saying "tell
+me more" carries the note too, so it brings the next part, in the same budget.
+
 ## Looks, colours and typefaces
 
 A **look** is the desk's colours: the accent (buttons, links, the light while Hermes works), the
@@ -305,6 +332,7 @@ Who the desk talks to, and its chats.
 | `new_chat_after_s` | seconds, from 0 (never) to 604800 (a week) | `14400` | Seconds with nothing new in the open chat before the desk shows a fresh one (the first message makes it, and the earlier chat is a key or tap away). 14400 is 4 hours. 0: never ([more](#new-chats-and-earlier-ones)) |
 | `conversations` | true or false | `false` | On, the touch screen also shows the other bots, side chats, New chat and compaction. Off, the desk is one conversation with the default bot |
 | `short_replies` | true or false | `true` | Ask Hermes for short but complete answers to what is sent from the desk. The chat itself, shared with the phone and computer, is not changed |
+| `short_reply_words` | 0 (from the screen), or 20 to 400 | `0` | The most words a short answer should have. 0: as many as the screen that sent the message shows at once (about 55 on the 2.8 inch panel) ([more](#short-answers)) |
 
 ### `[sleep]`
 

@@ -460,6 +460,7 @@ def test_a_voice_message_goes_to_hermes_as_if_typed(run, short_tmp, desk_ctx, op
             sent = await screen.wait("message", after=start, where=lambda e: e["message"]["role"] == "user")
             assert sent["message"]["text"] == "What's the weather like tomorrow?"
             await screen.wait("turn.end", after=start)
+            assert fake.styles[-1] == "brief"  # spoken, it asks for a short answer as typing does
 
             request = openrouter.requests[0]
             assert request["path"] == "/api/v1/audio/transcriptions"
@@ -924,6 +925,9 @@ def test_holding_space_sends_a_voice_message(run, short_tmp, desk_ctx, openroute
                         what="the transcript as your message")
             assert [e["state"] for e in screen.of("voice")] == ["listening", "transcribing", "transcript"]
             assert FakeRecorder.started[0].stopped.is_set()
+            await until(lambda: fake.notes, what="the message at Hermes")
+            lay = display.painter.lay  # sized for the display that recorded it
+            assert f"Its screen shows {lay.cols} characters by {lay.rows} lines" in fake.notes[-1]
             assert_never_shown(screen, caplog)
     run(main())
 

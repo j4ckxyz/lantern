@@ -180,7 +180,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 
 | Op | Fields | Result | Does |
 |---|---|---|---|
-| `send` | `text`, `length?` (`full`) | `id` | Send a message in the open chat. With `short_replies` on, the message carries a short note asking Hermes for a brief but complete answer (the shared chat itself is never changed, so other clients answer as before); `length: full` asks for the full answer this time |
+| `send` | `text`, `length?` (`full`) | `id` | Send a message in the open chat. With `short_replies` on, the message carries a short note asking Hermes for a brief but complete answer (the shared chat itself is never changed, so other clients answer as before). From a client that said `screen.size`, the note gives Hermes a budget in words that fits that screen (or `short_reply_words`); `length: full` asks for the full answer this time |
 | `react` | `message_id`, `emoji` (null clears) | `reactions` | Your emoji on a message, stored in Hermes (`message.react`); the same emoji again takes it back. Hermes tells the model on its next turn when its `display.message_reactions` is on |
 | `expand` | `message_id` | `id` | Ask for the full version of one of Hermes's replies (shown as "Longer answer, please") |
 | `reactions.enable` | | | Turn on Hermes's `display.message_reactions`, so the model hears about reactions |
@@ -210,9 +210,10 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `alive` | | | The UI is responsive. The kiosk watchdog restarts Chromium after 30 s without one |
 | `voice.start` | | `id` | Begin a voice message. Refused while not `ready`, while Hermes is answering, or without an OpenRouter key. A newer one cancels an older one |
 | `voice.audio` | `id`, `pcm` | | Some of the recording: base64 of signed 16-bit little-endian mono PCM at 16 kHz, at most 64 KB of base64 a message and 60 s in all |
-| `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed; the answer comes when that is done |
+| `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed by the client that recorded it (with the same short note); the answer comes when that is done |
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
 | `voice.check` | | `voice` | Look for the OpenRouter key again (`lantern stt-key` sends this after saving or clearing it). When that changes whether voice is available, every client gets a fresh `hello` |
+| `screen.size` | `cols`, `rows` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The small display says so when it connects and when its text size changes |
 | `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display says so when it connects |
 | `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
 
@@ -238,7 +239,8 @@ screen can change.
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
 | `new_chat_after_s` | seconds of quiet before the desk shows a fresh chat, from 0 (never) to 604800 (a week) ([above](#a-new-chat-after-a-quiet-spell)) | `14400` |
-| `short_replies` | bool: messages typed on the desk ask for short but complete answers (hold or right-click Send for a full one) | `true` |
+| `short_replies` | bool: messages typed or spoken on the desk ask for short but complete answers (hold or right-click Send for a full one) | `true` |
+| `short_reply_words` | int: the word budget in that note; `0` works it out from the screen that sent the message (`screen.size`), else 20 to 400 | `0` |
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |

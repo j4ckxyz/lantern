@@ -200,6 +200,7 @@ class FakeHermes:
         self.mcp_servers: Dict[str, Dict[str, Dict[str, str]]] = {}
         self.mcp_reloads = 0
         self.styles: List[str] = []  # the desk's note on each turn: brief, full or none
+        self.notes: List[str] = []  # and its words
         self.config: Dict[str, Any] = {"display": {"message_reactions": False}}
         self.token_ttl = 12 * 3600
         self.rpc_log: List[tuple] = []
@@ -838,7 +839,9 @@ class FakeHermes:
     async def _turn(self, ws, runtime: str, stored: str, text: str) -> None:
         self._add(stored, "user", text)
         # Like the model, read the desk's note on its own messages, and answer the words before it.
-        self.styles.append("brief" if "answer in a few short lines" in text else "full" if "full answer is fine" in text else "")
+        brief = "answer in a few short lines" in text or "Answer in at most" in text
+        self.styles.append("brief" if brief else "full" if "full answer is fine" in text else "")
+        self.notes.append(text[text.rfind("(Sent from my Lantern desk"):] if "(Sent from my Lantern desk" in text else "")
         text = text.split("\n\n(Sent from my Lantern desk", 1)[0]
         low = text.lower()
         turn_id = uuid.uuid4().hex[:8]

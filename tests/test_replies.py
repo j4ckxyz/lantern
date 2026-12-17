@@ -47,6 +47,51 @@ def test_desk_messages_ask_for_short_answers_and_the_shared_chat_is_left_alone(r
     run(main())
 
 
+def test_a_screen_that_says_its_size_gets_answers_that_fit_it(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            assert (await screen.op("screen.size", cols=30, rows=8))["ok"]  # the 2.8 inch panel's page
+            start = len(screen.events)
+            await screen.op("send", text="something long please")
+            await screen.wait("turn.end", after=start)
+            note = fake.notes[-1]
+            assert "30 characters by 8 lines" in note and "Answer in at most 50 words" in note, note
+            assert fake.styles[-1] == "brief" and "Three things this week" in screen.last("message")["message"]["text"]
+            mine = next(e["message"] for e in screen.events[start:] if e["type"] == "message" and e["message"]["role"] == "user")
+            assert mine["text"] == "something long please"  # the longer note is hidden as well
+
+            # A budget of one's own, for every screen.
+            await screen.op("settings.set", changes={"short_reply_words": 30})
+            start = len(screen.events)
+            await screen.op("send", text="something long again")
+            await screen.wait("turn.end", after=start)
+            assert "Answer in at most 30 words" in fake.notes[-1]
+
+            # Ctrl+L, or Longer answer: the full version, with no budget.
+            reply = screen.last("message")["message"]
+            start = len(screen.events)
+            await screen.op("expand", message_id=reply["id"])
+            await screen.wait("turn.end", after=start)
+            assert fake.styles[-1] == "full" and "at most" not in fake.notes[-1]
+
+            for cols, rows in ((4, 8), (30, 1), ("30", 8), (30, None)):
+                result = await screen.op("screen.size", cols=cols, rows=rows)
+                assert not result["ok"], (cols, rows)
+    run(main())
+
+
+def test_the_note_fits_the_screen_it_came_from():
+    from lantern.conversation import _NOTE_RE, DESK_NOTE, brief_note, reply_words
+
+    assert reply_words(30, 8) == 50  # the panel: about a screenful and a quarter
+    assert reply_words(28, 15) == 90 and reply_words(8, 2) == 20 and reply_words(200, 100) == 400
+    assert brief_note() == DESK_NOTE["brief"]  # a screen that never said its size
+    assert "at most 40 words" in brief_note(words=40) and "Its screen" not in brief_note(words=40)
+    for note in (brief_note(30, 8), brief_note(30, 8, 25), DESK_NOTE["brief"], DESK_NOTE["full"]):
+        assert _NOTE_RE.sub("", f"Will it rain?\n\n{note}") == "Will it rain?", note
+
+
 def test_side_chats_are_the_desks_own(run, short_tmp, desk_ctx):
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):

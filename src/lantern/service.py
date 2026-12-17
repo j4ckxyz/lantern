@@ -59,6 +59,7 @@ class _Client:
         self._send_text, self._send_bytes, self._close = send_text, send_bytes, close
         self.queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=2000)
         self.captures = False  # it said capture.able: it can draw what it shows as a picture
+        self.page: Optional[Tuple[int, int]] = None  # it said screen.size: the columns and lines of a reply it shows
 
     def send(self, msg: Dict[str, Any]) -> None:
         self._put(json.dumps(msg, separators=(",", ":"), ensure_ascii=False))
@@ -680,6 +681,13 @@ class Service:
             if client is not None:
                 client.captures = True
             return None
+        if op == "screen.size":
+            cols, rows = msg.get("cols"), msg.get("rows")
+            if not (isinstance(cols, int) and isinstance(rows, int) and 8 <= cols <= 200 and 2 <= rows <= 100):
+                raise LanternError("screen.size takes cols (8 to 200) and rows (2 to 100).")
+            if client is not None:
+                client.page = (cols, rows)
+            return None
         if op == "capture.done":
             asked = self._captures.get(str(msg.get("id") or ""))
             if asked is not None and asked[0] is client and not asked[1].done():
@@ -759,9 +767,8 @@ class Service:
         if op in USES:
             c.used()
         if op == "send":
-            length = msg.get("length")
-            style = "full" if length == "full" else "brief" if self.settings.get("short_replies") else ""
-            return {"id": await c.send(str(msg.get("text") or ""), style=style)}
+            style = "full" if msg.get("length") == "full" else self._reply_style()
+            return {"id": await c.send(str(msg.get("text") or ""), style=style, **self._reply_fit(client))}
         if op == "react":
             emoji = msg.get("emoji")
             if emoji is not None and (not isinstance(emoji, str) or not 0 < len(emoji) <= 8):
@@ -807,6 +814,14 @@ class Service:
     def _voice_status(self) -> Dict[str, Any]:
         available = self._voice_available = bool(config.read_key(self.home))
         return {"available": available, "error": "" if available else NO_VOICE_KEY}
+
+    def _reply_style(self) -> str:
+        return "brief" if self.settings.get("short_replies") else ""
+
+    def _reply_fit(self, client: Optional[_Client]) -> Dict[str, Any]:
+        """How long a short answer may be: a budget from settings.toml, else the screen's size."""
+        return {"page": client.page if client is not None else None,
+                "words": int(self.settings.get("short_reply_words") or 0)}
 
     def _voice_start(self, client: Optional[_Client]) -> Dict[str, Any]:
         self._ready()
@@ -901,8 +916,8 @@ class Service:
                  f", ${facts['cost']:.6f}" if isinstance(facts.get("cost"), (int, float)) else "")
         if not text:
             self._voice_fail(voice, "I didn't catch that.")
-        try:
-            message_id = await self.conversation.send(text)
+        try:  # as if typed by the client that recorded it: with the same note, to fit its screen
+            message_id = await self.conversation.send(text, style=self._reply_style(), **self._reply_fit(voice.client))
         except LanternError as exc:
             self._voice_fail(voice, str(exc))
         self._voice = None

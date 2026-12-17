@@ -39,6 +39,25 @@ DESK_NOTE = {
     "full": "(Sent from my Lantern desk: a full answer is fine this time.)",
 }
 _NOTE_RE = re.compile(r"\s*\((?:Sent from my Lantern desk)[^()]*\)\s*$")
+
+
+def reply_words(cols: int, rows: int) -> int:
+    """A short answer's budget for a screen of ``cols`` by ``rows``: about a screenful and a
+    quarter, in words (six characters each with its space, allowing for lines that wrap early)."""
+    low, high = config.REPLY_WORDS
+    return max(low, min(high, round(cols * rows * 1.25 / 6 / 5) * 5))
+
+
+def brief_note(cols: int = 0, rows: int = 0, words: int = 0) -> str:
+    """The desk's note asking for a short answer. Given the screen it was sent from (or a budget of
+    its own), it says how many words fit: models keep to a number far better than to "brief"."""
+    if not words and cols > 0 and rows > 0:
+        words = reply_words(cols, rows)
+    if not words:
+        return DESK_NOTE["brief"]
+    screen = f" Its screen shows {cols} characters by {rows} lines." if cols > 0 and rows > 0 else ""
+    return (f"(Sent from my Lantern desk.{screen} Answer in at most {words} words, in plain sentences, "
+            "with the answer itself first. Be complete but brief. I can ask for more.)")
 _ATTACHED_CONTEXT = "\n\n--- Attached Context ---"
 _DEFAULT_NAME = "Hermes"
 EARLIER_TITLE = "Earlier chat"  # a main chat a quiet spell set aside, in lists and headers
@@ -414,10 +433,12 @@ class Conversation:
 
     # -- talking ----------------------------------------------------------------------------
 
-    async def send(self, text: str, display: str = "", style: str = "") -> str:
+    async def send(self, text: str, display: str = "", style: str = "", page: Optional[tuple] = None,
+                   words: int = 0) -> str:
         """Send a message in the open chat. ``display`` is what the screen shows when it differs from
         what Hermes is sent (a command that expands into a longer prompt). ``style`` (``brief`` or
-        ``full``) adds the desk's note for this one turn."""
+        ``full``) adds the desk's note for this one turn; a brief one fits ``page`` (the columns and
+        lines of the screen it came from), or ``words`` when that is set."""
         assert self.hermes is not None
         text = (text or "").strip()
         if not text:
@@ -431,7 +452,10 @@ class Conversation:
         elif not self.sid:
             await self.open(self.view["profile"], self.view.get("session_id") or None, kind=self.view.get("kind", "main"))
         message = {"id": f"u{uuid.uuid4().hex[:12]}", "role": "user", "text": display or text, "ts": time.time(), "media": []}
-        if style in DESK_NOTE:
+        if style == "brief":
+            cols, rows = page or (0, 0)
+            text = f"{text}\n\n{brief_note(cols, rows, words)}"
+        elif style in DESK_NOTE:
             text = f"{text}\n\n{DESK_NOTE[style]}"
         self._own_turn = True
         self.view["messages"].append(message)

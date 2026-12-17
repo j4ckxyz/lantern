@@ -381,6 +381,45 @@ def test_ctrl_o_lists_the_chats_and_ctrl_n_starts_one():
     assert k.feed([("chats", 1)], 0.5, screen(armed_at=1.0)) == []
 
 
+def test_ctrl_l_asks_for_the_longer_answer():
+    reader = keys.Reader("keyboard")
+    reader.feed(keys.key(KEY_LEFTCTRL, 1))
+    assert reader.feed(keys.key(keys.KEY_L, 1) + keys.key(keys.KEY_L, 0)) == [("more", 1)]
+    reader.feed(keys.key(KEY_LEFTCTRL, 0))
+    assert reader.feed(keys.key(keys.KEY_L, 1)) == [("text", ord("l"))]  # without Ctrl it types
+
+    k = keys.Keys()
+    assert k.feed([("more", 1)], 5.0, screen(typing=True)) == [("more",)]
+    assert k.feed([("more", 1)], 5.0, screen(chats=3)) == []  # not from the list of chats
+    assert k.feed([("more", 1)], 5.0, screen(buttons=APPROVAL)) == []
+    assert k.feed([("more", 1)], 5.0, screen(mode="rest")) == [("wake",)]
+
+
+def test_ctrl_l_asks_for_the_newest_reply_in_full(run):
+    from lantern.display.app import Display
+    from lantern.display.outputs import Memory
+
+    sent = []
+
+    class Link:
+        async def request(self, op, timeout=30, **fields):
+            sent.append((op, fields))
+            return {}
+
+    async def main():
+        display = Display(Memory(320, 240, canvas.RGB24))
+        display.link = Link()
+        display.model.messages = [{"id": "a1", "role": "assistant", "text": "First."},
+                                  {"id": "u2", "role": "user", "text": "And?"},
+                                  {"id": "a2", "role": "assistant", "text": "Second."}]
+        await display._more()
+        assert sent == [("expand", {"message_id": "a2"})]
+        display.model.messages = [{"id": "u1", "role": "user", "text": "Hello"}]
+        await display._more()
+        assert len(sent) == 1 and "no answer here" in display.model.notice[0]
+    run(main())
+
+
 def test_the_list_of_chats_moves_opens_and_closes():
     k = keys.Keys()
     shown = screen(chats=3)
