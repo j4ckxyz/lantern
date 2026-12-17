@@ -100,13 +100,15 @@ def test_turning_it_off_takes_the_desk_out_of_hermes(run, short_tmp, desk_ctx):
         async with desk_ctx(short_tmp) as (fake, service, screen):
             await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
             url = service.desk.status["url"]
+            start = len(screen.events)  # the desk starts "off", so only an "off" after this counts
             await screen.op("settings.set", changes={"hermes_tools": False})
-            await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "off")
+            await screen.wait("mcp", after=start, where=lambda e: e["mcp"]["state"] == "off")
             assert "lantern-desk" not in fake.mcp_servers["default"]
             with pytest.raises((urllib.error.URLError, ConnectionError, OSError)):
                 urllib.request.urlopen(url, timeout=3)
+            start = len(screen.events)
             await screen.op("settings.set", changes={"hermes_tools": True})
-            await screen.wait("mcp", after=len(screen.events) - 1, where=lambda e: e["mcp"]["state"] == "connected")
+            await screen.wait("mcp", after=start, where=lambda e: e["mcp"]["state"] == "connected")
             assert "lantern-desk" in fake.mcp_servers["default"]
     run(main())
 

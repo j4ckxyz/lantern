@@ -585,7 +585,9 @@ class FakeHermes:
         server = self.mcp_servers[profile][name]
         headers = {"Authorization": f"Bearer {server['token']}", "Accept": "application/json, text/event-stream",
                    "Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
-        async with aiohttp.ClientSession() as http:
+        # A time limit: on Python 3.11 a server that closes while a connection is being accepted can
+        # leave it open and unread, and the request would wait forever.
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as http:
             body = {"jsonrpc": "2.0", "id": uuid.uuid4().hex[:8], "method": method, "params": params or {}}
             async with http.post(server["url"], json=body, headers=headers) as response:
                 if response.status >= 400:

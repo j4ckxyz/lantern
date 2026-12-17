@@ -76,9 +76,13 @@ class Screen:
                 continue
             self.events.append(msg)
             if msg.get("type") == "hello":
-                # The state at connection counts as a link state: on a fast machine the service is
-                # already ready before the screen connects, and no later link event comes.
+                # The state at connection counts as an event of each kind it carries: the service
+                # can be ready, registered with Hermes and done learning what Hermes lacks before
+                # the screen connects, and then no later event comes.
                 self.events.append({"type": "link", "state": msg.get("state"), "from_hello": True})
+                for kind in ("mcp", "features", "hermes"):
+                    if msg.get(kind) is not None:
+                        self.events.append({"type": kind, kind: msg[kind], "from_hello": True})
 
     async def op(self, op: str, **fields: Any) -> Dict[str, Any]:
         self._n += 1
