@@ -446,6 +446,18 @@ wss.on('connection', (ws, req) => {
         ],
       })
     }
+    if (t.includes('lock the desk')) {
+      // Hermes's lock_screen tool: the screen locks once the reply is done; only a touch unlocks it.
+      const tools = [{ id: 'l1', name: 'mcp_lantern_desk_lock_screen', label: 'Locking the desk', state: 'running' }]
+      activity(turn, '', tools)
+      await sleep(400)
+      tools[0] = { ...tools[0], state: 'done', duration_s: 0.1 }
+      activity(turn, '', [...tools])
+      out({ type: 'lock', off: false })
+      const said = 'Locked. Touch the screen to wake it.'
+      await stream(turn, said)
+      return finish(turn, said)
+    }
     if (t.includes('lock screen') || t.includes('colours')) {
       // Hermes using the desk's own MCP tools (src/lantern/mcp.py), as it would for real.
       const widgets = t.includes('lock screen')

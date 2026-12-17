@@ -201,6 +201,37 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "hermes_screenshots": False,
 }
 ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
+
+# What Hermes may change through the desk's tools (deskhost.py): how the desk looks, sounds and
+# rests, and how it shows chats. Everything else is the owner's alone, for the reason given, which
+# is what Hermes is told if it tries (docs/configuration.md, "What Hermes may change").
+HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "sounds", "sound_volume", "speech_volume",
+                   "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
+                   "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
+                   "short_reply_words")
+_HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
+OWNER_ONLY: Dict[str, str] = {
+    "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
+    "hermes_tools": "Which tools Hermes has is the owner's to decide.",
+    "hermes_screenshots": "Whether Hermes may see the screen is the owner's to decide, in settings.toml only.",
+    "button": "It decides how approvals are answered, which is the owner's alone.",
+    "button_approval": "It decides how approvals are answered, which is the owner's alone.",
+    "stt_model": "Where voice messages are sent is the owner's to decide.",
+    "stt_providers": "Where voice messages are sent is the owner's to decide.",
+    "stt_language": "Where voice messages are sent is the owner's to decide.",
+    "mic": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE, "display_rotate": _HARDWARE,
+    "display_theme": _HARDWARE, "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
+    "display_font": _HARDWARE,
+}
+
+
+def hermes_may_not(key: str) -> str:
+    """Why Hermes may not change ``key``, or "" when it may."""
+    if key in HERMES_SETTINGS:
+        return ""
+    if key not in ALL_DEFAULTS:
+        return f"There is no setting called {key}."
+    return OWNER_ONLY.get(key, "It is the owner's to change.")
 # Each display_* setting, and the variable in /etc/default/lantern-display it stands for.
 DISPLAY_ENV = {"display_fb": "LANTERN_DISPLAY_FB", "display_rotate": "LANTERN_DISPLAY_ROTATE",
                "display_theme": "LANTERN_DISPLAY_THEME", "display_touch": "LANTERN_DISPLAY_TOUCH",

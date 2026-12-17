@@ -21,6 +21,7 @@ should read [The settings file](#the-settings-file) and then
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
 | Lining the small display's touch up with its picture | `lantern display --calibrate` |
 | Whether Hermes may see the screen | `hermes_screenshots = true` in the file ([off unless you turn it on](#letting-hermes-see-the-screen)) |
+| What Hermes may change for you, and what it never can | [What Hermes may change](#what-hermes-may-change) |
 | Which screen, the boot overlays, Tailscale, SSH | the installer's [options](#install-options) |
 
 To see how things stand: `lantern status` (the connection and the open chat), `lantern config`
@@ -423,6 +424,46 @@ through its vision tool, which sends it to whichever vision model Hermes is set 
 on the screen at that moment is in it, so leave this off if the desk shows things you would not
 paste into a chat with Hermes. Only the small display can take a picture of itself for now; with
 the touch screen, Hermes is told that no screen here can.
+
+## What Hermes may change
+
+The desk is one of Hermes's MCP servers (`hermes_tools`), so you can ask Hermes, by voice or by
+typing, to do what you could do on the desk's keyboard:
+
+| Ask for | Hermes's tool | What happens |
+|---|---|---|
+| "Lock the desk", "turn the screen off" | `lock_screen` | The lock screen (or, with `screen_off`, a dark screen) at once. Only you end it, with a touch or a key: no tool unlocks the desk. A question or an approval for you still shows |
+| "A new chat", "go back to yesterday's chat" | `new_chat`, `list_chats`, `open_chat` | As Ctrl+N and Ctrl+O. It waits for the reply Hermes is writing, so that reply is not cut off |
+| "Bigger text", "the light theme", "the ember look", "dim it after a minute" | `change_settings` | The settings below, checked as `lantern config set` checks them, written to `settings.toml` like any other change. The answer gives each value before, so "put it back" sets exactly that again |
+| "Back to how it was out of the box" | `restore_defaults` | Named settings, or all of them, back to the desk's own defaults: their lines in `settings.toml` are commented out, so the shipped values apply again. All of them also drops the colours Hermes chose. This undoes your own choices too |
+| Widgets, colours, a notice | `put_widget`, `set_theme`, `show_notice` and the rest | As before: [looks](#looks-colours-and-typefaces) and the lock screen's widgets |
+
+Each change shows on the screen for a few seconds ("Hermes changed text size, theme.") and in
+the service's log. `desk_status` tells Hermes each setting it may change, what it takes, its
+value now and its default.
+
+The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`, `sounds`,
+`sound_volume`, `speech_volume`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
+`quiet_start`, `quiet_end`, `touch_keyboard`, `default_profile`, `new_chat_after_s`,
+`conversations`, `short_replies` and `short_reply_words`.
+
+**What stays yours.** Hermes can reach your email and the rest of your life, so the desk keeps a
+few things out of its reach. The service enforces these, whatever a tool is sent, and Hermes is
+told the reason when it tries:
+
+- **The lock.** Hermes can lock the desk but never unlock it, and never change `lock_after_s`.
+  (Hermes can make the small display rest sooner with `dim_after_s`, never later than
+  `lock_after_s`.) The lock is a clock and widgets, not a password: see [the lock](#secrets).
+- **Approvals.** No tool answers one, and `button` and `button_approval`, which decide how they
+  are answered, are yours. Approvals from the desk are "once" or "deny" in any case.
+- **Its own reach.** `hermes_tools` and `hermes_screenshots` are yours; the second only in this
+  file.
+- **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.
+- **The hardware.** `mic`, `touch_calibration` and every `display_*` setting.
+- **Secrets.** The sign-in and the OpenRouter key never cross to Hermes: no tool reads them and
+  `desk_status` does not include them.
+- **The machine.** No tool reaches SSH, the network, Tailscale, packages, `sudo` or a shell. The
+  service runs as its own account, which has none of them.
 
 ## The desk's own configuration
 

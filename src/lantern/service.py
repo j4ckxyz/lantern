@@ -107,6 +107,7 @@ class _Voice:
 
 SETTINGS_POLL_S = 2.0  # how often settings.toml is looked at for changes
 QUIET_CHECK_S = 30.0  # how often the open chat is looked at for a quiet spell (new_chat_after_s)
+AFTER_REPLY_MAX_S = 600.0  # a chat Hermes asked for waits this long at most for its reply to finish
 # What someone does with the open chat: each starts its quiet spell again (as do commands, and a
 # voice message by the message it sends).
 USES = frozenset({"send", "react", "expand", "history.more", "speak", "answer", "chat.open", "chat.new",
@@ -160,6 +161,8 @@ class Service:
         self._voice_available = False  # as the last hello said
         self.desk = DeskHost(self.home, self.broadcast)
         self.desk.screen_picture = self.picture_for_hermes
+        self.desk.control, self.desk.details = self.desk_control, self.desk_details
+        self._hermes_tasks: Set["asyncio.Future[Any]"] = set()  # chats Hermes asked for, waiting on its reply
         self._captures: Dict[str, Tuple[_Client, "asyncio.Future[Dict[str, Any]]"]] = {}
         self._captured_at = -1e9  # when Hermes last asked to see the screen (monotonic)
         self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
@@ -210,7 +213,7 @@ class Service:
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
-        for task in (self._settings_task, self._quiet_task):
+        for task in (self._settings_task, self._quiet_task, *self._hermes_tasks):
             if task is not None:
                 task.cancel()
         if self.pairing is not None:
@@ -571,6 +574,145 @@ class Service:
             client.send({"type": "result", "req": req, "op": op, "ok": True, **(result or {})})
 
     # -- Hermes looking at the screen ----------------------------------------------------------
+
+    # -- what Hermes may do on the desk (its MCP tools) ---------------------------------------------
+
+    def desk_details(self) -> Dict[str, Any]:
+        """What desk_status adds from here: the screen, the chat on show, and every setting Hermes
+        may change (its value, its default and what it takes)."""
+        values = dict(self.settings)
+        values["colours"] = self._look_name()
+        pages = [c.page for c in self.clients if c.page]
+        device = (f"Lantern desk with a small display: {pages[0][0]} characters by {pages[0][1]} lines of text"
+                  if pages else "Lantern desk with a 5-inch touchscreen (640x360 points, landscape)")
+        view = self.conversation.view
+        return {
+            "device": device,
+            "chat": {"profile": view.get("profile"), "session_id": view.get("session_id"), "kind": view.get("kind"),
+                     "fresh": bool(view.get("fresh")), "many_chats": bool(self.settings.get("conversations"))},
+            "settings": {k: {"value": values.get(k), "default": config.ALL_DEFAULTS[k], "takes": config.allowed(k)}
+                         for k in config.HERMES_SETTINGS},
+            "looks": theme_mod.look_names(self.home),
+            "owner_only": sorted(config.OWNER_ONLY),
+        }
+
+    async def desk_control(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
+        """What Hermes's tools do beyond widgets and colours (deskhost.CONTROL_TOOLS). The limits
+        are here, whatever the tools offer: nothing here unlocks the desk, answers an approval,
+        reads a secret, or changes a setting that is the owner's alone (config.OWNER_ONLY)."""
+        c = self.conversation
+        if name == "lock_screen":
+            off = args.get("screen_off") is True
+            self.broadcast({"type": "lock", "off": off})
+            log.info("Hermes locked the screen%s", " and switched it off" if off else "")
+            return {"locked": True, "screen_off": off}
+        if name == "change_settings":
+            raw = args.get("changes")
+            if not isinstance(raw, dict) or not raw:
+                raise LanternError("changes is an object of setting names and their new values.")
+            changes: Dict[str, Any] = {}
+            for key, value in raw.items():
+                why = config.hermes_may_not(str(key))
+                if why:
+                    raise LanternError(f"{key}: {why} Nothing was changed.")
+                try:
+                    changes[key] = config.check_setting(key, value)
+                except ValueError as exc:
+                    raise LanternError(f"{exc} Nothing was changed.") from None
+            self._check_choices(changes)
+            done = await self._hermes_write(changes)
+            self._tell_owner("Hermes changed", done)
+            return {"changed": done}
+        if name == "restore_defaults":
+            everything = args.get("all") is True
+            names = list(config.HERMES_SETTINGS) if everything else args.get("settings")
+            if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+                raise LanternError("settings is a list of setting names, or all is true.")
+            for key in names:
+                why = config.hermes_may_not(key)
+                if why:
+                    raise LanternError(f"{key}: {why} Nothing was changed.")
+            done = await self._hermes_write({k: None for k in names})
+            if everything and self.desk.hermes_theme:
+                self.desk.set_theme({})
+            self._tell_owner("Hermes put back", done)
+            return {"restored": done, **({"colours": "the look's own"} if everything else {})}
+        self._ready()
+        if name == "list_chats":
+            limit = args.get("limit") if isinstance(args.get("limit"), int) else 10
+            rows = await c.sessions(c.view["profile"], limit=max(1, min(int(limit), 30)),
+                                    main=not self.settings.get("conversations"))
+            return {"chats": [{k: r.get(k) for k in ("id", "title", "preview", "last_active", "is_main")} for r in rows]}
+        if name == "new_chat":
+            waits = self._after_reply(self._new_chat_for_hermes)
+            return {"new_chat": "once this reply is finished" if waits else "now"}
+        if name == "open_chat":
+            sid = str(args.get("session_id") or "").strip()
+            if not sid or len(sid) > 200 or not sid.isprintable():
+                raise LanternError("session_id is a chat's id from list_chats, or main.")
+            profile = c.view["profile"]
+            waits = self._after_reply(lambda: c.open(profile, None if sid == "main" else sid))
+            return {"open_chat": sid, "when": "once this reply is finished" if waits else "now"}
+        raise LanternError(f"Unknown tool {name}.")
+
+    def _check_choices(self, changes: Dict[str, Any]) -> None:
+        """What only the desk knows: the looks it has, and the bots on this Hermes."""
+        if "colours" in changes and changes["colours"] not in theme_mod.look_names(self.home):
+            raise LanternError(f"There is no look called {changes['colours']}; desk_status lists them. Nothing was changed.")
+        names = [p.get("name") for p in self.conversation.profiles]
+        if "default_profile" in changes and names and changes["default_profile"] not in names:
+            raise LanternError(f"There is no bot called {changes['default_profile']} (there are: {', '.join(map(str, names))}). "
+                               "Nothing was changed.")
+
+    def _hermes_values(self) -> Dict[str, Any]:
+        return {**self.settings, "colours": self._look_name()}
+
+    async def _hermes_write(self, changes: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        """Write ``changes`` to settings.toml (None: back to the default), apply them, and say what
+        each was before and is now."""
+        before = self._hermes_values()
+        try:
+            self._settings_seen = _stamp(config.write_settings(changes, self.home))
+        except ValueError as exc:  # a mistake in the file that a person must fix first
+            raise LanternError(str(exc)) from None
+        except OSError as exc:
+            raise LanternError(f"The desk could not save its settings: {exc.strerror or exc}") from None
+        await self.reload_settings()
+        after = self._hermes_values()
+        log.info("Hermes set %s", ", ".join(sorted(changes)))
+        return {k: {"from": before.get(k), "to": after.get(k)} for k in changes}
+
+    def _tell_owner(self, what: str, done: Dict[str, Dict[str, Any]]) -> None:
+        """Every change Hermes makes shows on the screen for a few seconds."""
+        moved = [k.replace("_", " ") for k, v in done.items() if v["from"] != v["to"]]
+        if moved:
+            self.broadcast({"type": "notice", "level": "info", "ttl_s": 8, "text": f"{what} {', '.join(moved)}."})
+
+    async def _new_chat_for_hermes(self) -> None:
+        if self.settings.get("conversations"):
+            await self.conversation.new_chat(None)
+        else:
+            await self.conversation.fresh()  # the one conversation's next main chat
+
+    def _after_reply(self, action) -> bool:
+        """Do ``action`` once the reply on the desk has finished (now if none is being written), so a
+        chat Hermes asks for never cuts off the reply it is writing. True when it waits."""
+        waits = bool(self.conversation.turn)
+
+        async def run() -> None:
+            give_up = time.monotonic() + AFTER_REPLY_MAX_S
+            while self.conversation.turn and time.monotonic() < give_up:
+                await asyncio.sleep(0.25)
+            try:
+                await action()
+            except Exception as exc:
+                log.info("what Hermes asked for could not be done: %s", exc)
+                self.broadcast({"type": "notice", "level": "warning", "ttl_s": 8, "text": str(exc)})
+
+        task = asyncio.ensure_future(run())
+        self._hermes_tasks.add(task)
+        task.add_done_callback(self._hermes_tasks.discard)
+        return waits
 
     async def picture_for_hermes(self) -> mcp.Picture:
         """A PNG of what the screen shows, for Hermes's look_at_screen. Only when the person

@@ -40,14 +40,19 @@ class Picture:
         self.data, self.mime, self.note = data, mime, note
 
 INSTRUCTIONS = (
-    "This is the owner's Lantern: a small desk device (a 5-inch landscape touchscreen) that talks to you. "
-    "Messages typed on it end with a note in brackets, \"Sent from my Lantern desk\", saying how long to answer; follow it for that message only. "
-    "When the owner is away from the conversation the desk shows a lock screen: a large clock and up to "
+    "This is the owner's Lantern: a small desk device with a screen that talks to you. "
+    "Messages typed or spoken on it end with a note in brackets, \"Sent from my Lantern desk\", saying how long to answer; follow it for that message only. "
+    "When the owner is away from the conversation the desk shows a lock screen: a clock and up to "
     "8 widgets you define as JSON with these tools (weather, clocks in other time zones, an inbox count, a "
     "short list, anything). Widgets can fetch their own data from a public JSON address, or you can push "
     "new values with update_widget_data (for example from a scheduled job). You can also change the "
-    "desk's colours with set_theme. Call desk_status first to see what is there. If the owner has allowed "
-    "it, look_at_screen gives you a picture of what the desk shows.")
+    "desk's colours with set_theme, and do for the owner what they could do on the desk's keyboard: lock "
+    "the screen, start or open a chat, change its settings (text size, theme, look, sleep times and more) "
+    "and put them back. Call desk_status first: it lists each setting you may change, its value and its "
+    "default. The owner keeps a few things to themselves, and the desk refuses them whatever you send: "
+    "unlocking it, the lock's timing, answering approvals, which tools you have, where voice goes, its "
+    "hardware set-up, and its secrets. If the owner has allowed it, look_at_screen gives you a picture of "
+    "what the desk shows.")
 
 _WIDGET_HELP = (
     "A widget is an object: id (lower-case, unique), type, title, size ('small' or 'wide'), and by type: "
@@ -105,6 +110,40 @@ TOOLS: List[Dict[str, Any]] = [
                     "desk is being set up, resting or off, or while someone is typing. The desk tells the "
                     "owner each time. At most one every 10 seconds.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "lock_screen",
+     "description": "Show the desk's lock screen now (the clock and your widgets), as if it had been left alone; "
+                    "screen_off: true switches the screen off instead (the touch screen shows its lock screen). "
+                    "Only the owner can unlock it, by touching it or pressing a key: no tool unlocks it.",
+     "inputSchema": {"type": "object", "properties": {"screen_off": {"type": "boolean"}}, "additionalProperties": False}},
+    {"name": "change_settings",
+     "description": "Change the desk's settings, as its owner could on the desk: changes is an object of setting "
+                    "names and values, such as {\"text_size\": \"large\", \"theme\": \"light\"}. desk_status lists "
+                    "each setting you may change, what it takes, its value now and its default. The answer gives "
+                    "each one's value before, so you can put it back exactly. The desk shows the owner what changed. "
+                    "The lock's timing, approvals, your own tools, voice's provider and the hardware set-up are "
+                    "the owner's alone and are refused.",
+     "inputSchema": {"type": "object", "properties": {"changes": {"type": "object"}}, "required": ["changes"],
+                     "additionalProperties": False}},
+    {"name": "restore_defaults",
+     "description": "Put settings back to the desk's own defaults (the owner's file stops setting them): settings is "
+                    "a list of names, or all: true for every setting you may change, and the colours you chose too. "
+                    "This undoes the owner's own choices as well; to undo only your change, use change_settings "
+                    "with the value it said was there before.",
+     "inputSchema": {"type": "object", "properties": {"settings": {"type": "array", "items": {"type": "string"}},
+                                                      "all": {"type": "boolean"}}, "additionalProperties": False}},
+    {"name": "new_chat",
+     "description": "Start a new chat on the desk, as its New chat does. It happens once the reply you are writing "
+                    "is finished, and that reply stays in this chat.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "list_chats",
+     "description": "The desk's recent chats, newest first: id, title, preview, last_active, is_main.",
+     "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 30}},
+                     "additionalProperties": False}},
+    {"name": "open_chat",
+     "description": "Show one of the desk's chats: session_id from list_chats, or \"main\" for the main chat. Like "
+                    "new_chat, it happens once the reply you are writing is finished.",
+     "inputSchema": {"type": "object", "properties": {"session_id": {"type": "string"}}, "required": ["session_id"],
+                     "additionalProperties": False}},
     {"name": "show_notice",
      "description": "Show a short message on the desk's screen for a while (for example a reminder).",
      "inputSchema": {"type": "object", "properties": {

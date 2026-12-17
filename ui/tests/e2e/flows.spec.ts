@@ -545,3 +545,14 @@ test('Settings: short replies can be turned off, and Hermes can be told about re
   await say(page, 'something long')
   await expect(page.locator('.msg-agent').last().locator('table')).toBeVisible()
 })
+
+test('Hermes can lock the desk, and only a touch wakes it', async ({ page }) => {
+  await openChat(page)
+  await say(page, 'lock the desk')
+  await expect(page.locator('.lock')).toBeVisible()
+  // Its reply arrives underneath, and does not wake the desk.
+  await expect(page.locator('.msg-agent').last()).toContainText('Locked. Touch the screen to wake it.')
+  await expect(page.locator('.lock')).toBeVisible()
+  await page.locator('.lock').click()
+  await expect(page.locator('.lock')).toHaveCount(0)
+})

@@ -38,6 +38,10 @@ class Model:
         self.settings: Dict[str, Any] = dict(config.SETTINGS_DEFAULTS)
         self.theme: Dict[str, Any] = {}  # the desk's look (settings.toml's colours, or Hermes's): its accent
         self.widgets: List[Dict[str, Any]] = []  # the lock screen's, from Hermes (src/lantern/widgets.py)
+        # Hermes locked the screen (its lock_screen tool): resting until a person touches it or
+        # presses a key, whatever else arrives meanwhile. ``locked_off``: dark rather than resting.
+        self.locked = False
+        self.locked_off = False
         self.activity_at = time.monotonic()  # the last thing worth waking the screen for
         self.prompt_at = 0.0  # when the prompt on screen arrived: its buttons wait a moment first
         # Voice messages: whether the service can take them, and where the current one is.
@@ -156,6 +160,9 @@ class Model:
             self.settings.update(msg.get("settings") or {})
         elif kind == "theme":
             self.theme = dict(msg.get("theme") or {})
+        elif kind == "lock":
+            self.locked, self.locked_off = True, bool(msg.get("off"))
+            self.chats = None
         elif kind == "widgets":
             self.widgets = _widgets(msg.get("widgets"))  # shown while resting; no reason to wake
         elif kind == "pair":

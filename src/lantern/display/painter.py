@@ -326,10 +326,14 @@ class Painter:
             return "service"
         if model.state in ("setup", "signin"):
             return model.state
-        if model.turn is not None or model.prompt is not None or model.pairing or model.voice:
-            return "chat"
         idle = self._idle_for(model, now)
         rest, off = rest_after(model.settings), float(model.settings.get("off_after_s") or 0)
+        if model.locked and model.prompt is None and not model.pairing:
+            # Locked by Hermes: only a person wakes it (a question for them still shows).
+            dark = model.locked_off or (off and idle >= off) or quiet_hours(model.settings, wall)
+            return "off" if dark else "rest"
+        if model.turn is not None or model.prompt is not None or model.pairing or model.voice:
+            return "chat"
         if off and idle >= off:
             return "off"
         if rest and idle >= rest:
