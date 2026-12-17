@@ -206,6 +206,8 @@ Kept by the service in `$LANTERN_HOME/settings.json`, so they survive restarts a
 | `accent` | `amber`, `green`, `blue`, `white`: the highlight colour. The small display uses it; the touch screen does not yet | `amber` |
 | `mic` | an ALSA capture device such as `plughw:CARD=Device,DEV=0`, or `""` for the first USB microphone | `""` |
 | `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
+| `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
+| `button_approval` | `tap` (on an approval a tap of the button allows once and a hold denies) or `hold` (a press moves between Deny and Allow once, and a hold answers) | `tap` |
 
 ## Voice messages
 
