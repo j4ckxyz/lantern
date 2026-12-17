@@ -9,9 +9,17 @@
 #
 # --small-display is for a small panel instead of the Touch Display 2, such as a 2.8-inch ILI9341
 # on the SPI pins: no browser, just the conversation as text (lantern-display.service). Give the
-# panel's driver with --overlay, one config.txt line each time; docs/small-display.md has the lines
-# for that panel. Here --rotate turns the picture in software (default 0); the driver's own
-# rotate= is better where it has one. Settings: /etc/default/lantern-display.
+# panel's driver with --overlay, one config.txt line each time. For the 2.8-inch ILI9341 module
+# wired as in docs/small-display.md:
+#   --overlay dtparam=spi=on
+#   --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270
+#   --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
+# Without the touch layer's links, leave out the ads7846 line; a push button between GPIO 26 and
+# ground (pins 37 and 39) then does what touch would, with this line:
+#   --overlay dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern
+# (582 is a key nothing else uses; without keycode= the button would be the power key.)
+# Here --rotate turns the picture in software (default 0); the driver's own rotate= is better
+# where it has one. Settings: /etc/default/lantern-display.
 # Run again, the installer keeps the small display and its --overlay lines unless given new ones;
 # --touch-display goes back to the Touch Display 2.
 #
@@ -305,6 +313,8 @@ install_units() {
 
 lock_ssh() {
     [ "$LOCK_SSH" = 1 ] || return 0
+    # grep reads from a process substitution, not a pipe: under pipefail, grep -q quitting early
+    # could make a pipe's writer fail and the test come out false (ShellCheck SC2337).
     if grep -q '"BackendState": *"Running"' < <(tailscale status --json 2>/dev/null) &&
        grep -q '"RunSSH": *true' < <(tailscale debug prefs 2>/dev/null); then
         if confirm "Tailscale SSH is on. Turn OpenSSH off, so the desk is reachable only over Tailscale?"; then
@@ -339,10 +349,11 @@ main() {
   2. Reboot: sudo reboot. The small display says what to do next. Give the desk your Hermes
      address here: lantern setup hermes.<your-tailnet>.ts.net
      (or run lantern pair and do it from your phone). Then try: lantern send hello
-  3. With a touch panel: lantern display --calibrate, then tap the three crosses.
-  4. Voice messages (hold the screen and speak) need a USB microphone and an OpenRouter key:
-     lantern stt-key, then paste the key when asked. Try it with: lantern talk
-  5. Nothing on the panel? lantern display --list shows the framebuffers, touch panel and
+  3. With a touch panel: lantern display --calibrate, then press the three targets. Without
+     one, a button on the header, a USB keyboard or a mouse does the same (no setup needed).
+  4. Voice messages (hold the screen, the button or Space, and speak) need a USB microphone and
+     an OpenRouter key: lantern stt-key, then paste the key when asked. Try it with: lantern talk
+  5. Nothing on the panel? lantern display --list shows the framebuffers, touch panel, keys and
      microphone the desk can see, and docs/small-display.md has the rest.
 NEXT
         return

@@ -16,13 +16,14 @@ from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 Cell = Tuple[str, str]  # one character and its style
 Has = Callable[[str], bool]
 
-# Styles: "" body text, "bold", "head" (headings), "code", "dim", "link", "quote", "error", "user".
+# Styles: "" body text, "bold", "head" (headings), "code", "dim", "link", "quote", "error", "user",
+# "mark" (a list's bullet or number).
 
 
 class Line:
-    """One row on the screen. ``kind`` tells the painter how to draw it: "text", "user" (a bar
-    beside it), "code" (a band behind it), "rule", "gap" (half a row of space) or "big" (twice the
-    size, for a pairing code)."""
+    """One row on the screen. ``kind`` tells the painter how to draw it: "text", "user" (your own
+    message, in its bubble), "code" (a band behind it), "quote" (a bar beside it), "rule", "gap"
+    (half a row of space) or "big" (twice the size, for a pairing code)."""
 
     __slots__ = ("runs", "kind")
 
@@ -318,9 +319,8 @@ def markdown(text: str, cols: int, has: Has) -> List[Line]:
                 i += 1
             if i < len(rows) and rows[i].strip() == ">":
                 i += 1
-            bar = "│ " if has("│") else "| "
-            prefix = [(c, "dim") for c in bar]
-            block(wrap(_cleaned(inline(" ".join(said), "quote"), has), cols, prefix, prefix), "quote")
+            indent = [(" ", "quote"), (" ", "quote")]  # the painter draws the bar in this space
+            block(wrap(_cleaned(inline(" ".join(said), "quote"), has), cols, indent, indent, kind="quote"), "quote")
             continue
         item = _ITEM.match(row)
         if item:
@@ -334,7 +334,7 @@ def markdown(text: str, cols: int, has: Has) -> List[Line]:
             level = min(len(indent) // 2, 3)
             mark = bullet if marker in "-*+" else marker
             lead = "  " * level + mark + " "
-            first = [(c, "dim" if marker in "-*+" else "") for c in lead]
+            first = [(c, "mark") for c in lead]
             rest = [(" ", "")] * len(lead)
             block(wrap(_cleaned(inline(body), has), cols, first, rest), "item")
             continue

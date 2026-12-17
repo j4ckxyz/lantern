@@ -4,9 +4,10 @@ The kernel turns the panel into an input device (``/dev/input/eventN``); this re
 with nothing but ``struct``. A resistive panel is noisy, so:
 
 - a reading counts only with the pen down and, where the panel reports it, enough pressure;
-- a touch begins after two steady readings in a row, at their median, and ends only after
-  the pen has been up for a moment, so a flicker of contact is not a second tap;
-- raw readings become pixels through a calibration (three taps on crosshairs, saved in the
+- a touch begins after two readings in a row that agree (within a few per cent of the panel's
+  range), at their median, and ends only after the pen has been up for a moment, so a flicker of
+  contact is not a second tap;
+- raw readings become pixels through a calibration (three taps on targets, saved in the
   settings), which also takes care of the panel being turned or mirrored.
 """
 
@@ -33,6 +34,7 @@ def _eviocgabs(code: int) -> int:
 
 RELEASE_S = 0.06  # the pen must stay up this long before a touch is over
 PRESSURE_SHARE = 0.05  # readings below this share of the panel's pressure range are not a touch
+STEADY_SHARE = 0.04  # two readings closer than this share of each axis's range are steady
 
 
 class Sample(NamedTuple):
@@ -119,7 +121,7 @@ def stretch(x_range: Tuple[int, int], y_range: Tuple[int, int], width: int, heig
 
 
 def targets(width: int, height: int) -> List[Tuple[int, int]]:
-    """Where the three calibration crosshairs go: far apart, and not in a line."""
+    """Where the three calibration targets go: far apart, and not in a line."""
     return [(width * 15 // 100, height * 20 // 100), (width * 85 // 100, height * 50 // 100),
             (width * 35 // 100, height * 85 // 100)]
 
@@ -131,13 +133,17 @@ class Reader:
     reading, and returns what happened: ``("down", x, y)``, ``("move", x, y)`` and ``("up", x, y)``
     in raw units. ``tick`` ends a touch whose pen has stayed up long enough."""
 
-    def __init__(self, pressure_range: Optional[Tuple[int, int]] = None):
+    def __init__(self, pressure_range: Optional[Tuple[int, int]] = None,
+                 x_range: Optional[Tuple[int, int]] = None, y_range: Optional[Tuple[int, int]] = None):
         self._buffer = b""
         self._x = self._y = 0
         self._pressure: Optional[int] = None
         self._contact = False
         low, high = pressure_range or (0, 0)
         self._min_pressure = low + (high - low) * PRESSURE_SHARE if high > low else 0
+        # A resistive panel's first reading as the pen lands is often far off: a touch starts once
+        # two readings in a row agree. The ADS7846 driver reports 12-bit values unless told otherwise.
+        self._tolerance = tuple(max(4.0, (r[1] - r[0]) * STEADY_SHARE) for r in (x_range or (0, 4095), y_range or (0, 4095)))
         self._steady: List[Sample] = []
         self.touching = False
         self._last = Sample(0, 0, 0)
@@ -175,15 +181,21 @@ class Reader:
             self._up_since = None  # a flicker: the same touch goes on
             self._last = sample
             return [("move", sample.x, sample.y)]
+        if self._steady and not self._close(self._steady[-1], sample):
+            self._steady.clear()  # it jumped: start again from this reading
         self._steady.append(sample)
+        del self._steady[:-3]
         if len(self._steady) < 2:
             return []
-        xs = sorted(s.x for s in self._steady[-3:])
-        ys = sorted(s.y for s in self._steady[-3:])
+        xs = sorted(s.x for s in self._steady)
+        ys = sorted(s.y for s in self._steady)
         self._last = Sample(xs[len(xs) // 2], ys[len(ys) // 2], sample.pressure)
         self.touching = True
         self._up_since = None
         return [("down", self._last.x, self._last.y)]
+
+    def _close(self, a: Sample, b: Sample) -> bool:
+        return abs(a.x - b.x) <= self._tolerance[0] and abs(a.y - b.y) <= self._tolerance[1]
 
     def tick(self, now: float) -> List[Tuple[str, int, int]]:
         if self.touching and self._up_since is not None and now - self._up_since >= RELEASE_S:
@@ -229,13 +241,22 @@ Action = Tuple[str, ...]
 
 
 class Screen(NamedTuple):
-    """What is on the screen as a touch begins, as far as touches are concerned."""
+    """What is on the screen as a touch (or a key press) begins, as far as it is concerned."""
     mode: str  # the painter's: chat, rest, off, setup, signin or service
     buttons: Dict[str, Rect]
     armed_at: float  # nothing counts before this (just after the screen woke)
     buttons_armed_at: float  # and the buttons count only after this
     voice: str  # listening or transcribing, when a voice message is on screen
     can_talk: bool  # a hold here would record
+    focus: str = "deny"  # the approval's choice shown, for keys
+    page: int = 0  # the page on screen, counting from 0
+    pages: int = 1
+    prompt: str = ""  # the question on screen: an answer is only ever for the one shown as it began
+    typing: bool = False  # a keyboard is plugged in and the screen takes words now
+    draft: str = ""  # what has been typed and not sent
+    choices: int = 0  # a question's numbered choices, which a digit picks
+    turn: bool = False  # Hermes is answering (Esc stops it)
+    tap_allows: bool = False  # the button_approval setting: a tap of the button allows once
 
 
 def _inside(rect: Rect, x: float, y: float) -> bool:
@@ -247,10 +268,11 @@ class Gestures:
     """Touches, in screen pixels, turned into what they mean:
 
     - ``("wake",)``: the screen was resting or off; that touch does nothing else;
-    - ``("press", name)``: a button is held (``""`` when no longer), and ``("answer", name)`` when
-      it is let go of on the same button;
+    - ``("press", name)``: a button is held (``""`` when no longer), and ``("answer", name, prompt)``
+      when it is let go of on the same button (``prompt``: the question shown as the touch began);
     - ``("pause",)``: someone touched the conversation, so its pages stop turning by themselves;
-    - ``("page", 1)`` or ``("page", -1)``: a tap on the right or left half, or a swipe;
+    - ``("page", 1)`` or ``("page", -1)``: a tap on the right or left half, or a swipe (beside an
+      approval's buttons, a tap turns the question's pages and does nothing else);
     - ``("record",)`` as a finger lands where a hold could talk, then ``("hold",)`` once it has
       stayed for :data:`HOLD_S`, and ``("send",)`` when it lifts. A tap or a swipe ends in
       ``("drop",)``, and its audio never leaves the display;
@@ -262,7 +284,8 @@ class Gestures:
         self._touch: Optional[Dict[str, Any]] = None
 
     def down(self, x: float, y: float, now: float, screen: Screen) -> List[Action]:
-        touch: Dict[str, Any] = {"x": x, "y": y, "at": now, "kind": "ignore", "button": "", "recording": False}
+        touch: Dict[str, Any] = {"x": x, "y": y, "at": now, "kind": "ignore", "button": "", "recording": False,
+                                 "prompt": screen.prompt}
         self._touch = touch
         if now < screen.armed_at:
             return []
@@ -276,8 +299,11 @@ class Gestures:
                     return []  # it appeared a moment ago: this touch was not meant for it
                 touch.update(kind="button", button=name, rect=rect, on=True)
                 return [("press", name)]
-        if screen.mode != "chat" or screen.buttons:
-            return []  # on an approval, only its buttons do anything
+        if screen.mode != "chat":
+            return []
+        if screen.buttons:  # on an approval only the buttons answer; a tap elsewhere turns its pages
+            touch["kind"] = "tap"
+            return []
         touch["kind"] = "chat"
         actions: List[Action] = [("pause",)]
         if screen.can_talk:
@@ -290,6 +316,7 @@ class Gestures:
         if touch is None:
             return []
         out: List[Action] = []
+        touch["last_x"], touch["last_y"] = x, y
         far = max(abs(x - touch["x"]), abs(y - touch["y"]))
         if touch["kind"] == "button":
             on = _inside(touch["rect"], x, y)
@@ -313,7 +340,7 @@ class Gestures:
         kind = touch["kind"]
         if kind == "button":
             if _inside(touch["rect"], x, y):
-                return [("press", ""), ("answer", touch["button"])]
+                return [("press", ""), ("answer", touch["button"], touch["prompt"])]
             return [("press", "")]
         if kind == "voice":
             return [("send",)]
@@ -322,6 +349,8 @@ class Gestures:
             return out + [("page", 1 if x >= self.width / 2 else -1)]
         if kind == "swipe":
             return out + [("page", 1 if x < touch["x"] else -1)]
+        if kind == "tap" and max(abs(x - touch["x"]), abs(y - touch["y"])) <= self.width * SWIPE:
+            return [("page", 1 if x >= self.width / 2 else -1)]
         return out
 
     def tick(self, now: float) -> List[Action]:
@@ -340,3 +369,12 @@ class Gestures:
     @property
     def touching(self) -> bool:
         return self._touch is not None
+
+    @property
+    def slide(self) -> float:
+        """While recording: how far the finger has slid towards cancelling, 0 to 1."""
+        touch = self._touch
+        if not touch or touch["kind"] != "voice":
+            return 0.0
+        far = max(abs(touch.get("last_x", touch["x"]) - touch["x"]), abs(touch.get("last_y", touch["y"]) - touch["y"]))
+        return min(1.0, far / (self.width * SLIDE_OFF))

@@ -4,8 +4,9 @@ tests. The clock is fixed, so the pictures come out the same every time."""
 
 from __future__ import annotations
 
+import math
 import time
-from typing import TYPE_CHECKING, Callable, Dict, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Tuple
 
 from .model import Model
 
@@ -119,6 +120,15 @@ def _pressed() -> Model:
     return _approval()  # with "Allow once" held down: see prepare()
 
 
+def _approval_long() -> Model:
+    model = _approval()
+    assert model.prompt is not None
+    model.prompt["command"] = ("cd ~/Downloads && for d in old-builds/*/; do\n"
+                               "  du -sh \"$d\"\n  rm -rf \"$d\"\ndone && echo cleared")
+    model.prompt["text"] = "Hermes wants to run a command in the terminal to clear out the old builds."
+    return model
+
+
 def _elsewhere() -> Model:
     model = _approval()
     model.touch = False  # a panel without touch: the approval waits for another device
@@ -129,16 +139,35 @@ def _page() -> Model:
     return _long()  # its second page: see prepare()
 
 
+def _speech(seconds: float) -> List[float]:
+    """Levels a tenth of a second apart, rising and falling like a short sentence."""
+    out = []
+    for n in range(int(seconds * 10)):
+        word = abs(math.sin(n * 0.9)) * (0.55 + 0.45 * math.sin(n * 0.23))
+        out.append(round(0.02 + 0.5 * word * word, 3) if n > 2 else 0.01)
+    return out
+
+
 def _listening() -> Model:
     model = _reply()
-    model.voice = {"id": "v1", "state": "listening", "since": NOW - 4.2, "level": 0.32}
+    model.voice = {"id": "v1", "state": "listening", "since": NOW - 4.2, "level": 0.32, "levels": _speech(4.2)}
+    return model
+
+
+def _sliding() -> Model:
+    model = _listening()
+    model.voice["slide"] = 0.6  # a finger sliding away: past half way to cancelling
     return model
 
 
 def _transcribing() -> Model:
     model = _reply()
-    model.voice = {"id": "v1", "state": "transcribing", "since": NOW - 0.4, "level": 0.0}
+    model.voice = {"id": "v1", "state": "transcribing", "since": NOW - 0.4, "level": 0.0, "levels": _speech(4.4)}
     return model
+
+
+def _holding() -> Model:
+    return _empty()  # a finger just down, before it counts as a hold: see prepare()
 
 
 def _voice_error() -> Model:
@@ -149,7 +178,31 @@ def _voice_error() -> Model:
 
 
 def _calibrate() -> Model:
-    return _model()  # the crosshairs: see prepare()
+    return _model()  # the targets: see prepare()
+
+
+def _check() -> Model:
+    return _model()  # the check after calibrating: see prepare()
+
+
+def _uncalibrated() -> Model:
+    model = _model()
+    model.settings["touch_calibration"] = None  # the first boot, before lantern display --calibrate
+    return model
+
+
+def _connecting() -> Model:
+    model = _reply()
+    model.state = "connecting"
+    return model
+
+
+def _command() -> Model:
+    model = _model()
+    model.messages.append({"id": "k1", "role": "assistant", "command": "/usage", "ts": WALL - 5, "media": [],
+                           "text": "**Today:** 41 messages, 182k tokens in, 23k out.\n\n"
+                                   "**This month:** $4.18 of your $20 limit."})
+    return model
 
 
 def _offline() -> Model:
@@ -190,12 +243,81 @@ def _empty() -> Model:
     return _model()
 
 
+def _without_touch(model: Model, keys: str) -> Model:
+    """The same desk with no touch layer: a button on the header, a keyboard, or nothing ("")."""
+    model.touch = False
+    model.keys = keys
+    model.keyboard = keys == "keyboard"
+    model.settings["touch_calibration"] = None
+    return model
+
+
+def _button() -> Model:
+    return _without_touch(_reply(), "button")
+
+
+def _button_empty() -> Model:
+    return _without_touch(_empty(), "button")
+
+
+def _button_approval() -> Model:
+    return _without_touch(_approval(), "button")
+
+
+def _button_choosing() -> Model:
+    return _button_approval()  # "Allow once" shown, the button held most of a second: see prepare()
+
+
+def _keyboard() -> Model:
+    return _without_touch(_reply(), "keyboard")
+
+
+def _keyboard_approval() -> Model:
+    return _without_touch(_approval_long(), "keyboard")  # "Allow once" chosen with the arrows
+
+
+def _keyboard_listening() -> Model:
+    return _without_touch(_listening(), "keyboard")
+
+
+def _typing() -> Model:
+    model = _keyboard()
+    model.draft = "And on Saturday? I'm walking up Kinder Scout"
+    return model
+
+
+def _keyboard_empty() -> Model:
+    return _without_touch(_empty(), "keyboard")
+
+
+def _question() -> Model:
+    model = _without_touch(_model(), "keyboard")
+    _say(model, "Book somewhere for dinner on Friday")
+    model.turn = {"id": "t1", "text": "", "status": "", "tools": []}
+    model.prompt = {"id": "p2", "kind": "clarify", "title": "Hermes asks", "text": "Which restaurant?",
+                    "choices": [{"id": c, "label": c} for c in ("Mowgli", "Rudy's", "Hawksmoor")], "free_text": True}
+    return model
+
+
+def _watch() -> Model:
+    return _without_touch(_long(), "")  # nothing to press: the pages turn by themselves
+
+
+def _watch_empty() -> Model:
+    return _without_touch(_empty(), "")
+
+
 SCENES: Dict[str, Callable[[], Model]] = {
     "reply": _reply, "long": _long, "page": _page, "code": _code, "thinking": _thinking, "working": _working,
-    "media": _media, "approval": _approval, "pressed": _pressed, "elsewhere": _elsewhere,
-    "listening": _listening, "transcribing": _transcribing, "voice-error": _voice_error,
-    "offline": _offline, "setup": _setup, "pairing": _pairing, "rest": _rest, "starting": _starting,
-    "empty": _empty, "calibrate": _calibrate,
+    "media": _media, "command": _command, "approval": _approval, "pressed": _pressed,
+    "approval-long": _approval_long, "elsewhere": _elsewhere, "holding": _holding, "listening": _listening,
+    "sliding": _sliding, "transcribing": _transcribing, "voice-error": _voice_error, "offline": _offline,
+    "connecting": _connecting, "setup": _setup, "pairing": _pairing, "rest": _rest, "starting": _starting,
+    "empty": _empty, "uncalibrated": _uncalibrated, "calibrate": _calibrate, "check": _check,
+    "button": _button, "button-empty": _button_empty, "button-approval": _button_approval,
+    "button-choosing": _button_choosing, "keyboard": _keyboard, "keyboard-approval": _keyboard_approval,
+    "keyboard-listening": _keyboard_listening, "typing": _typing, "keyboard-empty": _keyboard_empty,
+    "question": _question, "watch": _watch, "watch-empty": _watch_empty,
 }
 NAMES = tuple(SCENES)
 
@@ -211,16 +333,30 @@ def scene(name: str) -> Tuple[Model, float, float]:
 def draw(name: str, painter: "Painter") -> Model:
     """Draw a sample screen with ``painter``, as it would look on the desk."""
     model, now, wall = scene(name)
-    if name == "calibrate":
+    if name in ("calibrate", "check"):
         from .touch import targets
 
-        point = targets(painter.width, painter.height)[1]
-        painter.calibration(point, "Tap the cross: 2 of 3", "Press the centre and hold.")
+        points = targets(painter.width, painter.height)
+        if name == "calibrate":
+            painter.calibration(points[1], "Tap the target: 2 of 3", "Press its centre and hold.",
+                                progress=(1, 3))
+        else:
+            marks = [(x + dx, y + dy) for (x, y), (dx, dy) in zip(points, [(2, -1), (-1, 2), (1, 1)])]
+            painter.calibration(None, "Tap anywhere to check", "Each tap leaves a mark. Done in 9 s.", marks, (3, 3))
         return model
     if name == "page":
         painter.paint(model, now - 1, wall)
         painter.turn_page(1, now - 1)
     if name == "pressed":
         painter.pressed = "once"
+    if name == "holding":
+        painter.pressed = "talk"
+    if name in ("button-choosing", "keyboard-approval"):
+        painter.paint(model, now - 1, wall)
+        painter.focus = "once"
+        if name == "button-choosing":  # held past a tap: Deny fills until it answers
+            painter.choosing = ("deny", now - 0.6)
+    if name in ("reply", "long", "code", "media", "command", "button", "keyboard", "typing", "watch"):
+        painter.paint(model, now - 1, wall)  # already on screen: no new message rising
     painter.paint(model, now, wall)
     return model

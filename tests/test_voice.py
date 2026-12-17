@@ -26,7 +26,7 @@ import pytest
 
 from conftest import until
 from lantern import config, stt
-from lantern.display import canvas, demo, mic, touch
+from lantern.display import app, canvas, demo, keys, mic, touch
 from lantern.display.app import Display
 from lantern.display.model import Model
 from lantern.display.outputs import Memory
@@ -63,6 +63,13 @@ def test_a_touch_needs_two_steady_readings_and_ends_after_a_moment():
     assert reader.deadline() == pytest.approx(0.07 + touch.RELEASE_S)
     assert reader.tick(0.07 + touch.RELEASE_S) == [("up", 106, 201)]  # ...but staying up is
     assert not reader.touching
+
+
+def test_a_reading_that_jumps_as_the_pen_lands_is_not_where_the_touch_starts():
+    reader = touch.Reader((0, 255), (0, 4095), (0, 4095))
+    assert reader.feed(touch.press(3900, 150), 0.00) == []  # the first contact, far from the pen
+    assert reader.feed(touch.press(1000, 2000), 0.01) == []  # a jump: not steady yet
+    assert reader.feed(touch.press(1010, 2006), 0.02) == [("down", 1010, 2006)]  # two that agree
 
 
 def test_a_light_brush_is_not_a_touch():
@@ -151,6 +158,41 @@ def test_sliding_away_while_recording_cancels_and_a_swipe_is_not_a_hold():
     assert g.up(100, 120, 2.6) == [("page", 1)]  # right to left: onwards
 
 
+def test_sliding_away_shows_how_close_it_is_to_cancelling():
+    g = touch.Gestures(320, 240)
+    g.down(160, 120, 1.0, screen())
+    assert g.slide == 0.0
+    g.tick(1.3)
+    g.move(160 + 64, 120, 1.5)
+    assert g.slide == pytest.approx(0.5)  # half way to the 40% of the width that cancels
+    g.move(170, 125, 1.6)
+    assert g.slide < 0.1  # back again: still recording
+    assert g.up(170, 125, 2.0) == [("send",)]
+
+
+def test_a_tap_beside_an_approvals_buttons_turns_its_pages_and_nothing_else():
+    g = touch.Gestures(320, 240)
+    buttons = {"once": (164, 176, 148, 56), "deny": (8, 176, 148, 56)}
+    shown = screen(buttons=buttons, buttons_armed_at=0.0)
+    assert g.down(250, 80, 1.0, shown) == []  # no recording, no pause
+    assert g.up(250, 80, 1.1) == [("page", 1)]
+    g.down(40, 80, 2.0, shown)
+    assert g.up(40, 80, 2.1) == [("page", -1)]
+
+
+def test_the_hold_to_talk_pill_lights_while_a_hold_begins():
+    model, now, wall = demo.scene("empty")
+    painter = Painter(320, 240, canvas.RGB24)
+    painter.paint(model, now, wall)
+    y = 240 - painter.lay.dock // 2
+    resting = [painter.canvas.pixel(x, y) for x in range(320)]
+    assert resting.count(painter.t.accent) < 20  # only the little microphone
+    painter.pressed = "talk"
+    painter.paint(model, now, wall)
+    lit = [painter.canvas.pixel(x, y) for x in range(320)]
+    assert lit != resting and lit.count(painter.t.accent) > 60  # the pill is filled with the accent
+
+
 def test_a_tap_while_transcribing_cancels():
     g = touch.Gestures(320, 240)
     assert g.down(10, 10, 1.0, screen(voice="transcribing")) == [("cancel",)]
@@ -177,7 +219,7 @@ def test_buttons_answer_only_when_pressed_and_released_on_them():
     assert g.move(100, 200, 10.6) == [("press", "")]  # slid off: no longer pressed
     assert g.up(100, 200, 10.7) == [("press", "")]
     g.down(60, 200, 11.0, shown)
-    assert g.up(61, 199, 11.1) == [("press", ""), ("answer", "deny")]
+    assert g.up(61, 199, 11.1) == [("press", ""), ("answer", "deny", "")]
     assert g.down(160, 60, 12.0, shown) == []  # elsewhere on an approval: nothing, and no recording
 
 
@@ -190,33 +232,42 @@ def test_approval_buttons_are_big_and_wait_a_moment():
         painter.paint(model, now, wall)
         once, deny = painter.buttons["once"], painter.buttons["deny"]
         assert once[3] >= BUTTON_MIN_HEIGHT and deny[3] >= BUTTON_MIN_HEIGHT
-        assert once[2] == deny[2] and once[2] * 2 >= size[0] - 3 * painter.lay.gutter
+        assert once[2] == deny[2] and once[2] * 2 >= size[0] - 3 * painter.lay.gutter - 1  # the width, all but margins
         assert once[0] > deny[0]  # Deny on the left, Allow once on the right
         assert "[Allow once]" in painter.shown and "[Deny]" in painter.shown
-        assert painter._status(model, now)[0] == "Hermes is asking"
+        assert painter.status == "Asking"
         model.prompt_at = now - 0.1
         painter.paint(model, now, wall)
         assert painter.buttons_armed_at == pytest.approx(now + 0.2)
     painter = Painter(320, 240, canvas.RGB565)
     model, now, wall = demo.scene("elsewhere")
     painter.paint(model, now, wall)
-    assert not painter.buttons and painter._status(model, now)[0] == "Answer this on another device"
+    assert not painter.buttons and painter.hint == "Answer this on another device"
 
 
 def test_the_voice_screens():
     painter = Painter(320, 240, canvas.RGB565)
     painter.paint(*demo.scene("listening"))
-    assert painter.shown[:2] == ["Listening", "4 s"] and "Let go to send." in painter.shown
+    assert painter.shown == ["Listening", "0:04"] and painter.status == "Listening"
+    assert painter.hint == "Let go to send. Slide away to cancel"
+    painter.paint(*demo.scene("sliding"))
+    assert painter.hint == "Keep sliding to cancel"
     painter.paint(*demo.scene("transcribing"))
-    assert painter.shown == ["Transcribing", "Tap to cancel."]
+    assert painter.shown == ["Transcribing"] and painter.hint == "Tap to cancel"
     painter.paint(*demo.scene("voice-error"))
     assert " ".join(painter.shown).startswith("Can't reach OpenRouter right now.")
+    assert painter.status == "Not sent" and painter.hint == "Hold to talk"  # hold again to try again
     model, now, wall = demo.scene("empty")
     painter.paint(model, now, wall)
-    assert painter._status(model, now)[0] == "Hold to talk"
+    assert painter.status == "Ready" and painter.hint == "Hold to talk"
+    assert painter.shown[0] == "Talk to Hermes"
     model.voice_available = False
     painter.paint(model, now, wall)
-    assert painter._status(model, now)[0] == "Ready"
+    assert painter.status == "Ready" and painter.hint == "Voice needs a key: lantern stt-key"
+    assert painter.shown[0] == "Voice is off"
+    model.voice_available, model.mic = True, False
+    painter.paint(model, now, wall)
+    assert painter.hint == "No microphone: plug one in"
 
 
 def test_pages_end_between_items_rather_than_in_one():
@@ -650,7 +701,7 @@ def test_holding_the_display_sends_a_voice_message(run, short_tmp, desk_ctx, ope
     async def main():
         with_key(short_tmp)
         async with touched(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, finger):
-            assert display.painter._status(display.model, time.monotonic())[0] == "Hold to talk"
+            assert display.painter.hint == "Hold to talk"
             holding = asyncio.ensure_future(finger.hold(160, 120, 1.6))
             await until(lambda: display.model.voice.get("state") == "listening", what="listening")
             await until(lambda: "Listening" in display.painter.shown, what="the listening screen")
@@ -708,7 +759,7 @@ def test_calibration_saves_three_taps(run, short_tmp, desk_ctx, monkeypatch):
 
             async def taps():
                 for x, y in touch.targets(320, 240):
-                    await until(lambda: any("Tap the cross" in line for line in display.painter.shown))
+                    await until(lambda: any("Tap the target" in line for line in display.painter.shown))
                     for _ in range(4):
                         os.write(write, touch.press(*raw_of(x, y)))
                         await asyncio.sleep(0.01)
@@ -730,6 +781,71 @@ def test_calibration_saves_three_taps(run, short_tmp, desk_ctx, monkeypatch):
     run(main())
 
 
+def test_a_voice_message_that_loses_the_service_says_so(run, monkeypatch):
+    class Closed(Exception):  # what websockets raises when the connection drops mid-send
+        pass
+
+    class GoneLink:
+        async def request(self, op, timeout=30, **fields):
+            if op == "voice.start":
+                return {"ok": True, "id": "v9"}
+            raise Closed("no close frame received or sent")
+
+        async def send(self, op, **fields):
+            pass
+
+    async def main():
+        monkeypatch.setattr(mic, "Recorder", FakeRecorder)
+        display = Display(Memory(320, 240, canvas.RGB565))
+        display.link = GoneLink()
+        capture = app.Capture("plughw:CARD=Fake,DEV=0")
+        display.capture = capture
+        talking = asyncio.ensure_future(display._talk(capture))
+        await asyncio.sleep(0.05)
+        capture.set("holding")
+        await asyncio.sleep(0.3)
+        capture.set("released")
+        await asyncio.wait_for(talking, 5)
+        assert display.model.voice["state"] == "error"
+        assert display.model.voice["error"] == "Lost the connection to Lantern. Try again."
+        assert display.capture is None
+    run(main())
+
+
+def test_a_lost_service_forgets_the_voice_message_on_screen():
+    model = Model()
+    model.connected(True)
+    model.voice = {"id": "v1", "state": "transcribing", "since": 1.0, "level": 0.0}
+    model.connected(False)
+    assert model.voice == {}  # not stuck on "Transcribing" once it is back
+
+
+def test_calibration_stops_with_a_sentence_if_the_panel_goes_away(run, monkeypatch):
+    from lantern.errors import LanternError
+
+    async def main():
+        display = Display(Memory(320, 240, canvas.RGB565))
+        read, write = os.pipe()
+        os.set_blocking(read, False)
+        real = os.read
+
+        def broken(fd, n):
+            if fd == read:
+                raise OSError(19, "No such device")
+            return real(fd, n)
+
+        monkeypatch.setattr(app.os, "read", broken)
+        os.write(write, b"x")
+        try:
+            with pytest.raises(LanternError, match="stopped answering"):
+                await asyncio.wait_for(display.calibrate(read, (0, 255), check_s=0.3), 5)
+        finally:
+            monkeypatch.setattr(app.os, "read", real)
+            os.close(read)
+            os.close(write)
+    run(main())
+
+
 def test_the_model_follows_voice_events():
     model = Model()
     model.apply({"type": "hello", "state": "ready", "view": {"messages": []}, "voice": {"available": True, "error": ""}})
@@ -740,3 +856,132 @@ def test_the_model_follows_voice_events():
     model.apply({"type": "voice", "id": "v1", "state": "error", "error": "I didn't catch that."})
     assert model.voice_now(time.monotonic())["error"] == "I didn't catch that."
     assert model.voice_now(time.monotonic() + 9) == {}
+
+
+# -- the small display, with keys instead of touch ------------------------------------------------
+
+class Keyboard:
+    """Writes key reports into a pipe the display reads, as a keyboard's (or a button's) driver would."""
+
+    def __init__(self, display: Display, kind: str):
+        self.read, self.write = os.pipe()
+        os.set_blocking(self.read, False)
+        display.attach_keys(self.read, kind, "/test/keys", "Test keys")
+
+    def press(self, data: bytes) -> None:
+        os.write(self.write, data)
+
+    async def hold(self, code: int, seconds: float) -> None:
+        os.write(self.write, keys.key(code, 1))
+        await asyncio.sleep(seconds)
+        os.write(self.write, keys.key(code, 0))
+        await asyncio.sleep(keys.BOUNCE_S + 0.15)
+
+    def close(self) -> None:
+        os.close(self.write)
+
+
+@contextlib.asynccontextmanager
+async def pressed(short_tmp, desk_ctx, monkeypatch, kind="keyboard", keymap="us"):
+    FakeRecorder.started.clear()
+    monkeypatch.setattr(mic, "Recorder", FakeRecorder)
+    monkeypatch.setattr(mic, "find", lambda setting="", root="": "plughw:CARD=Fake,DEV=0")
+    async with desk_ctx(short_tmp) as (fake, service, screen):
+        await screen.wait("link", where=lambda e: e["state"] == "ready")
+        url_file = short_tmp / "start-url"
+        url_file.write_text(service.bridge.start_url + "\n")
+        display = Display(Memory(320, 240, canvas.RGB565), url_file=str(url_file), keymap=keymap)
+        task = asyncio.ensure_future(display.run())
+        board = None
+        try:
+            await until(lambda: display.model.service and display.model.state == "ready", what="the display")
+            board = Keyboard(display, kind)
+            await until(lambda: display.painter.mode == "chat" and display.model.keys == keys.controls([kind]))
+            yield fake, service, screen, display, board
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            if board is not None:
+                board.close()
+
+
+def test_holding_space_sends_a_voice_message(run, short_tmp, desk_ctx, openrouter, monkeypatch, caplog):
+    async def main():
+        with_key(short_tmp)
+        async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, board):
+            await until(lambda: display.painter.hint == "Type, or hold Space to talk", what="the hint")
+            holding = asyncio.ensure_future(board.hold(keys.KEY_SPACE, 1.4))
+            await until(lambda: display.model.voice.get("state") == "listening", what="listening")
+            await until(lambda: display.painter.hint == "Let go to send. Esc to cancel", what="how to send")
+            await holding
+            await until(lambda: "What's the weather like tomorrow?" in " ".join(display.painter.shown),
+                        what="the transcript as your message")
+            assert [e["state"] for e in screen.of("voice")] == ["listening", "transcribing", "transcript"]
+            assert FakeRecorder.started[0].stopped.is_set()
+            assert_never_shown(screen, caplog)
+    run(main())
+
+
+def test_esc_throws_a_recording_away(run, short_tmp, desk_ctx, openrouter, monkeypatch):
+    async def main():
+        with_key(short_tmp)
+        async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, board):
+            os.write(board.write, keys.key(keys.KEY_SPACE, 1))
+            await until(lambda: display.model.voice.get("state") == "listening", what="listening")
+            os.write(board.write, keys.key(keys.KEY_ESC, 1) + keys.key(keys.KEY_ESC, 0))
+            await until(lambda: display.capture is None and not display.model.voice, what="cancelled")
+            os.write(board.write, keys.key(keys.KEY_SPACE, 0))
+            await asyncio.sleep(0.4)
+            assert not openrouter.requests
+            assert [e["state"] for e in screen.of("voice")][-1] == "cancelled"
+    run(main())
+
+
+def test_the_one_button_allows_with_a_tap_and_denies_with_a_hold(run, short_tmp, desk_ctx, monkeypatch):
+    async def main():
+        async with pressed(short_tmp, desk_ctx, monkeypatch, kind="button") as (fake, service, screen, display, board):
+            start = len(screen.events)
+            await screen.op("send", text="please approve this")
+            await until(lambda: "once" in display.painter.buttons, what="the buttons")
+            assert display.painter.hint == "Tap to allow once, hold to deny"
+            await asyncio.sleep(0.4)  # they wait a moment before answering anything
+            await board.hold(keys.KEY_VOICECOMMAND, 0.1)  # a tap: allow once
+            await screen.wait("turn.end", after=start)
+            assert screen.last("message")["message"]["text"] == "You chose **once**."
+
+            start = len(screen.events)
+            await screen.op("send", text="please approve this")
+            await until(lambda: "once" in display.painter.buttons, what="the buttons again")
+            await asyncio.sleep(0.4)
+            await board.hold(keys.KEY_VOICECOMMAND, keys.HOLD_S + 0.3)  # let go before Deny filled: nothing
+            await asyncio.sleep(0.2)
+            assert display.model.prompt is not None
+            await board.hold(keys.KEY_VOICECOMMAND, keys.HOLD_S + keys.CHOOSE_S + 0.2)
+            await screen.wait("turn.end", after=start)
+            assert screen.last("message")["message"]["text"] == "You chose **deny**."
+            assert not FakeRecorder.started  # presses on an approval never open the microphone
+    run(main())
+
+
+def test_the_one_button_can_switch_and_hold_to_answer(run, short_tmp, desk_ctx, monkeypatch):
+    async def main():
+        async with pressed(short_tmp, desk_ctx, monkeypatch, kind="button") as (fake, service, screen, display, board):
+            await screen.op("settings.set", changes={"button_approval": "hold"})
+            await until(lambda: display.model.settings.get("button_approval") == "hold", what="the setting")
+            start = len(screen.events)
+            await screen.op("send", text="please approve this")
+            await until(lambda: "once" in display.painter.buttons, what="the buttons")
+            assert display.painter.hint == "Press to switch, hold to answer" and display.painter.focus == "deny"
+            await asyncio.sleep(0.4)  # they wait a moment before answering anything
+            await board.hold(keys.KEY_VOICECOMMAND, 0.1)  # a press: the other choice
+            await until(lambda: display.painter.focus == "once", what="Allow once shown")
+            assert display.model.prompt is not None
+            await board.hold(keys.KEY_VOICECOMMAND, 0.6)  # let go before it filled: nothing
+            await asyncio.sleep(0.2)
+            assert display.model.prompt is not None and display.painter.focus == "once"
+            await board.hold(keys.KEY_VOICECOMMAND, keys.CHOOSE_S + 0.2)
+            await screen.wait("turn.end", after=start)
+            assert screen.last("message")["message"]["text"] == "You chose **once**."
+            assert not FakeRecorder.started  # presses on an approval never open the microphone
+    run(main())

@@ -49,7 +49,7 @@ hardware.
 | `ui/src/components/Palette.tsx` | Hermes's slash commands in the message box |
 | `ui/src/input.ts` | Touch, mouse or keyboard: hover states for a mouse, and a pointer that hides itself |
 | `ui/` | The screen; `ui/README.md` says how to run it, its mock, and its screenshot tests. Landscape puts a panel (`Presence.tsx`) beside the chat; portrait has a top bar. The dark theme is true black so it meets the display's black glass; `styles/aura.css` is the state light behind the panel |
-| `src/lantern/display/` | `lantern display`, the small display. `app.py` runs the loop and turns touches into actions (pages, approval buttons, voice capture, calibration); `link.py` is its connection to the service (WebSocket or Unix socket); `model.py` keeps what the events say; `painter.py` lays out and draws each screen; `touch.py` reads the touch panel from `/dev/input`, calibrates it and says what a touch means; `mic.py` finds the USB microphone and records with `arecord`; `talk.py` is `lantern talk`; `text.py` turns Markdown into lines for a character grid; `canvas.py` packs pixels, turns the picture and writes PNGs; `fonts.py` reads PSF fonts; `outputs.py` writes to a framebuffer or a picture; `demo.py` has sample scenes. Pure Python, standard library only |
+| `src/lantern/display/` | `lantern display`, the small display. `app.py` runs the loop and turns touches into actions (pages, approval buttons, voice capture, calibration); `link.py` is its connection to the service (WebSocket or Unix socket); `model.py` keeps what the events say; `painter.py` lays out and draws each screen (the top bar, cards and bubbles, the dock, approval buttons, the voice screens, motion only while something moves); `touch.py` reads the touch panel from `/dev/input`, calibrates it and says what a touch means; `keys.py` does the same for a keyboard, a mouse or a button on the header, for a panel without touch; `mic.py` finds the USB microphone and records with `arecord`; `talk.py` is `lantern talk`; `text.py` turns Markdown into lines for a character grid; `canvas.py` packs pixels, draws rounded rectangles and discs, turns the picture and writes PNGs; `icons.py` has its small pixel pictures; `fonts.py` reads PSF fonts; `outputs.py` writes to a framebuffer or a picture; `demo.py` has sample scenes. Pure Python, standard library only |
 | `src/lantern/fonts/` | Terminus PSF fonts for the small display, unchanged copies (OFL; `LICENSE.txt`) |
 | `device/` | `install.sh`, `build-bundle.sh`, `kiosk.sh`, `console.sh` (keeps the text console off a small panel), `systemd/`, `plymouth/`, `system/` |
 | `tests/` | The Python suite, against the fake Hermes and a pretend screen on the bridge |
@@ -105,7 +105,8 @@ it with `-o faulthandler_timeout=20`.
    in landscape (the desk's normal way round) and portrait, and at 320x240 and 240x320 at scale 1
    (the web screen's small layout, `styles/mini.css`). If you touched the small display,
    look at its screens: `lantern display --demo <scene> --png x.png --size 320x240` (and
-   240x320, and `--theme light`), or `make display-shots`.
+   240x320, and `--theme light`), or `make display-shots`. The tests fail if any text is cut off
+   at any size, theme or text size (`Painter.overflow`).
 3. If you touched `device/`, ShellCheck is clean, and you said plainly what has not been run on a
    Pi.
 4. `docs/tested.md` says what is true now. Do not mark something as working that you did not run.

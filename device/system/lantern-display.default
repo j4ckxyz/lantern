@@ -23,3 +23,10 @@ LANTERN_DISPLAY_TOUCH=
 # The microphone for voice messages, as an ALSA device like plughw:CARD=Device,DEV=0 (arecord -L
 # lists them). Empty: the desk's mic setting, else the first USB microphone.
 LANTERN_DISPLAY_MIC=
+
+# Keyboards, mice and buttons: off to read none. Empty: every one plugged in.
+LANTERN_DISPLAY_KEYS=
+
+# The keyboard's layout for typing: gb or us. Empty: the Pi's own (XKBLAYOUT in
+# /etc/default/keyboard), else American.
+LANTERN_DISPLAY_KEYMAP=

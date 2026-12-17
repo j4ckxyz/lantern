@@ -35,7 +35,16 @@ class Model:
         self.voice_error = ""
         self.voice: Dict[str, Any] = {}  # {"id", "state", "since", "level", "error", "until"}
         self.touch = False  # the screen has a working touch panel (the display sets this)
+        self.keys = ""  # "button" or "keyboard": what else there is to press (keys.controls)
+        self.keyboard = False  # a keyboard is plugged in: the screen takes typing
+        self.draft = ""  # what has been typed and not sent yet
         self.mic = False  # and a microphone
+
+    @property
+    def controls(self) -> str:
+        """How someone answers the screen: ``touch``, ``button``, ``keyboard``, or ``""`` when
+        nothing is plugged in to (the screen only shows the conversation)."""
+        return "touch" if self.touch else self.keys
 
     # -- events -------------------------------------------------------------------------------
 
@@ -45,6 +54,9 @@ class Model:
         if not up:
             self.turn = None
             self.prompt = None
+            # A voice message on screen belonged to that connection: the service cancels it for a
+            # screen that went away, or sends its transcript to every screen once it is done.
+            self.voice = {}
 
     def apply(self, msg: Dict[str, Any]) -> bool:
         """Take one event in. True when the screen may need drawing again."""

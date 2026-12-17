@@ -251,6 +251,109 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   and 240x320 looked at by eye at 2x in the dark and light themes.
 - ShellCheck on `install.sh`, `console.sh` and `lantern-admin`: clean.
 
+## The small display's app layout, on a development machine (16 December 2026, later)
+
+Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, touch layer, microphone or OpenRouter
+key.
+
+- **Every sample screen** (27 scenes) drawn at 320x240, 240x320, 480x320, 800x480 and 128x64, in
+  the dark, light and mono themes, at compact, comfortable and large text: no errors, and **no
+  text cut off** anywhere (the tests now fail if any is, `Painter.overflow`). Looked at by eye at
+  2x: every scene at 320x240 dark; the main ones at 320x240 light and mono, at 240x320, compact
+  and large; and 800x480 and 128x64.
+- **Layout:** 10x20 replies, 30 columns and 9 lines on a full page at 320x240 between a 20 px
+  bar and a 22 px dock (compact: 38 by 11; portrait: 28 by 16); pages break between blocks,
+  never after a heading, and not a third empty to keep a heading with its text.
+- **Motion:** a page turn is three frames of about 190 rows, then nothing until the next page is
+  due; a new exchange rises for three frames; the working dots change 5 rows five times a
+  second; a still screen asks for no frame until the clock's minute.
+- **Cost:** 1.4 to 3 ms to draw a 320x240 frame in RGB565 (0.4 ms resting), 18 MB resident. A
+  Pi 4 will be slower; not yet measured there.
+- **End to end:** `lantern display --png` following `lantern run` and the stand-in Hermes over
+  the screen's WebSocket with the boot token: the last exchange, then a new message as a bubble,
+  the bubble of dots while Hermes worked, the tool in the dock, and the reply on its card. The
+  Python suite covers the rest against the service (a conversation, a hold sent as a voice
+  message, a quick tap sending nothing, the Allow once button, calibration saved).
+- **Behaviour:** the hold-to-talk pill lights as a finger lands and goes out at the hold; the
+  slide-to-cancel fraction follows the finger and back; a tap beside an approval's buttons turns
+  its pages without recording; the typing bubble, the "not calibrated" note with a conversation
+  on screen, the dock's offline countdown and elapsed time.
+- **Fixes from reviewing the touch and voice code** (each with a test): a lost service connection
+  no longer leaves Listening or Transcribing on screen; a voice message whose connection closes
+  says so instead of failing silently; two readings must now agree to start a touch; calibration
+  stops with a sentence if the touch device goes away.
+- **ShellCheck 0.12.0**, as CI installs it, on every device script: clean after the SC2337 fix
+  (CI installs the newest ShellCheck, which flagged three lines after the merge although earlier
+  runs here were clean). The installer's `config.txt` edit run twice on copies of Raspberry Pi
+  OS's files with the three new lines: one marked block, the lines kept on a run without
+  `--overlay`.
+- The Python suite: 151 tests, about 40 s. The UI (not changed here): Vitest 31, the build, and
+  Playwright 106, all passing.
+
+## The small display without touch, on a development machine (17 December 2026)
+
+Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, button, microphone or OpenRouter key.
+
+- **Every sample screen** (now 36 scenes, the nine new ones without touch: a button, a keyboard,
+  nothing plugged in) drawn at the five sizes, three themes and three text sizes: no text cut
+  off. Looked at by eye at 2x: the new scenes at 320x240 dark, the approvals in light and mono,
+  and five of them at 240x320. The screens with touch came out pixel for pixel as before.
+- **What a press means** (`keys.Keys`, 10 tests): a press of the button turns the page and goes
+  round after the last; a hold records and letting go sends; a press's audio is dropped; a
+  bouncing button is one press; Esc cancels while recording or transcribing; the waking press
+  does nothing else, nor does one in the 0.3 s after; on an approval a press switches, a hold
+  shorter than a second does nothing, a full second answers once; a keyboard chooses with the
+  arrows and Tab and answers with Enter; an answer for a question no longer on screen is not
+  sent.
+- **Reading devices:** reports split across reads, key repeats and keys without a use dropped,
+  the mouse's wheel and other buttons, a presenter's keys. Finding them in a made-up
+  `/sys/class/input` (keyboard, consumer keys, mouse, a `gpio-key` button, a presenter; not a
+  power button, HDMI's remote or the touch panel), and in this laptop's real one: its keyboard,
+  its media keys (as extra), its mouse, and none of the power buttons, the video bus or the
+  sound card's jack sensors. Opening them was not tried here (this account is not in `input`).
+- **End to end**, the display with keys written into a pipe as a driver would, against the
+  service and the stand-in Hermes and OpenRouter: holding Space sends a voice message (the hint
+  reads "Hold Space to talk", then "Let go to send. Esc to cancel"); Esc throws a recording away
+  with nothing sent; the one button answers an approval (a press to show Allow once, a hold let
+  go too soon answering nothing, then a full second answering "once").
+- **The installer:** ShellCheck 0.12.0 clean on every device script; the `gpio-key` line passes
+  `--overlay`'s check. Its parameters were read from the Raspberry Pi firmware's overlays README
+  (`gpio`, `active_low`, `gpio_pull` with pull-up as the default, `label`, `keycode`), and
+  `KEY_VOICECOMMAND` is 582 in the kernel's `input-event-codes.h`.
+- The Python suite: 172 tests, about 50 s. The UI (not changed): Vitest 31, the build and
+  Playwright, all passing.
+
+## Typing on the small display, on a development machine (17 December 2026, later)
+
+Linux (x86_64), Python 3.12. Still no Pi, panel, keyboard on the display, button or microphone.
+
+- **Reading a keyboard** (`keys.Reader`): British and American layouts, Shift, Caps Lock (letters
+  only), AltGr for € on the British one; a sentence with £, quotes, # and % typed through the
+  reports a keyboard sends and read back the same; a held letter typed once, a held Backspace
+  erasing on; Ctrl with a letter typing nothing and Ctrl+U clearing; the layout taken from a
+  made-up `/etc/default/keyboard`, from the setting, and American for one it does not know.
+- **What a key means** (`keys.Keys`): typing, Enter sending, Backspace, Esc clearing and, with
+  nothing typed, stopping Hermes; nothing typed while an approval is on screen, nor by the key
+  that woke the screen; with nothing typed, Space and Enter working as the button did (a tap
+  turns the page, a hold talks, on an approval they answer with the choice shown); a question's
+  choice by its number, and a number typed when there is no such choice or words come first.
+- **The `button` setting**: only keys that never type are taken; on an approval a tap allows
+  once, a hold past 0.4 s fills Deny and answers deny at a further second, and letting go before
+  that answers nothing; `button_approval` `hold` keeps the press-to-switch, hold-to-answer way.
+- **End to end**, keys written into a pipe as a driver would, against the service and the stand-in
+  Hermes: a typed message with £ and quotes sent with Enter after a Backspace, `/help` run as a
+  command, an approval answered with → and Enter (keys in its first 0.3 s ignored), Hermes's two
+  questions answered with "2" and typed words, F13 as the button on a keyboard allowing with a
+  tap, the one button allowing with a tap and denying with a hold, and an unplugged keyboard let
+  go. This found and fixed a real fault: keys arriving together (fast typing) were all judged by
+  the screen as it was before the first, so a space after a word could start a recording.
+- **Screens**: the typing scenes (message box, a draft scrolled to its end with the cursor, the
+  empty screen, a question with numbered answers) and the changed approval hints, looked at by
+  eye at 320x240 dark and 240x320 light; no text cut off at any size, theme or text size.
+- Grabbing the keyboard (`EVIOCGRAB`) so typing never reaches the text console was not tried:
+  this account cannot open input devices.
+- ShellCheck clean on the device scripts. The Python suite and Vitest pass.
+
 ## Not run yet
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk
@@ -265,9 +368,13 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   place with the udev calibration matrix, and how the boot splash looks turned (it is a centred
   dot, so it should not matter).
 - A built release bundle installed from scratch.
-- **Anything of the small display on a Pi or on the panel.** Not run: the wiring, the `fbtft`
-  overlay line and its `rotate` and `bgr`, which framebuffer the panel becomes, writing to it,
-  the backlight going off (`FBIOBLANK`), `install.sh --small-display`, `lantern-display.service`
+- **Anything of the small display on a Pi or on the panel.** Not run: the wiring (RESET on GPIO
+  24, DC on GPIO 25) and the three touch links, the `fbtft` overlay line and its `rotate=270` and
+  `bgr`, which framebuffer the panel becomes, writing to it, how the cards, the amber bubble and
+  the 8x16 text look on the real ILI9341 at arm's length (its viewing angles flatten dark greys),
+  whether a page sliding in looks smooth over SPI, the backlight going off (`FBIOBLANK`: the
+  `fbtft` ILI9341 driver may not support blanking, in which case the off screen is black but
+  still lit), `install.sh --small-display`, `lantern-display.service`
   as the `kiosk` account with its sandboxing (now with `input` and `audio`, `char-input` and
   `char-alsa`), `console.sh`, `lantern display` through the `lantern` wrapper, the frame cost and
   memory on a Pi 4.
@@ -276,6 +383,13 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   guesses until then), `EVIOCGABS` on the device, `lantern display --calibrate` with a stylus,
   how steady taps and holds are on a resistive layer, and the wrapper stopping and restarting the
   display around calibration.
+- **A button or keys on the device.** Not run: the `gpio-key` overlay on GPIO 26 and the name
+  its device gets, the button's bounce on real contacts (the kernel's own debounce plus 30 ms
+  here), a USB keyboard, numpad, macro pad, presenter or mouse read by the `kiosk` account in the
+  sandboxed unit (`char-input` is allowed, and the account is in `input`), plugging one in after
+  boot, and how a press and a hold feel at 0.4 seconds. Nor typing on a real keyboard (a
+  Bluetooth K380 paired with `bluetoothctl`), its layout from the Pi's `/etc/default/keyboard`,
+  or `EVIOCGRAB` keeping what is typed off the console.
 - **Voice on the device.** Not run: the RILL USB microphone, `arecord` from the `kiosk` account
   in the sandboxed unit, how long it takes to start (logged as "microphone open"), its levels at
   arm's length, `lantern talk`, and **any call to the real OpenRouter**: no key was used, so the

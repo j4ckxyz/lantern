@@ -36,11 +36,21 @@ fake:             ## a stand-in Hermes on 127.0.0.1:9119 (user ada, password pw)
 dev:              ## the service in development mode; open the Vite dev server (cd ui && npm run dev)
 	LANTERN_HOME=/tmp/lantern-dev $(PY) -m lantern run --dev
 
-display-shots:    ## the small display's sample screens at 320x240, into docs/images/small-display
+display-shots:    ## the small display's sample screens at 320x240 (and a few light and portrait), into docs/images/small-display
 	mkdir -p docs/images/small-display
-	for scene in reply long page working approval pressed listening transcribing voice-error setup pairing rest empty calibrate; do \
+	for scene in reply long page thinking working media approval pressed approval-long holding listening sliding \
+			transcribing voice-error offline setup pairing rest empty uncalibrated calibrate check \
+			button button-empty button-approval button-choosing keyboard keyboard-approval keyboard-listening \
+			typing question keyboard-empty \
+			watch watch-empty elsewhere; do \
 		$(PY) -m lantern display --demo $$scene --theme dark --size 320x240 \
 			--png docs/images/small-display/$$scene.png >/dev/null 2>&1 || exit 1; \
+	done
+	for scene in reply approval listening button-approval; do \
+		$(PY) -m lantern display --demo $$scene --theme light --size 320x240 \
+			--png docs/images/small-display/$$scene-light.png >/dev/null 2>&1 || exit 1; \
+		$(PY) -m lantern display --demo $$scene --theme dark --size 240x320 \
+			--png docs/images/small-display/$$scene-portrait.png >/dev/null 2>&1 || exit 1; \
 	done
 
 bundle:
