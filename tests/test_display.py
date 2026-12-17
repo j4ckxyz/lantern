@@ -380,7 +380,12 @@ def test_widget_values_read_as_a_person_writes_them():
     assert len(when) == 5 and (note == "Same time" or note.endswith(" h"))
 
 
-def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, short_tmp, desk_ctx):
+def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, short_tmp, desk_ctx, monkeypatch):
+    # The real clock: between 23:00 and 07:00 the default quiet hours would switch the screen off
+    # instead of resting, so they are kept out of this test.
+    monkeypatch.setattr("lantern.display.model.quiet_hours", lambda *a: False)
+    monkeypatch.setattr("lantern.display.painter.quiet_hours", lambda *a: False)
+
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):
             await screen.wait("link", where=lambda e: e["state"] == "ready")
