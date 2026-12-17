@@ -52,7 +52,9 @@ export function Composer({ s }: { s: AppState }) {
 
   // "/" starts a Hermes command: the palette offers them, Enter runs one. "//" sends a plain "/".
   const [commands, setCommands] = useState<Command[]>([])
-  const [active, setActive] = useState(0)
+  // The highlighted row belongs to the text it was chosen for, so new text starts again at the top
+  // in the same render. (An effect that reset it ran a frame later and could undo an arrow press.)
+  const [picked, setPicked] = useState({ text: '', i: 0 })
   const [dismissed, setDismissed] = useState(false)
   const isCommand = text.startsWith('/') && !text.startsWith('//')
   const hasCommands = s.features.commands
@@ -60,10 +62,10 @@ export function Composer({ s }: { s: AppState }) {
     if (isCommand && ready && hasCommands && s.view) loadCommands(s.view.profile).then(setCommands).catch(() => undefined)
   }, [isCommand, ready, hasCommands, s.view?.profile])
   useEffect(() => {
-    setActive(0)
     if (!isCommand) setDismissed(false)
   }, [text])
   const items: Suggestion[] = isCommand && !dismissed ? suggest(text, commands) || [] : []
+  const active = picked.text === text && picked.i < items.length ? picked.i : 0
 
   const runCommand = async (body: string) => {
     setText('')
@@ -155,7 +157,7 @@ export function Composer({ s }: { s: AppState }) {
         onKeyDown={(e) => {
           if (items.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault()
-            setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length)
+            setPicked({ text, i: (active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length })
             return
           }
           if (items.length && e.key === 'Tab') {
