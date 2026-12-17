@@ -241,13 +241,17 @@ Action = Tuple[str, ...]
 
 
 class Screen(NamedTuple):
-    """What is on the screen as a touch begins, as far as touches are concerned."""
+    """What is on the screen as a touch (or a key press) begins, as far as it is concerned."""
     mode: str  # the painter's: chat, rest, off, setup, signin or service
     buttons: Dict[str, Rect]
     armed_at: float  # nothing counts before this (just after the screen woke)
     buttons_armed_at: float  # and the buttons count only after this
     voice: str  # listening or transcribing, when a voice message is on screen
     can_talk: bool  # a hold here would record
+    focus: str = "deny"  # the approval's choice shown, for keys
+    page: int = 0  # the page on screen, counting from 0
+    pages: int = 1
+    prompt: str = ""  # the question on screen: an answer is only ever for the one shown as it began
 
 
 def _inside(rect: Rect, x: float, y: float) -> bool:
@@ -259,8 +263,8 @@ class Gestures:
     """Touches, in screen pixels, turned into what they mean:
 
     - ``("wake",)``: the screen was resting or off; that touch does nothing else;
-    - ``("press", name)``: a button is held (``""`` when no longer), and ``("answer", name)`` when
-      it is let go of on the same button;
+    - ``("press", name)``: a button is held (``""`` when no longer), and ``("answer", name, prompt)``
+      when it is let go of on the same button (``prompt``: the question shown as the touch began);
     - ``("pause",)``: someone touched the conversation, so its pages stop turning by themselves;
     - ``("page", 1)`` or ``("page", -1)``: a tap on the right or left half, or a swipe (beside an
       approval's buttons, a tap turns the question's pages and does nothing else);
@@ -275,7 +279,8 @@ class Gestures:
         self._touch: Optional[Dict[str, Any]] = None
 
     def down(self, x: float, y: float, now: float, screen: Screen) -> List[Action]:
-        touch: Dict[str, Any] = {"x": x, "y": y, "at": now, "kind": "ignore", "button": "", "recording": False}
+        touch: Dict[str, Any] = {"x": x, "y": y, "at": now, "kind": "ignore", "button": "", "recording": False,
+                                 "prompt": screen.prompt}
         self._touch = touch
         if now < screen.armed_at:
             return []
@@ -330,7 +335,7 @@ class Gestures:
         kind = touch["kind"]
         if kind == "button":
             if _inside(touch["rect"], x, y):
-                return [("press", ""), ("answer", touch["button"])]
+                return [("press", ""), ("answer", touch["button"], touch["prompt"])]
             return [("press", "")]
         if kind == "voice":
             return [("send",)]

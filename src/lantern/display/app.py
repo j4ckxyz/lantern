@@ -7,7 +7,9 @@ draws what it hears. From a shell it can use the service's Unix socket instead.
 
 With a touch panel, a tap turns the page, the two buttons answer an approval, and a hold records
 a voice message: the microphone is opened as the finger lands and closed as it lifts, and the
-audio goes to the service as it is recorded (``docs/local-api.md``, "Voice messages").
+audio goes to the service as it is recorded (``docs/local-api.md``, "Voice messages"). Without
+one, a button on the Pi's header, a mouse or a keyboard does the same (``keys.py``); with nothing
+at all, the screen shows the conversation, turning long replies' pages by itself.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ..errors import LanternError
 from ..stt import MAX_SECONDS, BYTES_PER_SECOND, TIMEOUT_S, level
-from . import demo, mic, touch
+from . import demo, keys, mic, touch
 from .link import DEFAULT_URL_FILE, Link, screen_url
 from .model import Model
 from .outputs import Framebuffer, Output, PngFile, framebuffers, is_main, pick
@@ -41,6 +43,7 @@ BOOT_GRACE = 60.0  # seconds after boot that a small panel's driver has to turn 
 FASTEST = 1 / 12  # at most twelve frames a second: plenty for text, and kind to an SPI bus
 PART = BYTES_PER_SECOND  # audio goes to the service a second at a time at most (well under 64 KB)
 MIC_CHECK_S = 5.0  # how often to look for a microphone that was plugged in or out
+KEYS_CHECK_S = 2.0  # and for a keyboard, a mouse or a button
 
 
 class Capture:
@@ -80,6 +83,10 @@ class Display:
         self._reader: Optional[touch.Reader] = None
         self._stretch: Optional[touch.Matrix] = None
         self.gestures = touch.Gestures(width, height)
+        # Keys: each device's file and reader, by path, and what their presses mean.
+        self.keys = keys.Keys()
+        self._keyboards: Dict[str, Tuple[int, keys.Reader, str]] = {}
+        self._unreadable: set = set()  # devices that could not be opened, said once
         self.capture: Optional[Capture] = None
         self._mic_checked = -math.inf
         self._tasks: List["asyncio.Future[Any]"] = []
@@ -139,7 +146,7 @@ class Display:
         return wait
 
     def _look_for_mic(self, now: float) -> None:
-        if now - self._mic_checked < MIC_CHECK_S or not self.model.touch:
+        if now - self._mic_checked < MIC_CHECK_S:
             return
         self._mic_checked = now
         self.model.mic = self._mic() is not None
@@ -170,6 +177,8 @@ class Display:
             for task in list(self._tasks):
                 task.cancel()
             self.detach_touch()
+            for path in list(self._keyboards):
+                self.detach_keys(path)
 
     async def once(self, timeout: float = 5) -> bool:
         """Draw what the service shows now, once. False when the service did not answer."""
@@ -231,14 +240,15 @@ class Display:
             self.wake.set()  # the pen lifted: the touch ends in a moment, and the loop must be awake for it
 
     def _touch_due(self) -> Optional[float]:
-        times = [t for t in (self._reader.deadline() if self._reader else None, self.gestures.deadline())
-                 if t is not None]
+        times = [t for t in (self._reader.deadline() if self._reader else None, self.gestures.deadline(),
+                             self.keys.deadline()) if t is not None]
         return min(times) if times else None
 
     def _tick(self, now: float) -> None:
         if self._reader is not None:
             self.feed(self._reader.tick(now), now)
         self.act(self.gestures.tick(now), now)
+        self.act(self.keys.tick(now), now)
 
     def matrix(self) -> touch.Matrix:
         saved = self.model.settings.get("touch_calibration")
@@ -269,11 +279,13 @@ class Display:
     def _screen(self, now: float) -> touch.Screen:
         model, painter = self.model, self.painter
         voice = str(model.voice_now(now).get("state") or "")
-        can_talk = (model.touch and model.voice_available and model.state == "ready" and model.turn is None
-                    and model.prompt is None and not model.pairing and self.link is not None
+        can_talk = ((model.touch or bool(model.keys)) and model.voice_available and model.state == "ready"
+                    and model.turn is None and model.prompt is None and not model.pairing and self.link is not None
                     and self.capture is None and painter.mode == "chat" and self._mic() is not None)
+        page, pages = painter.page
+        prompt = str((model.prompt or {}).get("id") or "")
         return touch.Screen(painter.mode, dict(painter.buttons), painter.armed_at, painter.buttons_armed_at,
-                            voice, can_talk)
+                            voice, can_talk, painter.focus, page, pages, prompt)
 
     def act(self, actions: List[touch.Action], now: float) -> None:
         for action in actions:
@@ -285,9 +297,17 @@ class Display:
                 self.painter.armed_at = now + ARM_S  # the touch that woke it answers nothing
             elif name == "press":
                 self.painter.pressed = action[1]
+            elif name == "focus":  # keys: the approval's other choice
+                self.painter.focus = action[1]
+                self.model.activity_at = now
+            elif name == "choose":  # the one button, held on a choice: it fills as it is held
+                self.painter.choosing = (action[1], now) if action[1] else None
             elif name == "answer":
                 prompt = self.model.prompt
-                if prompt and prompt.get("kind") == "approval" and self.link is not None:
+                asked = action[2] if len(action) > 2 else str((prompt or {}).get("id") or "")
+                if prompt and asked != str(prompt.get("id") or ""):
+                    log.info("an answer for a question no longer on screen: not sent")
+                elif prompt and prompt.get("kind") == "approval" and self.link is not None:
                     log.info("approval answered on the screen: %s", action[1])
                     self._spawn(self.link.send("answer", id=prompt.get("id"), choice=action[1]))
                     self.model.activity_at = now
@@ -323,6 +343,80 @@ class Display:
         if voice_id and self.link is not None:
             self._spawn(self.link.send("voice.cancel", id=voice_id))
         self.model.voice = {}
+
+    # -- keys -----------------------------------------------------------------------------------
+
+    def attach_keys(self, fd: int, kind: str, path: str = "", name: str = "") -> None:
+        """Read presses from ``fd`` (a keyboard, a mouse or a button's event device, opened
+        non-blocking). ``kind`` is what :func:`keys.find` called it."""
+        path = path or f"fd:{fd}"
+        self._keyboards[path] = (fd, keys.Reader(kind), kind)
+        asyncio.get_running_loop().add_reader(fd, self._key_readable, path)
+        log.info("keys: %s (%s, %s)", path, name or "?", kind)
+        self._controls()
+
+    def detach_keys(self, path: str) -> None:
+        entry = self._keyboards.pop(path, None)
+        if entry is None:
+            return
+        with contextlib.suppress(Exception):
+            asyncio.get_running_loop().remove_reader(entry[0])
+        with contextlib.suppress(OSError):
+            os.close(entry[0])
+        self._controls()
+
+    def _controls(self) -> None:
+        kinds = [kind for _, _, kind in self._keyboards.values()]
+        controls = keys.controls(kinds)
+        if controls != self.model.keys:
+            self.model.keys = controls
+            self._mic_checked = -math.inf  # talking may be possible now: look for the microphone again
+            self.wake.set()
+
+    def _key_readable(self, path: str) -> None:
+        fd, reader, _ = self._keyboards[path]
+        try:
+            data = os.read(fd, 64 * touch.EVENT.size)
+        except BlockingIOError:
+            return
+        except OSError:  # unplugged
+            log.info("keys: %s went away", path)
+            self.detach_keys(path)
+            return
+        events = reader.feed(data)
+        if not events:
+            return  # a mouse moving, or keys with nothing to do here
+        now = time.monotonic()
+        self.act(self.keys.feed(events, now, self._screen(now)), now)
+        if self.painter.mode not in ("rest", "off"):
+            self.model.activity_at = now  # (waking is the press's own action)
+        self.wake.set()  # a press may have started something the loop must time
+
+    async def watch_keys(self, setting: str = "") -> None:
+        """Follow keyboards, mice and buttons as they are plugged in and out. ``setting`` is
+        LANTERN_DISPLAY_KEYS: ``off`` reads none."""
+        if setting == "off":
+            return
+        while True:
+            try:
+                found = {device["path"]: device for device in keys.find()}
+            except OSError:
+                found = {}
+            for path, device in found.items():
+                if path in self._keyboards:
+                    continue
+                try:
+                    fd = keys.open_device(path)
+                except OSError as exc:
+                    if path not in self._unreadable:
+                        log.warning("can't read %s (%s): %s", path, device["name"], exc)
+                        self._unreadable.add(path)
+                    continue
+                self.attach_keys(fd, device["kind"], path, device["name"])
+            for path in list(self._keyboards):
+                if path.startswith("/dev/") and path not in found:
+                    self.detach_keys(path)
+            await asyncio.sleep(KEYS_CHECK_S)
 
     # -- a voice message ------------------------------------------------------------------------
 
@@ -603,6 +697,11 @@ def main(args: argparse.Namespace) -> int:
             print(f"{fb['path']}  {fb['name'] or '?'}  {fb['width']}x{fb['height']}  {fb['bits']}-bit{mark}")
         panel = touch_device()
         print(f"touch: {panel['path']}  {panel['name']}" if panel else "touch: none found")
+        pressable = [] if os.environ.get("LANTERN_DISPLAY_KEYS") == "off" else keys.find()
+        for device in pressable:
+            print(f"keys: {device['path']}  {device['name']}  ({device['kind']})")
+        if not pressable:
+            print("keys: none found (a keyboard, a mouse or a button on the header)")
         device = mic.find(os.environ.get("LANTERN_DISPLAY_MIC", ""))
         print(f"microphone: {device}" if device else "microphone: none found")
         return 0
@@ -649,7 +748,8 @@ async def _forever(display: Display) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError, RuntimeError):
             loop.add_signal_handler(sig, task.cancel)
-    found = touch_device() if isinstance(display.output, Framebuffer) or os.environ.get("LANTERN_DISPLAY_TOUCH") else None
+    live = isinstance(display.output, Framebuffer)
+    found = touch_device() if live or os.environ.get("LANTERN_DISPLAY_TOUCH") else None
     if found:
         try:
             fd, pressure, x_range, y_range = _open_touch(found)
@@ -658,11 +758,18 @@ async def _forever(display: Display) -> None:
         else:
             display.attach_touch(fd, pressure, x_range, y_range)
             log.info("touch: %s (%s)", found["path"], found["name"])
+    watching = None
+    if live or os.environ.get("LANTERN_DISPLAY_KEYS"):
+        watching = asyncio.ensure_future(display.watch_keys(os.environ.get("LANTERN_DISPLAY_KEYS", "")))
     try:
         await task
     except asyncio.CancelledError:
         pass
     finally:
+        if watching is not None:
+            watching.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await watching
         with contextlib.suppress(Exception):
             display.blank()
 

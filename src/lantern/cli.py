@@ -385,7 +385,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--once", action="store_true", help="draw what the service shows now, print it, then stop")
     p.add_argument("--calibrate", action="store_true", help="press three targets to line the touch panel up "
                    "with the picture, and save it (stop lantern-display first; lantern-admin does)")
-    p.add_argument("--list", action="store_true", help="list this machine's framebuffers, touch panel and microphone")
+    p.add_argument("--list", action="store_true", help="list this machine's framebuffers, touch panel, keys and microphone")
     p.add_argument("--which", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=cmd_display)

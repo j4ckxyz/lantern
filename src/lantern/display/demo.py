@@ -243,6 +243,50 @@ def _empty() -> Model:
     return _model()
 
 
+def _without_touch(model: Model, keys: str) -> Model:
+    """The same desk with no touch layer: a button on the header, a keyboard, or nothing ("")."""
+    model.touch = False
+    model.keys = keys
+    model.settings["touch_calibration"] = None
+    return model
+
+
+def _button() -> Model:
+    return _without_touch(_reply(), "button")
+
+
+def _button_empty() -> Model:
+    return _without_touch(_empty(), "button")
+
+
+def _button_approval() -> Model:
+    return _without_touch(_approval(), "button")
+
+
+def _button_choosing() -> Model:
+    return _button_approval()  # "Allow once" shown, the button held most of a second: see prepare()
+
+
+def _keyboard() -> Model:
+    return _without_touch(_reply(), "keyboard")
+
+
+def _keyboard_approval() -> Model:
+    return _without_touch(_approval_long(), "keyboard")  # "Allow once" chosen with the arrows
+
+
+def _keyboard_listening() -> Model:
+    return _without_touch(_listening(), "keyboard")
+
+
+def _watch() -> Model:
+    return _without_touch(_long(), "")  # nothing to press: the pages turn by themselves
+
+
+def _watch_empty() -> Model:
+    return _without_touch(_empty(), "")
+
+
 SCENES: Dict[str, Callable[[], Model]] = {
     "reply": _reply, "long": _long, "page": _page, "code": _code, "thinking": _thinking, "working": _working,
     "media": _media, "command": _command, "approval": _approval, "pressed": _pressed,
@@ -250,6 +294,9 @@ SCENES: Dict[str, Callable[[], Model]] = {
     "sliding": _sliding, "transcribing": _transcribing, "voice-error": _voice_error, "offline": _offline,
     "connecting": _connecting, "setup": _setup, "pairing": _pairing, "rest": _rest, "starting": _starting,
     "empty": _empty, "uncalibrated": _uncalibrated, "calibrate": _calibrate, "check": _check,
+    "button": _button, "button-empty": _button_empty, "button-approval": _button_approval,
+    "button-choosing": _button_choosing, "keyboard": _keyboard, "keyboard-approval": _keyboard_approval,
+    "keyboard-listening": _keyboard_listening, "watch": _watch, "watch-empty": _watch_empty,
 }
 NAMES = tuple(SCENES)
 
@@ -283,7 +330,12 @@ def draw(name: str, painter: "Painter") -> Model:
         painter.pressed = "once"
     if name == "holding":
         painter.pressed = "talk"
-    if name in ("reply", "long", "code", "media", "command"):
+    if name in ("button-choosing", "keyboard-approval"):
+        painter.paint(model, now - 1, wall)
+        painter.focus = "once"
+        if name == "button-choosing":
+            painter.choosing = ("once", now - 0.6)
+    if name in ("reply", "long", "code", "media", "command", "button", "keyboard", "watch"):
         painter.paint(model, now - 1, wall)  # already on screen: no new message rising
     painter.paint(model, now, wall)
     return model

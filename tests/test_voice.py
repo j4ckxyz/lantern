@@ -26,7 +26,7 @@ import pytest
 
 from conftest import until
 from lantern import config, stt
-from lantern.display import app, canvas, demo, mic, touch
+from lantern.display import app, canvas, demo, keys, mic, touch
 from lantern.display.app import Display
 from lantern.display.model import Model
 from lantern.display.outputs import Memory
@@ -219,7 +219,7 @@ def test_buttons_answer_only_when_pressed_and_released_on_them():
     assert g.move(100, 200, 10.6) == [("press", "")]  # slid off: no longer pressed
     assert g.up(100, 200, 10.7) == [("press", "")]
     g.down(60, 200, 11.0, shown)
-    assert g.up(61, 199, 11.1) == [("press", ""), ("answer", "deny")]
+    assert g.up(61, 199, 11.1) == [("press", ""), ("answer", "deny", "")]
     assert g.down(160, 60, 12.0, shown) == []  # elsewhere on an approval: nothing, and no recording
 
 
@@ -856,3 +856,101 @@ def test_the_model_follows_voice_events():
     model.apply({"type": "voice", "id": "v1", "state": "error", "error": "I didn't catch that."})
     assert model.voice_now(time.monotonic())["error"] == "I didn't catch that."
     assert model.voice_now(time.monotonic() + 9) == {}
+
+
+# -- the small display, with keys instead of touch ------------------------------------------------
+
+class Keyboard:
+    """Writes key reports into a pipe the display reads, as a keyboard's (or a button's) driver would."""
+
+    def __init__(self, display: Display, kind: str):
+        self.read, self.write = os.pipe()
+        os.set_blocking(self.read, False)
+        display.attach_keys(self.read, kind, "/test/keys", "Test keys")
+
+    async def hold(self, code: int, seconds: float) -> None:
+        os.write(self.write, keys.key(code, 1))
+        await asyncio.sleep(seconds)
+        os.write(self.write, keys.key(code, 0))
+        await asyncio.sleep(keys.BOUNCE_S + 0.15)
+
+    def close(self) -> None:
+        os.close(self.write)
+
+
+@contextlib.asynccontextmanager
+async def pressed(short_tmp, desk_ctx, monkeypatch, kind="keyboard"):
+    FakeRecorder.started.clear()
+    monkeypatch.setattr(mic, "Recorder", FakeRecorder)
+    monkeypatch.setattr(mic, "find", lambda setting="", root="": "plughw:CARD=Fake,DEV=0")
+    async with desk_ctx(short_tmp) as (fake, service, screen):
+        await screen.wait("link", where=lambda e: e["state"] == "ready")
+        url_file = short_tmp / "start-url"
+        url_file.write_text(service.bridge.start_url + "\n")
+        display = Display(Memory(320, 240, canvas.RGB565), url_file=str(url_file))
+        task = asyncio.ensure_future(display.run())
+        board = None
+        try:
+            await until(lambda: display.model.service and display.model.state == "ready", what="the display")
+            board = Keyboard(display, kind)
+            await until(lambda: display.painter.mode == "chat" and display.model.keys == keys.controls([kind]))
+            yield fake, service, screen, display, board
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            if board is not None:
+                board.close()
+
+
+def test_holding_space_sends_a_voice_message(run, short_tmp, desk_ctx, openrouter, monkeypatch, caplog):
+    async def main():
+        with_key(short_tmp)
+        async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, board):
+            await until(lambda: display.painter.hint == "Hold Space to talk", what="the hint")
+            holding = asyncio.ensure_future(board.hold(keys.KEY_SPACE, 1.4))
+            await until(lambda: display.model.voice.get("state") == "listening", what="listening")
+            await until(lambda: display.painter.hint == "Let go to send. Esc to cancel", what="how to send")
+            await holding
+            await until(lambda: "What's the weather like tomorrow?" in " ".join(display.painter.shown),
+                        what="the transcript as your message")
+            assert [e["state"] for e in screen.of("voice")] == ["listening", "transcribing", "transcript"]
+            assert FakeRecorder.started[0].stopped.is_set()
+            assert_never_shown(screen, caplog)
+    run(main())
+
+
+def test_esc_throws_a_recording_away(run, short_tmp, desk_ctx, openrouter, monkeypatch):
+    async def main():
+        with_key(short_tmp)
+        async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, board):
+            os.write(board.write, keys.key(keys.KEY_SPACE, 1))
+            await until(lambda: display.model.voice.get("state") == "listening", what="listening")
+            os.write(board.write, keys.key(keys.KEY_ESC, 1) + keys.key(keys.KEY_ESC, 0))
+            await until(lambda: display.capture is None and not display.model.voice, what="cancelled")
+            os.write(board.write, keys.key(keys.KEY_SPACE, 0))
+            await asyncio.sleep(0.4)
+            assert not openrouter.requests
+            assert [e["state"] for e in screen.of("voice")][-1] == "cancelled"
+    run(main())
+
+
+def test_the_one_button_answers_an_approval(run, short_tmp, desk_ctx, monkeypatch):
+    async def main():
+        async with pressed(short_tmp, desk_ctx, monkeypatch, kind="button") as (fake, service, screen, display, board):
+            start = len(screen.events)
+            await screen.op("send", text="please approve this")
+            await until(lambda: "once" in display.painter.buttons, what="the buttons")
+            assert display.painter.hint == "Press to switch, hold to answer" and display.painter.focus == "deny"
+            await asyncio.sleep(0.4)  # they wait a moment before answering anything
+            await board.hold(keys.KEY_VOICECOMMAND, 0.1)  # a press: the other choice
+            await until(lambda: display.painter.focus == "once", what="Allow once shown")
+            assert display.model.prompt is not None
+            await board.hold(keys.KEY_VOICECOMMAND, 0.6)  # let go before it filled: nothing
+            await asyncio.sleep(0.2)
+            assert display.model.prompt is not None and display.painter.focus == "once"
+            await board.hold(keys.KEY_VOICECOMMAND, keys.CHOOSE_S + 0.2)
+            await screen.wait("turn.end", after=start)
+            assert screen.last("message")["message"]["text"] == "You chose **once**."
+            assert not FakeRecorder.started  # presses on an approval never open the microphone
+    run(main())

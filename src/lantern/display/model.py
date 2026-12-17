@@ -35,7 +35,14 @@ class Model:
         self.voice_error = ""
         self.voice: Dict[str, Any] = {}  # {"id", "state", "since", "level", "error", "until"}
         self.touch = False  # the screen has a working touch panel (the display sets this)
+        self.keys = ""  # "button" or "keyboard": what else there is to press (keys.controls)
         self.mic = False  # and a microphone
+
+    @property
+    def controls(self) -> str:
+        """How someone answers the screen: ``touch``, ``button``, ``keyboard``, or ``""`` when
+        nothing is plugged in to (the screen only shows the conversation)."""
+        return "touch" if self.touch else self.keys
 
     # -- events -------------------------------------------------------------------------------
 

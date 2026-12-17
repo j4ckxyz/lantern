@@ -6,14 +6,18 @@ The screen is laid out like an app, in three parts:
   to, a short word for what is happening, and the time;
 - the conversation, on quiet cards on true black: your last message in a tinted bubble on the
   right, Hermes's reply in a full-width card below it, Markdown laid out for a character grid;
-- a dock along the bottom that says what a touch does now: hold to talk (lit while held), what
-  Hermes is doing while it works, how to send or cancel a recording, or why voice is off.
+- a dock along the bottom that says what a touch (or a key) does now: hold to talk (lit while
+  held), what Hermes is doing while it works, how to send or cancel a recording, or why voice is
+  off.
 
 A reply being written follows its newest line. A finished reply too long for the screen turns its
 own pages at a reading pace, breaking between paragraphs, list items or at least sentences where
-it can; a tap on the right or left half turns them by hand, an arrow at the edge says there is
-more, and dots in the dock say where you are. When Hermes asks to run something, two large buttons
-take the dock's place. Left alone, the screen rests on a clock, then switches off.
+it can; a tap on the right or left half (or a key) turns them by hand, an arrow at the edge says
+there is more, and dots in the dock say where you are. When Hermes asks to run something, two
+large buttons take the dock's place. Without touch they are slimmer: the choice a key would give
+is filled and the other outlined, and the dock says which keys answer. With nothing to press at
+all, the question's pages go round by themselves and the dock says to answer elsewhere. Left
+alone, the screen rests on a clock, then switches off.
 
 Drawing stays cheap: rectangles, rounded corners a row at a time, bitmap text. Motion (a page
 sliding in, a new message rising, the working dots, a pulsing dot while connecting) lasts only
@@ -91,6 +95,7 @@ TEXT_SIZES = ("compact", "comfortable", "large")
 KIND_LABEL = {"image": "Picture", "audio": "Audio", "file": "File"}
 BUTTON_MIN_HEIGHT = 56
 ARM_S = 0.3  # buttons answer nothing for this long after they appear or the screen wakes
+CHOOSE_S = 1.0  # the one button, held this long on a choice, answers with it (keys.CHOOSE_S)
 MOTION_S = 0.24  # a page sliding in, or a new message rising: three frames at twelve a second
 FRAME_S = 1 / 12  # while something moves, the next frame is due this soon
 
@@ -201,6 +206,9 @@ class Painter:
         self.hint = ""  # and the dock's
         self.buttons: Dict[str, Rect] = {}  # what can be pressed in the last frame, and where
         self.pressed = ""  # what a finger is on now: a button's name, or "talk" while a hold begins
+        self.focus = "deny"  # with keys: the approval's choice a press would give (Deny to begin with)
+        self.choosing: Optional[Tuple[str, float]] = None  # the one button held on a choice, since when
+        self._focus_prompt: Any = None
         self.armed_at = 0.0  # touches count from this moment (the display sets it on waking)
         self.buttons_armed_at = 0.0  # and the buttons from this one: never as they appear
         self._page_key: Any = None
@@ -311,8 +319,9 @@ class Painter:
 
     @staticmethod
     def can_talk(model: Model) -> bool:
-        """Whether holding the screen would record (as far as what is on it goes)."""
-        return (model.touch and model.mic and model.voice_available and model.state == "ready"
+        """Whether holding the screen (or the button, or Space) would record, as far as what is
+        on it goes."""
+        return (bool(model.controls) and model.mic and model.voice_available and model.state == "ready"
                 and model.turn is None and model.prompt is None and not model.pairing)
 
     # -- the bar along the top ----------------------------------------------------------------------
@@ -409,7 +418,7 @@ class Painter:
     def _dock(self, model: Model, now: float, wall: float) -> float:
         """What a touch does now, or what is going on. Returns how soon it changes by itself."""
         lay, t, c = self.lay, self.t, self.canvas
-        if not lay.dock or "once" in self.buttons:
+        if not lay.dock or ("once" in self.buttons and model.touch):
             return math.inf  # no room, or the approval's buttons stand in its place
         top = self.height - lay.dock
         c.rect(0, top, self.width, lay.dock, t.bg)  # a page sliding in passes under it
@@ -417,12 +426,20 @@ class Painter:
         y = top + (lay.dock - font.height) // 2
         voice = model.voice_now(now)
         state = voice.get("state")
+        controls = model.controls
         if self.mode in ("service", "setup", "signin"):
             return math.inf
+        if "once" in self.buttons:  # keys: which ones answer
+            hints = (["← → to choose, Enter to answer", "← → choose, Enter answers"] if controls == "keyboard"
+                     else ["Press to switch, hold to answer", "Press: switch. Hold: answer"])
+            self._dock_text(self._fitting(hints, font), t.text2, y, centre=True)
+            return math.inf
         if state == "listening":
-            return self._dock_listening(voice, top)
+            return self._dock_listening(voice, top, controls)
         if state == "transcribing":
-            self._dock_text("Tap to cancel", t.text2, y, centre=True)
+            hint = {"touch": "Tap to cancel", "keyboard": "Esc to cancel", "button": "Press to cancel"}.get(controls)
+            if hint:
+                self._dock_text(hint, t.text2, y, centre=True)
             return math.inf
         right = self._page_dots(top) if model.prompt is None else self.width - lay.gutter
         notice = model.notice_now(now)
@@ -441,13 +458,18 @@ class Painter:
             return self._dock_working(model.turn, y, now, wall, right)
         elif self.can_talk(model):
             self._dock_talk(model, top, right)
-        elif model.touch and model.state == "ready" and model.prompt is None:
+        elif controls and model.state == "ready" and model.prompt is None:
             if not model.mic:
                 self._dock_text("No microphone: plug one in", t.text3, y, right=right, picture=icons.MIC_OFF)
             elif not model.voice_available:
                 self._dock_text("Voice needs a key: lantern stt-key", t.text3, y, right=right,
                                 picture=icons.MIC_OFF)
         return math.inf
+
+    def _fitting(self, options: Sequence[str], font: Font, room: Optional[int] = None) -> str:
+        """The first of ``options`` that fits ``room`` pixels (the dock, by default), else the last."""
+        room = self.width - 2 * self.lay.gutter - 4 if room is None else room
+        return next((text for text in options if len(text) * font.width <= room), options[-1])
 
     def _dock_text(self, text: str, colour: Rgb, y: int, centre: bool = False, right: Optional[int] = None,
                    picture: Optional[Icon] = None) -> None:
@@ -467,14 +489,17 @@ class Painter:
         self.hint = text
 
     def _dock_talk(self, model: Model, top: int, right: int) -> None:
-        """"Hold to talk" on a pill in the middle, lit while a finger is down."""
+        """"Hold to talk" on a pill in the middle, lit while a finger (or a key) is down. With keys
+        it names the one to hold, where there is room."""
         lay, t, c = self.lay, self.t, self.canvas
         font = lay.small
         held = self.pressed == "talk"
-        label = "Hold to talk"
         k = _icon_scale(font)
         h = min(lay.dock - 2, font.height + 4)
-        w = icons.MIC.width * k + font.width + len(label) * font.width + 2 * (font.width + 4)
+        extra = icons.MIC.width * k + font.width + 2 * (font.width + 4)  # the pill around the words
+        labels = {"button": ["Hold the button to talk"], "keyboard": ["Hold Space to talk"]}.get(model.controls, [])
+        label = self._fitting(labels + ["Hold to talk"], font, right - 4 - lay.gutter - extra)
+        w = extra + len(label) * font.width
         x = (self.width - w) // 2
         if x + w > right - 4:  # page dots on a narrow screen: move over
             x = max(lay.gutter, right - 4 - w)
@@ -513,17 +538,18 @@ class Painter:
         self.hint = doing
         return 0.2
 
-    def _dock_listening(self, voice: Dict[str, Any], top: int) -> float:
-        """Let go to send; slide away to cancel, with a track that fills as the finger slides."""
+    def _dock_listening(self, voice: Dict[str, Any], top: int, controls: str) -> float:
+        """Let go to send; slide away to cancel, with a track that fills as the finger slides (or
+        with a keyboard, Esc to cancel)."""
         lay, t, c = self.lay, self.t, self.canvas
         font = lay.small
         y = top + (lay.dock - font.height) // 2
         slide = max(0.0, min(1.0, float(voice.get("slide") or 0.0)))
         if slide < 0.08:
-            text = "Let go to send. Slide away to cancel"
-            if len(text) * font.width > self.width - 2 * lay.gutter - 4:
-                text = "Let go to send"  # a narrow screen: sliding shows the rest
-            self._dock_text(text, t.text2, y, centre=True)
+            hints = {"touch": ["Let go to send. Slide away to cancel"],  # narrow: sliding shows the rest
+                     "keyboard": ["Let go to send. Esc to cancel"]}.get(controls, [])
+            if controls:
+                self._dock_text(self._fitting(hints + ["Let go to send"], font), t.text2, y, centre=True)
             return math.inf
         x0, x1 = lay.gutter, self.width - lay.gutter
         h = min(lay.dock - 2, font.height + 4)
@@ -588,8 +614,11 @@ class Painter:
         lay = self.lay
         top, bottom = lay.body_top, lay.body_bottom
         wait = math.inf
-        if model.prompt is not None and model.prompt.get("kind") == "approval" and model.touch:
-            bottom, wait = self._buttons(now, model.prompt_at)
+        prompt = model.prompt
+        if prompt is not None and prompt.get("kind") == "approval" and model.controls:
+            if prompt.get("id") != self._focus_prompt:  # a new question: Deny is the choice to begin with
+                self._focus_prompt, self.focus, self.choosing = prompt.get("id"), "deny", None
+            bottom, wait = self._buttons(now, model)
         user, _ = model.exchange()
         exchange = (user or {}).get("id")
         if self._exchange is not _UNSET and exchange != self._exchange and model.prompt is None:
@@ -619,16 +648,18 @@ class Painter:
             self._slide = None
         self._pages = len(pages)
         self._page = min(self._page, len(pages) - 1)
-        if self._page < len(pages) - 1 and not self._paused and model.prompt is None:
+        # A question nobody here can page through (no touch, no keyboard) goes round by itself.
+        cycle = model.prompt is not None and model.controls in ("", "button")
+        if len(pages) > 1 and not self._paused and (model.prompt is None or cycle):
             due = self._page_at + _dwell(pages[self._page])
-            if now >= due:
-                self._page, self._page_at = self._page + 1, now
+            if now >= due and (cycle or self._page < len(pages) - 1):
+                self._page, self._page_at = (self._page + 1) % len(pages), now
                 self._turned_at = now
-                self._slide = (1, now)
+                self._slide = (1 if self._page else -1, now)
                 dx, dy = self._motion(now)
                 wait = FRAME_S
                 due = now + _dwell(pages[self._page])
-            if self._page < len(pages) - 1:
+            if cycle or self._page < len(pages) - 1:
                 wait = min(wait, due - now)
         card_top, card_bottom = self._draw(pages[self._page], top, bottom, dx, dy)
         self._edges(card_top - dy, card_bottom - dy)
@@ -645,51 +676,91 @@ class Painter:
         if self._page < self._pages - 1:
             c.icon(self.width - icons.CHEVRON_RIGHT.width, y, icons.CHEVRON_RIGHT, t.accent)
 
-    def _buttons(self, now: float, shown_at: float) -> Tuple[int, float]:
-        """"Deny" and "Allow once" in place of the dock. Returns where the card above must stop,
-        and how soon the buttons arm."""
+    def _buttons(self, now: float, model: Model) -> Tuple[int, float]:
+        """"Deny" and "Allow once". With touch they are big, in place of the dock. With keys they
+        are slimmer, above a dock that says which keys answer: the choice a press would give is
+        filled and the other outlined, and holding the one button fills it from the left until it
+        answers. Returns where the card above must stop, and how soon they change by themselves."""
         lay, t, c = self.lay, self.t, self.canvas
-        height = min(max(BUTTON_MIN_HEIGHT, lay.font.height * 2 + 16), self.height * 2 // 5)  # (tiny screens)
+        keyed = bool(model.keys)
+        if model.touch:
+            height = min(max(BUTTON_MIN_HEIGHT, lay.font.height * 2 + 16), self.height * 2 // 5)  # (tiny screens)
+            top = self.height - lay.gutter - height
+        else:
+            height = min(lay.font.height + 14, self.height // 4)
+            top = self.height - (lay.dock or lay.gutter) - height
         gap = lay.gutter
-        top = self.height - lay.gutter - height
         half = (self.width - 2 * lay.gutter - gap) // 2
-        armed_at = self.buttons_armed_at = max(self.armed_at, shown_at + ARM_S)
+        armed_at = self.buttons_armed_at = max(self.armed_at, model.prompt_at + ARM_S)
         armed = now >= armed_at
+        wait = armed_at - now if not armed else math.inf
         radius = lay.radius + 3
         for name, label, picture, x in (("deny", "Deny", icons.CROSS, lay.gutter),
                                          ("once", "Allow once", icons.CHECK, lay.gutter + half + gap)):
             pressed = armed and self.pressed == name
             primary = name == "once"
-            fill, ink = (t.accent, t.on_accent) if primary else (t.raised, t.text)
+            if keyed:  # the choice shown is solid, the other an outline
+                solid = (t.accent, t.on_accent) if primary and not t.mono else (t.text, t.bg)
+                fill, ink = solid if name == self.focus else (t.bg, t.text2)
+            else:
+                fill, ink = (t.accent, t.on_accent) if primary else (t.raised, t.text)
+                solid = (fill, ink)
             if not armed:  # appearing: not yet answerable, and it looks it
-                fill, ink = (blend(t.raised, t.accent, 0.3) if primary else t.raised), t.text3
-            elif pressed:
-                fill = blend(fill, t.text, 0.3)  # lighter on dark, darker on light
-            if t.mono:
-                solid = primary != pressed  # one colour: the primary is filled, and a press swaps
-                fill, ink = (t.text, t.bg) if solid and armed else (t.bg, t.text)
-                if fill == t.bg:
-                    c.outline(x, top, half, height, radius, t.edge, t.bg, 2 if pressed else 1)
+                if keyed:
+                    fill, ink = (blend(t.bg, fill, 0.45) if fill != t.bg else t.bg), t.text3
                 else:
-                    c.round_rect(x, top, half, height, radius, fill, t.bg)
+                    fill, ink = (blend(t.raised, t.accent, 0.3) if primary else t.raised), t.text3
+            elif pressed:
+                fill = blend(fill, t.bg if keyed else t.text, 0.3)  # lighter on dark, darker on light
+            split = x + half  # the fill reaches this far (all the way, unless being held)
+            choosing = self.choosing if armed and self.choosing and self.choosing[0] == name else None
+            if choosing:  # held: an outline that fills, left to right, until it answers
+                done = max(0.0, min(1.0, (now - choosing[1]) / CHOOSE_S))
+                split = x + max(int(height), int(half * done))
+                fill, ink = t.bg, t.text
+                wait = FRAME_S
+            if t.mono and not keyed:
+                solid_now = primary != pressed  # one colour: the primary is filled, and a press swaps
+                fill, ink = (t.text, t.bg) if solid_now and armed else (t.bg, t.text)
+                solid = (t.text, t.bg)
+            if fill == t.bg:
+                c.outline(x, top, half, height, radius, t.edge if not choosing else solid[0], t.bg,
+                          2 if pressed or choosing else 1)
             else:
                 c.round_rect(x, top, half, height, radius, fill, t.bg)
-                if pressed:  # an edge while held, so a stylus press shows
+                if pressed and not t.mono:  # an edge while held, so a stylus press shows
                     c.outline(x, top, half, height, radius, t.text, fill, 2)
-            room = half - 12
-            font = lay.bold if len(label) * lay.bold.width + picture.width + 8 <= room else lay.small_bold
-            k = _icon_scale(font)
-            mark = picture.width * k + font.width // 2 + 2
-            if mark + len(label) * font.width > room:  # a tiny screen: the words matter more
-                mark = 0
-            text = shorten(label, room // font.width, lambda ch: ch in font)
-            lx = x + (half - mark - len(text) * font.width) // 2
-            if mark:
-                c.icon(lx, top + (height - picture.height * k) // 2, picture, ink, k)
-            self._text(lx + mark, top + (height - font.height) // 2, text, font, ink, fill, right=x + half)
+            if choosing:
+                c.round_rect(x, top, split - x, height, radius, solid[0], t.bg)
+            self._label(x, top, half, height, label, picture, split, solid if choosing else (fill, ink), (fill, ink))
             self.buttons[name] = (x, top, half, height)
             self.shown.append(f"[{label}]")
-        return top - lay.gap, (armed_at - now if not armed else math.inf)
+        return top - lay.gap, wait
+
+    def _label(self, x: int, top: int, w: int, h: int, label: str, picture: Icon, split: int,
+               left: Tuple[Rgb, Rgb], right: Tuple[Rgb, Rgb]) -> None:
+        """A button's picture and words, centred, each part on what is under it: ``left`` (fill,
+        ink) before ``split`` and ``right`` after."""
+        lay, c = self.lay, self.canvas
+        room = w - 12
+        font = lay.bold if len(label) * lay.bold.width + picture.width + 8 <= room else lay.small_bold
+        k = _icon_scale(font)
+        mark = picture.width * k + font.width // 2 + 2
+        if mark + len(label) * font.width > room:  # a tiny screen: the words matter more
+            mark = 0
+        text = shorten(label, room // font.width, lambda ch: ch in font)
+        lx = x + (w - mark - len(text) * font.width) // 2
+        if mark:
+            under = left if lx + picture.width * k // 2 < split else right
+            c.icon(lx, top + (h - picture.height * k) // 2, picture, under[1], k)
+        ty = top + (h - font.height) // 2
+        if split >= lx + mark + len(text) * font.width:
+            self._text(lx + mark, ty, text, font, left[1], left[0], right=x + w)
+            return
+        for n, ch in enumerate(text):
+            cx = lx + mark + n * font.width
+            fill, ink = left if cx + font.width // 2 < split else right
+            self._text(cx, ty, ch, font, ink, fill, right=x + w)
 
     # -- what goes on the cards -----------------------------------------------------------------
 
@@ -857,11 +928,16 @@ class Painter:
             if bottom - top < lay.bold.height:
                 return math.inf  # a tiny screen: the notes are what matters
         small = lay.small
-        talk = model.touch and model.mic and model.voice_available
-        if talk:
-            title, sub, picture = f"Talk to {model.agent}", "Hold anywhere on the screen and speak. Let go to send.", "mic"
-        elif model.touch and model.mic:
+        controls = model.controls
+        hold = {"touch": "Hold anywhere on the screen", "button": "Hold the button",
+                "keyboard": "Hold Space"}.get(controls, "")
+        if hold and model.mic and model.voice_available:
+            title, sub, picture = f"Talk to {model.agent}", f"{hold} and speak. Let go to send.", "mic"
+        elif hold and model.mic:
             title, sub, picture = "Voice is off", model.voice_error or "Voice needs an OpenRouter key.", "off"
+        elif model.mic and model.voice_available:  # nothing to press: what would make talking possible
+            title, sub, picture = "Nothing here yet", ("Plug in a keyboard or a button to talk, or use "
+                                                      "lantern chat over SSH."), ""
         else:
             title, sub, picture = "Nothing here yet", ("Send Hermes a message with lantern chat over SSH, "
                                                       "and the reply shows here."), ""
