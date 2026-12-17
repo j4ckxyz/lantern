@@ -271,7 +271,7 @@ harden_storage() {
     fi
     systemctl enable --now zramswap.service 2>/dev/null || warn "zram swap did not start; check: systemctl status zramswap"
     # noatime: reading a file no longer writes to the card.
-    if ! awk '$2 == "/" {print $4}' /etc/fstab | grep -q noatime; then
+    if ! grep -q noatime < <(awk '$2 == "/" {print $4}' /etc/fstab); then
         sed -i -E '/^[^#]\S+\s+\/\s/ s/(\s+\S+\s+)(defaults)/\1\2,noatime/' /etc/fstab
     fi
     # Updates are the desk's own business; no background apt runs that write to the card.
@@ -305,8 +305,8 @@ install_units() {
 
 lock_ssh() {
     [ "$LOCK_SSH" = 1 ] || return 0
-    if tailscale status --json 2>/dev/null | grep -q '"BackendState": *"Running"' &&
-       tailscale debug prefs 2>/dev/null | grep -q '"RunSSH": *true'; then
+    if grep -q '"BackendState": *"Running"' < <(tailscale status --json 2>/dev/null) &&
+       grep -q '"RunSSH": *true' < <(tailscale debug prefs 2>/dev/null); then
         if confirm "Tailscale SSH is on. Turn OpenSSH off, so the desk is reachable only over Tailscale?"; then
             systemctl disable --now ssh.service ssh.socket 2>/dev/null || true
             say "OpenSSH is off. Reach the desk with: ssh <user>@<desk's tailnet name>"
