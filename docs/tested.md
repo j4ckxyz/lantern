@@ -410,10 +410,15 @@ Pi.
   Hermes: ← back to the earlier chat, Ctrl+N for a new one, Ctrl+O and Esc, a typed first message
   making the new chat, and the list opening the earlier one with ↓ and Enter. A tap of the one
   button (and of the screen) going back is covered by unit tests only.
+- **The command line**, against the service and the stand-in Hermes: `lantern chats` listing the
+  main chats with the fresh one noted and `*` on the open one, `--json`, `open N` going back (and a
+  number out of range refused), and `new`; `lantern setup`'s question about the bot, kept with
+  Enter, chosen by number or name, an unknown name refused, and not asked with one bot. The
+  question as part of a whole `lantern setup` in a terminal has not been run.
 - **Not tried against a real Hermes:** that its `profiles.list` then gives the new "Bot Chat" as
   the profile's main chat (Hermes Desktop's "New session" after a long break relies on the same,
   and the stand-in does it), and so that the phone's app follows it.
-- The Python suite (248), Vitest (31) and Playwright (167) pass.
+- The Python suite (252), Vitest (31) and Playwright (167) pass.
 
 ## Not run yet
 

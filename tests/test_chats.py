@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 
 from conftest import until
+
+from lantern import cli, config
 
 HOURS = 3600
 
@@ -139,6 +143,75 @@ def test_a_reconnect_keeps_the_fresh_chat(run, short_tmp, desk_ctx):
             assert hello["view"]["fresh"] and hello["view"]["earlier"]["session_id"] == "bot-1"
             assert not any(m == "session.create" for m, _ in fake.rpc_log)
     run(main())
+
+
+# -- from the command line ------------------------------------------------------------------------
+
+def test_lantern_chats_lists_goes_back_and_starts_a_new_one(run, short_tmp, desk_ctx, monkeypatch, capsys):
+    monkeypatch.setenv("LANTERN_HOME", str(short_tmp))
+
+    async def main():
+        async with desk_ctx(short_tmp, away_s=5 * HOURS) as (fake, service, screen):
+            await screen.wait("hello", where=lambda e: e["state"] == "ready" and e["view"].get("fresh"))
+            assert await asyncio.to_thread(cli.main, ["chats"]) == 0
+            out = capsys.readouterr().out
+            assert "A new chat is open" in out and " 1. " in out and "lantern chats open N" in out
+            assert "* 1." not in out  # nothing listed is open: the fresh chat isn't made yet
+
+            assert await asyncio.to_thread(cli.main, ["chats", "--json"]) == 0
+            listed = json.loads(capsys.readouterr().out)
+            assert listed["fresh"] and listed["chats"][0]["id"] == "bot-1" and listed["chats"][0]["is_main"]
+
+            assert await asyncio.to_thread(cli.main, ["chats", "open", "1"]) == 0
+            await until(lambda: service.conversation.view["session_id"] == "bot-1", what="back to the earlier chat")
+            assert not service.conversation.view.get("fresh")
+            capsys.readouterr()
+            assert await asyncio.to_thread(cli.main, ["chats"]) == 0
+            assert "* 1." in capsys.readouterr().out
+
+            assert await asyncio.to_thread(cli.main, ["chats", "open", "9"]) == 1
+            assert "from 1 to" in capsys.readouterr().err
+            assert await asyncio.to_thread(cli.main, ["chats", "new"]) == 0
+            await until(lambda: service.conversation.view.get("fresh"), what="a new chat")
+            assert not any(m == "session.create" for m, _ in fake.rpc_log)  # made by the first message
+    run(main())
+
+
+def test_lantern_setup_asks_which_bot(run, short_tmp, desk_ctx, monkeypatch, capsys):
+    monkeypatch.setenv("LANTERN_HOME", str(short_tmp))
+
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("hello", where=lambda e: e["state"] == "ready")
+            keep = await asyncio.to_thread(cli._choose_bot, lambda _: "")
+            out = capsys.readouterr().out
+            assert keep is None and "more than one bot" in out and "(now)" in out
+            assert config.read_settings_file(config.settings_path())[0].get("default_profile") is None
+
+            assert await asyncio.to_thread(cli._choose_bot, lambda _: "nobody") is None
+            assert "no bot nobody" in capsys.readouterr().out
+            assert await asyncio.to_thread(cli._choose_bot, lambda _: "Sidequest Content") == "sidequest-content"
+            assert config.read_settings_file(config.settings_path())[0]["default_profile"] == "sidequest-content"
+            names = [b["name"] for b in service.conversation.profiles]
+            number = str(names.index("default") + 1)
+            assert await asyncio.to_thread(cli._choose_bot, lambda _: number) == "default"
+    run(main())
+
+
+def test_lantern_setup_with_one_bot_asks_nothing(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_bots", lambda: ([{"name": "default", "display_name": "Hermes"}], "ready"))
+    assert cli._choose_bot(lambda _: (_ for _ in ()).throw(AssertionError("asked"))) is None
+    monkeypatch.setattr(cli, "_bots", lambda: ([], "offline"))
+    assert cli._choose_bot(lambda _: "1", wait_s=0) is None
+    assert "lantern bot" in capsys.readouterr().out
+
+
+def test_when_a_chat_was_last_used():
+    now = time.mktime((2026, 12, 17, 15, 0, 0, 0, 0, -1))
+    assert cli._when(now - 3600, now) == "today 14:00"
+    assert cli._when(time.mktime((2026, 12, 16, 21, 40, 0, 0, 0, -1)), now) == "yesterday 21:40"
+    assert cli._when(time.mktime((2026, 12, 14, 18, 5, 0, 0, 0, -1)), now) == "Mon 14 Dec 18:05"
+    assert cli._when(None, now) == "not used yet"
 
 
 # -- on the small display ------------------------------------------------------------------------

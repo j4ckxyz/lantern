@@ -10,8 +10,9 @@ should read [The settings file](#the-settings-file) and then
 | To change | Do this |
 |---|---|
 | Anything in [every setting](#every-setting): text size, theme, sleep, quiet hours, the bot, the button, voice, the small display's panel | Edit `/etc/lantern/settings.toml`, or `lantern config set KEY=VALUE` |
-| Which bot (Hermes profile) the desk talks to | `lantern bot NAME` (`lantern bot` lists them) |
+| Which bot (Hermes profile) the desk talks to | `lantern bot NAME` (`lantern bot` lists them; `lantern setup` asks when there is more than one) |
 | How long before the desk starts a new chat by itself | `lantern config set new_chat_after_s=14400` (seconds; 0 never) |
+| Which chat is open: an earlier one, or a new one | `lantern chats`, then `lantern chats open N` or `lantern chats new` |
 | The Hermes address, and the desk's name | `lantern setup <address> [--name Desk]` |
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
@@ -98,7 +99,8 @@ lantern bot coder       # talk to this one (by its name, or the name the screen 
 lantern bot --json      # for scripts
 ```
 
-The desk opens that bot's main chat straight away (the one the phone and computer share). A name
+`lantern setup` asks which one once the desk is signed in, if Hermes has more than one (Enter keeps
+the one it has). The desk opens that bot's main chat straight away (the one the phone and computer share). A name
 Hermes does not have is refused while the desk is connected; if Hermes later loses it, the desk
 talks to Hermes's own default. Hermes's subagents (the helpers it starts for one task) cannot be
 chosen: they are not bots.
@@ -119,8 +121,16 @@ Nothing is lost. The earlier chat is a step away:
 | Touch screen | **Earlier chat** on the empty chat | Menu, then **Earlier chats** (or **Conversations**, with side chats on) |
 | Small display, keyboard | `Ctrl`+`O`, or `←` on the empty chat | `Ctrl`+`O`, then `↑` `↓` and `Enter` |
 | Small display, one button | A tap on the empty chat | |
+| Command line, over SSH | `lantern chats open 1` | `lantern chats` lists them, newest first; `*` marks the open one |
 
-Start a new chat yourself with **New chat** in the menu, `Ctrl`+`N`, or `/new`. A setting of `0`
+```sh
+lantern chats            # the bot's main chats, this one and earlier ones
+lantern chats open 2     # go back to the second
+lantern chats new        # a new chat now: the first message starts it
+lantern chats --json     # for scripts: {"fresh", "open", "chats": [{"id", "preview", "last_active", ...}]}
+```
+
+Start a new chat yourself with **New chat** in the menu, `Ctrl`+`N`, `/new`, or `lantern chats new`. A setting of `0`
 keeps one chat going for ever, as before.
 
 ## Every setting
