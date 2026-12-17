@@ -15,6 +15,8 @@ Environment=LANTERN_URL_FILE=/run/lantern/start-url
 ExecStart=/opt/lantern/current/venv/bin/lantern run
 Restart=always
 RestartSec=2
+# settings.toml, which the screens' own changes are written back into (docs/configuration.md).
+ReadWritePaths=-/etc/lantern
 RuntimeDirectory=lantern
 RuntimeDirectoryMode=0750
 # Keep this boot's screen token across restarts, so the open page keeps working.

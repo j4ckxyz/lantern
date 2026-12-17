@@ -21,8 +21,9 @@ version is still in the history.
 |---|---|
 | **A face for the desk** | Beside the conversation, a panel shows who you are talking to and the time. While Hermes works it lists what it is doing, tool by tool. The screen is true black, so it melts into the display's black glass, and a soft light behind the panel shows Hermes's state: calm when idle, breathing while it works, amber when it needs you |
 | **Simple by default** | Just talk to your agent: the desk is one conversation, the same main chat your phone and computer show, so you can carry on where you left off. Profiles, side chats and compaction are one switch away in Settings |
+| **A fresh start after a break** | After 4 quiet hours the desk shows a new chat, so each morning, afternoon and evening starts clean and Hermes is not handed the whole day with every message. Your first message starts it; the earlier chat is a tap or a key away, and every earlier one is in **Earlier chats** (`Ctrl+O`). The setting `new_chat_after_s` changes the wait, or turns it off |
 | **Replies as they are written** | A soft animation while Hermes thinks (its reasoning stays out of the way), then the reply streams at a steady reading pace, with Markdown, tables and highlighted code |
-| **Short answers on a small screen** | Messages typed on the desk ask Hermes for a few short lines with the key point first, still complete. Hold Send (or press `Ctrl+Enter`) for a full answer, or ask for the longer version of any reply afterwards. Your phone and computer get their usual answers: only the desk's own messages carry the request |
+| **Short answers on a small screen** | Messages typed or spoken on the desk ask Hermes for a short answer with the key point first, still complete; on the small display, in a number of words that fits its screen. Hold Send (or press `Ctrl+Enter`) for a full answer, or ask for the longer version of any reply afterwards. Your phone and computer get their usual answers: only the desk's own messages carry the request |
 | **Hold a message for more** | Hold any message, or right-click it with a mouse: react with an emoji (sent back to Hermes), ask for a longer answer, reply with a quote, edit and send yours again, read it aloud or copy it |
 | **Hermes's commands** | Type `/` for the commands Hermes's other apps offer, such as `/usage`, `/title`, `/personality` and your skills, with a list that narrows as you type |
 | **Pictures, audio and files** | Whatever the agent sends appears inline. Pictures open full screen, and audio has a player. Files get a QR code, so your phone can download them |
@@ -57,6 +58,10 @@ version is still in the history.
   restart, no new port.
 - **One small service holds the connection and the sign-in.** The screen talks only to it, over
   127.0.0.1, and never sees a credential. `docs/local-api.md` is the contract between them.
+- **Every setting is in one plain file**, `/etc/lantern/settings.toml`, that you or a coding agent
+  can edit (or change with `lantern config`); the desk follows within seconds. Its colours are a
+  look you can write as a file too (`/etc/lantern/themes/`), and its typeface one you drop in.
+  [docs/configuration.md](docs/configuration.md) is the reference, written for an agent to follow.
 - **Agent output is treated as untrusted.** Markdown is sanitised, and nothing navigates away from
   the chat. Link previews refuse private and tailnet addresses.
 
@@ -76,10 +81,12 @@ or your own https address behind a reverse proxy. You also need:
    on your tailnet. It also adds a short note so replies suit a small screen.
 2. **Flash the card** with Raspberry Pi OS Lite (64-bit) using Raspberry Pi Imager. Set your Wi-Fi,
    a user and your SSH key there.
-3. **Install.** Copy a release bundle to the Pi and run the installer:
+3. **Install.** On the Pi, fetch the installer from the newest release and run it. It downloads
+   that release and checks it against its published checksum:
 
    ```sh
-   sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst
+   curl -fsSLO https://github.com/j4ckxyz/lantern/releases/latest/download/install.sh
+   sudo bash install.sh --latest
    sudo tailscale up --ssh
    sudo reboot
    ```
@@ -94,32 +101,52 @@ or your own https address behind a reverse proxy. You also need:
 
 For Hermes to fill in the lock screen it has to reach the desk (port 8771): over Tailscale, or on
 your home network. What it can do there is limited to widgets, colours and short notices on the
-screen; it cannot read anything from the desk. Turn it off in Settings and the desk takes itself
-out of Hermes.
+screen; it cannot read anything from the desk, unless you let it see a picture of the screen
+(`hermes_screenshots`, off unless you turn it on in the file, and never of the lock screen). Turn
+it off in Settings and the desk takes itself out of Hermes.
 
 Without Tailscale, install with `--no-tailscale`. The desk warns you if an address would send
 your password across the internet unencrypted.
 
-To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+).
+To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+), then copy it over
+and install it with `--bundle lantern-<version>-arm64.tar.zst` instead of `--latest`.
+
+### Updating
+
+```sh
+lantern update --check     # what is installed, and what is newer
+sudo lantern update        # the newest release; or: sudo lantern update --release v0.3.0
+```
+
+The new version is checked, installed beside the running one and started; if it does not start
+within a minute, the desk goes back to the version it had and says so. Your settings, looks and
+fonts (`/etc/lantern`) and your sign-in (`/var/lib/lantern`) are never touched by an update.
+Releases are made by GitHub Actions from a version tag (`git tag v0.3.0 && git push origin
+v0.3.0`, matching `pyproject.toml`); [PLAN.md](PLAN.md#6-updates) has the details.
 
 ### On a small display
 
 ![The small display: a reply being written while Hermes searches the web](docs/images/small-display/working.png)
 
 Lantern also runs on a small panel wired to the Pi's pins, such as a 2.8-inch ILI9341 module
-with a resistive touch layer (320x240). There is no browser: the conversation shows as text,
-drawn straight onto the panel. Tap to turn pages and to answer approvals, and with a USB
+with a resistive touch layer (320x240). There is no browser: the conversation is drawn straight
+onto the panel like a small app, your message in a bubble and the reply on a card, with a dock
+that says what a touch does. Tap to turn pages and to answer approvals, and with a USB
 microphone and an OpenRouter key, hold the screen to talk: what you say is sent to Hermes as
-your message. `lantern chat` over SSH works too.
+your message. Touch is optional: one push button on the Pi's header, a USB keyboard or a mouse
+does the same, with no soldering. `lantern chat` over SSH works too.
 
 ```sh
-sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
-    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90 \
+curl -fsSLO https://github.com/j4ckxyz/lantern/releases/latest/download/install.sh
+sudo bash install.sh --latest --small-display \
+    --overlay dtparam=spi=on \
+    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
     --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
 ```
 
-[docs/small-display.md](docs/small-display.md) has the wiring, the driver lines, calibrating the
-touch layer, voice messages and what to check. None of it has run on a Pi yet.
+Those lines are for the wiring in [docs/small-display.md](docs/small-display.md), which also has
+the three short solder links touch needs on that board, the button or keys to use instead,
+calibrating the touch layer, voice messages and what to check. None of it has run on a Pi yet.
 
 ## Developing on a Mac (or any computer)
 

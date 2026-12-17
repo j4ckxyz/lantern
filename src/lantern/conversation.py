@@ -4,7 +4,9 @@ It turns Hermes's events into the small vocabulary of ``docs/local-api.md`` and 
 that a screen which connects late (or reloads) gets everything in one ``hello``.
 
 Chats follow Hermes's official apps (Bot Mode): every profile has one main chat, its canonical
-"Bot Chat", shared with the phone and desktop apps; side chats are ordinary sessions.
+"Bot Chat", shared with the phone and desktop apps; side chats are ordinary sessions. After a quiet
+spell the desk shows a fresh main chat, made by the first message, as Hermes's own apps do after a
+long break; the earlier one stays a step away (``fresh``).
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from . import config, media as media_mod
-from .dashboard import Hermes, RpcError
+from .dashboard import BOT_CHAT_TITLE, Hermes, RpcError
 from .errors import LanternError
 
 log = logging.getLogger("lantern.conversation")
@@ -37,8 +39,37 @@ DESK_NOTE = {
     "full": "(Sent from my Lantern desk: a full answer is fine this time.)",
 }
 _NOTE_RE = re.compile(r"\s*\((?:Sent from my Lantern desk)[^()]*\)\s*$")
+
+
+def reply_words(cols: int, rows: int) -> int:
+    """A short answer's budget for a screen of ``cols`` by ``rows``: about a screenful and a
+    quarter, in words (six characters each with its space, allowing for lines that wrap early)."""
+    low, high = config.REPLY_WORDS
+    return max(low, min(high, round(cols * rows * 1.25 / 6 / 5) * 5))
+
+
+def brief_note(cols: int = 0, rows: int = 0, words: int = 0) -> str:
+    """The desk's note asking for a short answer. Given the screen it was sent from (or a budget of
+    its own), it says how many words fit: models keep to a number far better than to "brief"."""
+    if not words and cols > 0 and rows > 0:
+        words = reply_words(cols, rows)
+    if not words:
+        return DESK_NOTE["brief"]
+    screen = f" Its screen shows {cols} characters by {rows} lines." if cols > 0 and rows > 0 else ""
+    return (f"(Sent from my Lantern desk.{screen} Answer in at most {words} words, in plain sentences, "
+            "with the answer itself first. Be complete but brief. I can ask for more.)")
 _ATTACHED_CONTEXT = "\n\n--- Attached Context ---"
 _DEFAULT_NAME = "Hermes"
+EARLIER_TITLE = "Earlier chat"  # a main chat a quiet spell set aside, in lists and headers
+_MD_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)")
+_MD_LINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_MD_MARK_RE = re.compile(r"\*\*|__|`+|~~")
+
+
+def _plain(text: str, limit: int = 160) -> str:
+    """A message as one line of plain words, for a preview: no list marks, headings or bold."""
+    flat = " ".join(_MD_LINE_RE.sub("", line) for line in text.splitlines())
+    return " ".join(_MD_MARK_RE.sub("", _MD_LINK_RE.sub(r"\1", flat)).split())[:limit]
 
 
 def _utf16_len(text: str) -> int:
@@ -91,6 +122,7 @@ class Conversation:
         self._loaded = 0       # how many stored messages of the open chat are on screen
         self._own_turn = False
         self._quiet_until = 0.0
+        self._used = 0.0  # when someone last opened or used the open chat, for the quiet spell
         self._mains: Dict[str, float] = {}  # profile -> last_active of its main chat, for "attention"
         self._refresh_task: Optional[asyncio.Task] = None
         self._open_lock = asyncio.Lock()
@@ -107,7 +139,73 @@ class Conversation:
         return {"profile": profile, "session_id": "", "kind": "main", "title": "", "messages": [], "has_more": False}
 
     def public_view(self) -> Dict[str, Any]:
-        return dict(self.view)
+        view = dict(self.view)
+        if isinstance(view.get("earlier"), dict):
+            view["earlier"] = {k: v for k, v in view["earlier"].items() if k != "profile"}
+        return view
+
+    # -- a new chat after a quiet spell ---------------------------------------------------
+
+    def used(self) -> None:
+        """Someone did something with the open chat: its quiet spell starts again."""
+        self._used = time.time()
+
+    def quiet_for(self, now: Optional[float] = None) -> float:
+        """Seconds since the open chat had anything new, or was opened or used."""
+        last = max((float(m.get("ts") or 0) for m in self.view["messages"]), default=0.0)
+        return (now or time.time()) - max(last, self._used)
+
+    def fresh_due(self, after_s: float, now: Optional[float] = None) -> bool:
+        """Whether the open chat has been quiet long enough for a fresh one. Never while Hermes is
+        answering or asking, nor for a chat with nothing in it."""
+        return bool(after_s > 0 and self.hermes is not None and not self.view.get("fresh")
+                    and self.view["messages"] and not self.turn and not self.prompt
+                    and self.quiet_for(now) > after_s)
+
+    async def fresh(self, profile: Optional[str] = None) -> Dict[str, Any]:
+        """Show a fresh main chat on ``profile`` (default: the open one). Nothing is made in Hermes
+        until the first message (:meth:`_make_main`); ``earlier`` leads back to what was open."""
+        profile = profile or self.view["profile"]
+        async with self._open_lock:
+            if self.turn:
+                raise LanternError("Hermes is still answering. Stop it or wait a moment.")
+            earlier = self.view.get("earlier") if self.view.get("fresh") else self._earlier()
+            await self._leave()
+            self.view = {**self._empty_view(profile), "fresh": True}
+            if earlier and earlier.get("profile") == profile:
+                self.view["earlier"] = earlier  # its profile is the desk's own note: public_view drops it
+            self._loaded = 0
+            self._used = time.time()
+            self._save_state()
+            self.emit({"type": "view", "view": self.public_view()})
+            return self.public_view()
+
+    def _earlier(self) -> Optional[Dict[str, Any]]:
+        """The open chat, as the ``earlier`` a fresh view leads back to."""
+        if not self.view.get("session_id"):
+            return None
+        said = [m for m in self.view["messages"] if m["role"] in ("user", "assistant")]
+        last = said[-1] if said else {}
+        return {"profile": self.view["profile"], "session_id": self.view["session_id"], "kind": self.view["kind"],
+                "title": self.view.get("title") or "", "preview": _plain(str(last.get("text") or "")),
+                "last_active": last.get("ts")}
+
+    async def _make_main(self) -> None:
+        """A fresh view's first message or command: make the profile's new main chat (a hidden
+        "Bot Chat", as Hermes's own apps make one after a long break) and open it."""
+        assert self.hermes is not None
+        async with self._open_lock:
+            if not self.view.get("fresh"):
+                return
+            profile = self.view["profile"]
+            created = await self.hermes.create(profile, main=True)
+            self.sid = str(created.get("session_id") or "")
+            self.view = {**self._empty_view(profile), "session_id": str(created.get("stored_session_id") or "")}
+            self._loaded = 0
+            self._quiet_until = time.time() + 6  # Hermes's notice of the new chat is our own doing
+            self._save_state()
+            self.emit({"type": "view", "view": self.public_view()})
+        self._schedule_refresh()  # Hermes's profiles now name this one the main chat
 
     def public_turn(self) -> Optional[Dict[str, Any]]:
         if not self.turn:
@@ -186,6 +284,8 @@ class Conversation:
             wanted = settings.get("default_profile")
             profile = wanted if wanted in names else next((p["name"] for p in self.profiles if p["is_default"]), profile)
             stored = ""
+        if self.view.get("fresh") and self.view["profile"] == profile:
+            return  # connected again while fresh: the first message still makes the new chat
         try:
             await self.open(profile, stored or None, kind=(self.view.get("kind") or "main") if stored else "main")
         except RpcError as exc:
@@ -237,6 +337,8 @@ class Conversation:
             title = ""
             if kind == "session":
                 title = await self._title_of(profile, stored_id)
+                if title == BOT_CHAT_TITLE:
+                    title = EARLIER_TITLE
             self.view = {"profile": profile, "session_id": stored_id, "kind": kind, "title": title,
                          "messages": [], "has_more": False}
             await self._load_latest()
@@ -306,9 +408,13 @@ class Conversation:
         self.view["has_more"] = len(rows) >= PAGE
         return {"messages": older, "has_more": self.view["has_more"]}
 
-    async def sessions(self, profile: str, query: str = "", limit: int = 30, offset: int = 0) -> List[Dict[str, Any]]:
+    async def sessions(self, profile: str, query: str = "", limit: int = 30, offset: int = 0,
+                       main: bool = False) -> List[Dict[str, Any]]:
         assert self.hermes is not None
-        rows = await self.hermes.sessions(profile, query, limit, offset)
+        if main:
+            rows = (await self.hermes.main_chats(profile, limit + offset))[offset:]
+        else:
+            rows = await self.hermes.sessions(profile, query, limit, offset)
         main_id = self._main_id(profile)
         out = []
         for r in rows:
@@ -317,7 +423,9 @@ class Conversation:
                 continue
             preview = str(r.get("preview") or "").split(_ATTACHED_CONTEXT, 1)[0]
             title = str(r.get("title") or "") or " ".join(preview.split())[:60] or "Untitled chat"
-            is_main = sid == main_id or str(r.get("id")) == main_id or title == "Bot Chat"
+            is_main = sid == main_id or str(r.get("id")) == main_id or (title == BOT_CHAT_TITLE and not main_id)
+            if title == BOT_CHAT_TITLE and not is_main:
+                title = EARLIER_TITLE
             out.append({"id": sid, "title": "Main chat" if is_main else title, "preview": " ".join(preview.split())[:160],
                         "source": str(r.get("source") or ""), "last_active": r.get("last_active") or r.get("started_at"),
                         "message_count": r.get("message_count") or 0, "is_main": is_main})
@@ -325,10 +433,12 @@ class Conversation:
 
     # -- talking ----------------------------------------------------------------------------
 
-    async def send(self, text: str, display: str = "", style: str = "") -> str:
+    async def send(self, text: str, display: str = "", style: str = "", page: Optional[tuple] = None,
+                   words: int = 0) -> str:
         """Send a message in the open chat. ``display`` is what the screen shows when it differs from
         what Hermes is sent (a command that expands into a longer prompt). ``style`` (``brief`` or
-        ``full``) adds the desk's note for this one turn."""
+        ``full``) adds the desk's note for this one turn; a brief one fits ``page`` (the columns and
+        lines of the screen it came from), or ``words`` when that is set."""
         assert self.hermes is not None
         text = (text or "").strip()
         if not text:
@@ -337,10 +447,15 @@ class Conversation:
             pass  # a chat being opened finishes first, so the message lands in it
         if self.turn:
             raise LanternError("Hermes is still answering. Stop it or wait a moment.")
-        if not self.sid:
+        if self.view.get("fresh"):
+            await self._make_main()
+        elif not self.sid:
             await self.open(self.view["profile"], self.view.get("session_id") or None, kind=self.view.get("kind", "main"))
         message = {"id": f"u{uuid.uuid4().hex[:12]}", "role": "user", "text": display or text, "ts": time.time(), "media": []}
-        if style in DESK_NOTE:
+        if style == "brief":
+            cols, rows = page or (0, 0)
+            text = f"{text}\n\n{brief_note(cols, rows, words)}"
+        elif style in DESK_NOTE:
             text = f"{text}\n\n{DESK_NOTE[style]}"
         self._own_turn = True
         self.view["messages"].append(message)
@@ -389,7 +504,9 @@ class Conversation:
         assert self.hermes is not None
         async with self._open_lock:
             pass
-        if not self.sid:
+        if self.view.get("fresh"):
+            await self._make_main()
+        elif not self.sid:
             await self.open(self.view["profile"], self.view.get("session_id") or None, kind=self.view.get("kind", "main"))
         text = text.strip()
         if text.split(" ", 1)[0].lower() in ("/help", "/commands"):
@@ -697,6 +814,12 @@ class Conversation:
             before = self._mains.get(self.view["profile"])
             await self.refresh_profiles()
             mine = self._mains.get(self.view["profile"])
+            if (self.view.get("fresh") and before is not None and mine is not None and mine > before + 0.5
+                    and self.hermes is not None):
+                # The phone or a routine carried on with the main chat: it is not quiet any more.
+                log.info("the main chat carried on elsewhere; opening it again")
+                await self.open(self.view["profile"], None)
+                return
             changed_here = (self.view["kind"] == "main" and before is not None and mine is not None
                             and mine > before + 0.5 and time.time() > self._quiet_until)
             if (reload_view or changed_here) and not self.turn and self.hermes is not None:

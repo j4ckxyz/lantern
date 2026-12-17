@@ -48,17 +48,35 @@ Whichever way, the JSON it returns must contain `"auth_required": true` and `"ba
      and `dashboard.trusted_proxies` listing the proxy if it runs on another machine. The proxy
      must pass WebSocket upgrades for `/api/ws` and `/api/audio/speak-stream`.
 4. **Nothing else is exposed:** no port forwarding of 9119, and authentication stays on.
-5. **Tell yourself about the desk.** Add this to `config.yaml` (keep anything already under
-   `platform_hints`), so replies suit a small screen:
+5. **Tell yourself about the desk.** Add one of these two entries to `config.yaml` (keep anything
+   already under `platform_hints`), so replies suit its screen. Both use the key `lantern`, so
+   there is room for one: ask me which screen my desk has if I have not said.
 
-   ```yaml
-   platform_hints:
-     lantern: >-
-       You are being read on the owner's desk device: a 5-inch landscape touchscreen read from
-       about 60 cm. Prefer short, direct answers. Markdown, code blocks, tables, images and
-       links all render; links appear as cards with a QR code. Keep code lines under 60
-       characters where you can. To send a file, image or audio, use a MEDIA: tag.
-   ```
+   - **The 5-inch Touch Display 2** (the usual desk, with a browser on it):
+
+     ```yaml
+     platform_hints:
+       lantern: >-
+         You are being read on the owner's desk device: a 5-inch landscape touchscreen read from
+         about 60 cm. Prefer short, direct answers. Markdown, code blocks, tables, images and
+         links all render; links appear as cards with a QR code. Keep code lines under 60
+         characters where you can. To send a file, image or audio, use a MEDIA: tag.
+     ```
+
+   - **The 2.8-inch small display** (installed with `--small-display`: text only, no browser):
+
+     ```yaml
+     platform_hints:
+       lantern: >-
+         You are being read on the owner's desk device: a 2.8-inch screen showing about 30
+         characters a line and 9 lines a page, read at arm's length. The owner usually speaks
+         to you by holding the screen, so their message is transcribed speech: read past small
+         transcription mistakes. Keep replies short, a sentence or two or a short list, well
+         under 80 words unless asked for more. Use plain text or light Markdown (short lists,
+         bold, short headings); avoid tables, wide code blocks and long links. Pictures, QR
+         codes, link cards and audio do not show on this screen, so never rely on them: say in
+         words what matters, and if you send a file with a MEDIA: tag, say what it is.
+     ```
 6. **Optional, for reading answers aloud:** text-to-speech has to work (`tts` in config.yaml).
    Check by asking the dashboard: `POST /api/audio/speak` says plainly what is missing (for example
    "Enable Edge TTS with: hermes pm install --extra edge-tts"). Free local options are fine to set

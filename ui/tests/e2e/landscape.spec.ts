@@ -14,6 +14,23 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page).toHaveScreenshot(`l-chat-${theme}.png`)
     })
 
+    test('a fresh chat after a quiet spell, with the way back', async ({ page }) => {
+      await openApp(page, { theme, mock: 'fresh' })
+      await expect(page.getByRole('button', { name: /Back to the earlier chat/ })).toBeVisible()
+      await expect(page.locator('.p-title')).toHaveText('New chat')
+      await settle(page)
+      await expect(page).toHaveScreenshot(`l-fresh-${theme}.png`)
+    })
+
+    test('earlier chats', async ({ page }) => {
+      await openChat(page, { theme })
+      await page.keyboard.press('Control+o')
+      await expect(page.getByRole('dialog', { name: 'Earlier chats' })).toBeVisible()
+      await expect(page.getByText('Can you find a recipe')).toBeVisible()
+      await page.waitForTimeout(400)
+      await expect(page).toHaveScreenshot(`l-earlier-${theme}.png`)
+    })
+
     test('working: the panel says what Hermes is doing', async ({ page }) => {
       await openChat(page, { theme })
       await page.locator('textarea').fill('wait for it')
@@ -146,6 +163,16 @@ test('lock screen in a theme Hermes chose', async ({ page }) => {
   await page.waitForTimeout(500)
   await expect(page).toHaveScreenshot('l-lock-ember.png')
 })
+
+for (const theme of ['dark', 'light'] as const) {
+  test(`lock screen with widgets of their own colour (${theme})`, async ({ page }) => {
+    await openChat(page, { widgets: 'styled', theme })
+    await page.evaluate(() => window.dispatchEvent(new Event('lantern:lock')))
+    await expect(page.locator('.lock .widget')).toHaveCount(6)
+    await page.waitForTimeout(500)
+    await expect(page).toHaveScreenshot(`l-lock-styled-${theme}.png`)
+  })
+}
 
 test('landscape, large text', async ({ page }) => {
   await openChat(page, { size: 'large' })

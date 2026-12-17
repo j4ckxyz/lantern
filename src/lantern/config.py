@@ -1,32 +1,50 @@
 """Where the desk keeps its things, and its settings.
 
-Everything lives under one directory: ``$LANTERN_HOME``, else ``/var/lib/lantern`` when the
+The desk's state lives under one directory: ``$LANTERN_HOME``, else ``/var/lib/lantern`` when the
 service runs as the ``lantern`` system user on the device, else ``~/.config/lantern``.
 
     config.json       the Hermes address and this device's name
     credentials.json  the signed-in session (and, if chosen, the password); mode 0600
-    settings.json     what the screen lets you change (text size, sounds, sleep, ...)
     openrouter-key    the key for turning speech into text (voice messages); mode 0600, and only
                       the service reads it: it never crosses the local API
     state.json        which chat was open, so a restart comes back to it
     lantern.sock      the local socket the `lantern` command uses
+    settings.json     the settings before version 0.3: read once into settings.toml, then
+                      renamed settings.json.old
+
+The settings are a plain, commented file a person or an agent can edit, ``settings.toml``, in
+``$LANTERN_CONFIG``, else ``/etc/lantern`` on the device, else the directory above. The service
+picks up a change within a few seconds, and writes the screens' own changes back into it line by
+line, keeping everything else as it was. ``SETTINGS_INFO`` says what each setting does, and
+docs/configuration.md is the reference. No secret is ever in it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import logging
 import math
 import os
 import re
 import socket
+import tomllib
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+log = logging.getLogger("lantern.config")
+
+SYSTEM_HOME = Path("/var/lib/lantern")
+SYSTEM_CONFIG = Path("/etc/lantern")
+SETTINGS_FILE = "settings.toml"
+DISPLAY_DEFAULTS_FILE = Path("/etc/default/lantern-display")  # read once, into settings.toml
 
 DEFAULTS: Dict[str, Any] = {
     "url": "",   # https://hermes.your-tailnet.ts.net (the Hermes dashboard)
     "name": "",  # this device's name; defaults to the host name
-    # Speech to text through OpenRouter (voice messages). Kept here rather than in settings.json so
-    # that no client of the local API can move the recordings to another model or provider.
+    # Speech to text through OpenRouter (voice messages): settings.toml's [voice] wins over these,
+    # which earlier versions kept here. Never a screen setting, so that no client of the local API
+    # can move the recordings to another model or provider.
     "stt_model": "openai/whisper-large-v3-turbo",
     "stt_providers": ["groq", "deepinfra"],  # tried in this order, then any other (fallbacks on)
     "stt_language": "en",
@@ -46,41 +64,39 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "quiet_end": "07:00",
     "touch_keyboard": "auto",
     "default_profile": "default",
+    # After this long with nothing new in the open chat, the desk shows a fresh one; the first
+    # message makes it. 4 hours: a morning, an afternoon and an evening each start afresh. 0: never.
+    "new_chat_after_s": 14400,
     # Off by default: the desk is one conversation with your agent, like talking to an assistant.
     # On, it shows profiles, side chats, New chat and compaction.
     "conversations": False,
-    "accent": "amber",  # the small display's highlight colour
+    "accent": "amber",  # the small display's highlight colour, when the look has none
+    "font": "",  # the touch screen's typeface; empty: Lantern's own
     "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
     "touch_calibration": None,  # six numbers from `lantern display --calibrate`
     # The desk offers itself to Hermes as an MCP server, so Hermes can set lock-screen widgets and
     # the desk's colours. Turning it off removes the desk from Hermes's MCP servers.
     "hermes_tools": True,
-    # Messages typed on the desk ask Hermes for short (but complete) answers; the chat itself, which
-    # the phone and computer share, is never changed.
+    # Messages typed or spoken on the desk ask Hermes for short (but complete) answers; the chat
+    # itself, which the phone and computer share, is never changed.
     "short_replies": True,
+    # The word budget that note gives Hermes; 0 works it out from the screen that sent the message.
+    "short_reply_words": 0,
     # The lock screen (clock and widgets) after this long without use; 0 never.
     "lock_after_s": 120,
+    # The small display without touch: the key that is the one button ("" for the usual ones: the
+    # button on the header, a mouse's left button, a small pad's keys), and what it does on an
+    # approval ("tap": a tap allows once and a hold denies; "hold": a tap moves between the two and
+    # a hold answers with the one shown).
+    "button": "",
+    "button_approval": "hold",
 }
-
-_CHOICES = {
-    "text_size": ("compact", "comfortable", "large"),
-    "theme": ("dark", "light", "auto"),
-    "touch_keyboard": ("auto", "always"),
-    "accent": ("amber", "green", "blue", "white"),
-}
-_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies")
-_UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
-_SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
-_TIMES = ("quiet_start", "quiet_end")
-_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-_MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to arecord -D, never a shell
-
 
 def home() -> Path:
     override = os.environ.get("LANTERN_HOME")
     if override:
         return Path(override).expanduser()
-    system = Path("/var/lib/lantern")
+    system = SYSTEM_HOME
     if system.is_dir() and os.access(system, os.W_OK):
         return system
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
@@ -103,6 +119,8 @@ def load(base: Optional[Path] = None) -> Dict[str, Any]:
         cfg.update({k: v for k, v in raw.items() if k in DEFAULTS and isinstance(v, type(DEFAULTS[k]))})
     if not cfg.get("name"):
         cfg["name"] = default_name()
+    voice, _ = read_settings_file(settings_path(base))  # settings.toml's [voice] wins
+    cfg.update({k: v for k, v in voice.items() if k in DEFAULTS})
     if not cfg.get("stt_model"):
         cfg["stt_model"] = DEFAULTS["stt_model"]
     return cfg
@@ -112,7 +130,8 @@ def save(cfg: Dict[str, Any], base: Optional[Path] = None) -> Path:
     directory = base or home()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "config.json"
-    write_private(path, json.dumps({k: cfg.get(k, DEFAULTS[k]) for k in DEFAULTS}, indent=2, sort_keys=True) + "\n")
+    kept = ("url", "name")  # the speech-to-text choices are settings.toml's now
+    write_private(path, json.dumps({k: cfg.get(k, DEFAULTS[k]) for k in kept}, indent=2, sort_keys=True) + "\n")
     return path
 
 
@@ -128,61 +147,728 @@ def read_key(base: Optional[Path] = None) -> str:
         return ""
 
 
+_CHOICES = {
+    "text_size": ("compact", "comfortable", "large"),
+    "theme": ("dark", "light", "auto"),
+    "touch_keyboard": ("auto", "always"),
+    "button_approval": ("tap", "hold"),
+    "display_theme": ("", "dark", "light", "mono"),
+    "display_keys": ("", "off"),
+    "display_keymap": ("", "gb", "us"),
+}
+_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots")
+_UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
+_SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
+_TIMES = ("quiet_start", "quiet_end")
+WEEK_S = 7 * 24 * 3600
+REPLY_WORDS = (20, 400)  # short_reply_words: the least and most a person may set
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to arecord -D, never a shell
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$")
+_PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
+_LANGUAGE_RE = re.compile(r"^(|[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?)$")
+_FB_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_/.-]{0,63})$")
+_TOUCH_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_ /.:()-]{0,79})$")
+ACCENTS = ("amber", "green", "blue", "white")  # the small display's own highlight colours
+ACCENT_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+# A look's name: a file in themes/ (without .toml), or one of the desk's own (theme.PRESETS).
+LOOK_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+# A typeface by its family name, as fontconfig knows it: never quotes, brackets or semicolons,
+# since the screen puts it in its CSS.
+FONT_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9 ._-]{0,63})$")
+FONT_DIR_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$")  # a folder in fonts/
+THEMES_DIR = "themes"
+FONTS_DIR = "fonts"
+
+# Settings only settings.toml (and `lantern config`) can change: no screen can, through the local
+# API, so none can move voice recordings to another model or provider, or turn the panel off. The
+# small display reads the display_* ones as it starts; they win over /etc/default/lantern-display.
+FILE_DEFAULTS: Dict[str, Any] = {
+    "stt_model": DEFAULTS["stt_model"],
+    "stt_providers": list(DEFAULTS["stt_providers"]),
+    "stt_language": DEFAULTS["stt_language"],
+    "display_fb": "",
+    "display_rotate": 0,
+    "display_theme": "",
+    "display_touch": "",
+    "display_keys": "",
+    "display_keymap": "",
+    "display_font": "",
+    # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
+    "colours": "lantern",
+    # Hermes may ask for a picture of the screen (its look_at_screen tool). Off unless the person
+    # turns it on here: no screen, and nothing Hermes can reach, can change it.
+    "hermes_screenshots": False,
+}
+ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
+# Each display_* setting, and the variable in /etc/default/lantern-display it stands for.
+DISPLAY_ENV = {"display_fb": "LANTERN_DISPLAY_FB", "display_rotate": "LANTERN_DISPLAY_ROTATE",
+               "display_theme": "LANTERN_DISPLAY_THEME", "display_touch": "LANTERN_DISPLAY_TOUCH",
+               "display_keys": "LANTERN_DISPLAY_KEYS", "display_keymap": "LANTERN_DISPLAY_KEYMAP",
+               "display_font": "LANTERN_DISPLAY_FONT"}
+
+# The file's sections, in order, and what each is for. A setting may be written in any section (or
+# none): they are there for reading.
+SECTIONS: Dict[str, str] = {
+    "screen": "How the desk looks",
+    "chats": "Who the desk talks to, and its chats",
+    "sleep": "Resting, switching off and quiet hours",
+    "sound": "Sounds, and replies read aloud",
+    "voice": "Voice messages, turned into text through OpenRouter. The key is never here: lantern stt-key",
+    "keys": "The small display without touch: a button or a keyboard",
+    "display": "The small display's panel. Read as it starts: sudo systemctl restart lantern-display",
+    "hermes": "What the desk offers Hermes",
+}
+
+# What each setting does, and its section. `lantern config` shows these, a test keeps
+# docs/configuration.md in step, and the file carries them as comments.
+SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
+    "text_size": ("screen", "How big the text is"),
+    "theme": ("screen", "Colours. auto is light from 07:00 to 19:00"),
+    "colours": ("screen", "The desk's look: lantern, ember, forest, ocean, rose, mono, or the name of a file "
+                          "in themes/ beside this one. Hermes may put its own colours over it until it, or "
+                          "this, changes again"),
+    "accent": ("screen", "The small display's highlight colour, when the look does not set one"),
+    "font": ("screen", "The touch screen's typeface: a font family installed on the desk, or one in fonts/ "
+                       "beside this file. Empty: Lantern's own"),
+    "brightness": ("screen", "The backlight. Not used yet"),
+    "touch_keyboard": ("screen", "When the touch screen offers its own keyboard. Not used yet"),
+    "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
+    "new_chat_after_s": ("chats", "Seconds with nothing new in the open chat before the desk shows a fresh one "
+                                  "(the first message makes it, and the earlier chat is a key or tap away). "
+                                  "14400 is 4 hours. 0: never"),
+    "conversations": ("chats", "On, the touch screen also shows the other bots, side chats, New chat and "
+                               "compaction. Off, the desk is one conversation with the default bot"),
+    "short_replies": ("chats", "Ask Hermes for short but complete answers to what is sent from the desk. The "
+                               "chat itself, shared with the phone and computer, is not changed"),
+    "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen that "
+                                   "sent the message shows at once (about 55 on the 2.8 inch panel)"),
+    "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its clock. 0: never"),
+    "off_after_s": ("sleep", "Seconds with nothing new before the small display switches off. 0: never"),
+    "lock_after_s": ("sleep", "Seconds without use before the touch screen shows its lock screen (the clock "
+                              "and widgets). 0: never"),
+    "quiet_start": ("sleep", "When quiet hours begin: the small display goes off at dim_after_s, and a "
+                             "message in a chat it is not showing does not wake it"),
+    "quiet_end": ("sleep", "When quiet hours end. They may run past midnight"),
+    "read_aloud": ("sound", "Speak each reply as it finishes, on the touch screen's speaker"),
+    "speech_volume": ("sound", "How loud replies are read aloud"),
+    "sounds": ("sound", "Thinking sounds while Hermes works. Not used yet"),
+    "sound_volume": ("sound", "Their volume. Not used yet"),
+    "mic": ("voice", "The microphone, as an ALSA device (arecord -L lists them). Empty: the first USB "
+                     "microphone"),
+    "stt_model": ("voice", "The OpenRouter speech-to-text model"),
+    "stt_providers": ("voice", "OpenRouter providers to ask first, in order; then any other"),
+    "stt_language": ("voice", "The language you speak. Empty: detected, which is a little slower"),
+    "button": ("keys", "The key that is the one button, everywhere: a key that never types. Empty: the "
+                       "usual ones (the button on the header, a mouse's left button, a small pad's keys)"),
+    "button_approval": ("keys", "What the button does on an approval. hold: a press moves between Deny and "
+                                "Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a "
+                                "hold denies"),
+    "touch_calibration": ("display", "Six numbers lining the touch panel up with the picture, from lantern "
+                                     "display --calibrate. [] or not set: not calibrated"),
+    "display_fb": ("display", "Which framebuffer is the panel: a driver's name such as fb_ili9341, or a "
+                              "device such as /dev/fb1. Empty: found by itself"),
+    "display_rotate": ("display", "Turns the picture clockwise. Prefer the panel driver's own rotate=, which "
+                                  "turns touch with it"),
+    "display_theme": ("display", "The small display's colours, over theme. mono: for a one-colour panel. "
+                                 "Empty: theme"),
+    "display_touch": ("display", "The touch panel: a device such as /dev/input/event0, its name, or off. "
+                                 "Empty: found by itself"),
+    "display_keys": ("display", "off: read no keyboards, mice or buttons. Empty: every one plugged in"),
+    "display_keymap": ("display", "The keyboard's layout for typing. Empty: the Pi's own, else us"),
+    "display_font": ("display", "The small display's lettering: a folder in fonts/ beside this file holding "
+                                "PSF console fonts. Empty: Terminus, built in"),
+    "hermes_tools": ("hermes", "Offer the desk to Hermes as an MCP server, so Hermes can set the lock "
+                               "screen's widgets and the desk's colours"),
+    "hermes_screenshots": ("hermes", "Let Hermes see a picture of the screen when it asks (look_at_screen). "
+                                     "Never of the lock screen, while the desk is set up, resting or off, or while "
+                                     "you type; the screen says so each time. Only this file can turn it on"),
+}
+
+
+def button_ok(name: str) -> bool:
+    """Whether the ``button`` setting can be ``name``: empty, or a key that never types (a name
+    from ``lantern.display.keys.KEY_NAMES``, or a key's number)."""
+    from .display.keys import button_code  # standard library only, like this module
+
+    name = name.strip().lower()
+    return not name or button_code(name) is not None
+
+
+# -- checking values ------------------------------------------------------------------------------
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _either(options: Any) -> str:
+    words = [f'"{o}"' for o in options]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " or " + words[-1]
+
+
+def allowed(key: str) -> str:
+    """What ``key`` takes, in words."""
+    if key in _CHOICES:
+        return _either(_CHOICES[key])
+    if key in _BOOLS:
+        return "true or false"
+    if key in _UNIT:
+        return f"a number from {_UNIT[key][0]:g} to {_UNIT[key][1]:g}"
+    if key in _SECONDS:
+        return "seconds, from 0 to 86400"
+    if key == "new_chat_after_s":
+        return f"seconds, from 0 (never) to {WEEK_S} (a week)"
+    if key == "short_reply_words":
+        return f"0 (from the screen), or {REPLY_WORDS[0]} to {REPLY_WORDS[1]}"
+    if key in _TIMES:
+        return 'a time, "HH:MM"'
+    if key == "accent":
+        return _either(ACCENTS) + ', or a colour like "#3fb6ff" that reads on black'
+    return {
+        "default_profile": "a bot's name (lantern bot lists them)",
+        "mic": 'an ALSA device such as "plughw:CARD=Device,DEV=0", or ""',
+        "button": 'a key that never types: "f13" to "f24", "f1" to "f12", "pause", "scrolllock", "insert", '
+                  '"menu", "home", "end", "printscreen", "compose", "playpause", "mute", "ok", "select", '
+                  '"voice", a key\'s number, or ""',
+        "touch_calibration": "six numbers, or []",
+        "stt_model": 'an OpenRouter model, such as "openai/whisper-large-v3-turbo"',
+        "stt_providers": 'a list of OpenRouter providers, such as ["groq", "deepinfra"], or []',
+        "stt_language": 'a language code such as "en", or ""',
+        "display_fb": 'a framebuffer\'s driver name or device, or ""',
+        "display_rotate": "0, 90, 180 or 270",
+        "display_touch": 'a device, a device\'s name, "off", or ""',
+        "colours": 'a look: "lantern", "ember", "forest", "ocean", "rose", "mono", or a file\'s name in themes/',
+        "font": 'a font family\'s name, such as "Atkinson Hyperlegible", or ""',
+        "display_font": 'the name of a folder in fonts/, or ""',
+    }.get(key, "")
+
+
+def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
+    """``value`` as ``key`` keeps it, or a ValueError that says in a sentence what it takes.
+
+    With ``clamp``, a number past either end of its range is brought within it rather than
+    refused, as the screen's sliders expect."""
+    if key not in ALL_DEFAULTS:
+        raise ValueError(f"There is no setting called {key}. lantern config lists them.")
+    bad = ValueError(f"{key} takes {allowed(key)}.")
+    if key in _CHOICES:
+        if value not in _CHOICES[key]:
+            raise bad
+        return value
+    if key in _BOOLS:
+        if not isinstance(value, bool):
+            raise bad
+        return value
+    if key in _UNIT:
+        low, high = _UNIT[key]
+        if not _number(value) or (not clamp and not low <= value <= high):
+            raise bad
+        return round(min(max(float(value), low), high), 3)
+    if key in _SECONDS:
+        if not _number(value) or not 0 <= value <= 24 * 3600:
+            raise bad
+        return int(value)
+    if key == "new_chat_after_s":
+        if not _number(value) or (not clamp and not 0 <= value <= WEEK_S):
+            raise bad
+        return int(min(max(value, 0), WEEK_S))
+    if key == "short_reply_words":
+        low, high = REPLY_WORDS
+        if not _number(value) or (not clamp and value != 0 and not low <= value <= high):
+            raise bad
+        return 0 if value <= 0 else int(min(max(value, low), high))
+    if key in _TIMES:
+        if not isinstance(value, str) or not _TIME_RE.match(value):
+            raise bad
+        return value
+    if key == "default_profile":
+        if not isinstance(value, str) or not 0 < len(value.strip()) <= 64 or not value.strip().isprintable():
+            raise bad
+        return value.strip()
+    if key == "touch_calibration":
+        if value is None or value == []:
+            return None
+        if not (isinstance(value, list) and len(value) == 6 and all(_number(v) and abs(v) <= 1e6 for v in value)):
+            raise bad
+        return [float(v) for v in value]
+    if key == "stt_providers":
+        if not (isinstance(value, list) and len(value) <= 10
+                and all(isinstance(v, str) and _PROVIDER_RE.match(v) for v in value)):
+            raise bad
+        return list(value)
+    if key == "display_rotate":
+        if not _number(value) or int(value) != value or int(value) not in (0, 90, 180, 270):
+            raise bad
+        return int(value)
+    if not isinstance(value, str):
+        raise bad
+    if key == "button":
+        if not button_ok(value):
+            raise bad
+        return value.strip().lower()
+    if key == "accent":
+        if value in ACCENTS:
+            return value
+        if not ACCENT_HEX_RE.match(value):
+            raise bad
+        from .theme import contrast, rgb  # the module reads this one, so not at the top
+
+        if contrast(rgb(value), (0, 0, 0)) < 4.5:
+            raise ValueError(f"accent {value} is too dark to read on the black screen; pick a brighter colour.")
+        return value.lower()
+    if key == "font":
+        value = " ".join(value.split())
+    pattern = {"mic": _MIC_RE, "stt_model": _MODEL_RE, "stt_language": _LANGUAGE_RE, "display_fb": _FB_RE,
+               "display_touch": _TOUCH_RE, "colours": LOOK_RE, "font": FONT_RE,
+               "display_font": FONT_DIR_RE}.get(key)
+    if pattern is None or not pattern.match(value):
+        raise bad
+    return value
+
+
+def parse_setting(key: str, text: str) -> Any:
+    """A value as typed on a command line (``sounds=on``, ``dim_after_s=300``, ``mic=``,
+    ``stt_providers=groq,deepinfra``), checked. TOML's own forms work too (``"text"``, ``[1, 2]``)."""
+    text = text.strip()
+    value: Any = text
+    if text[:1] in ('"', "[") or text in ("true", "false"):
+        with contextlib.suppress(tomllib.TOMLDecodeError):
+            value = tomllib.loads(f"v = {text}")["v"]
+    if isinstance(value, str):
+        lowered = text.lower()
+        if key in _BOOLS:
+            value = (True if lowered in ("true", "on", "yes", "1") else False if lowered in ("false", "off", "no", "0")
+                     else text)
+        elif key in _UNIT or key in _SECONDS or key in ("display_rotate", "new_chat_after_s", "short_reply_words"):
+            with contextlib.suppress(ValueError):
+                value = float(text)
+                if value.is_integer():
+                    value = int(value)
+        elif key == "stt_providers":
+            value = [p.strip() for p in text.split(",") if p.strip()]
+        elif key == "touch_calibration":
+            with contextlib.suppress(ValueError):
+                value = [float(v) for v in text.split(",")]
+    return check_setting(key, value)
+
+
 def clean_settings(raw: Any) -> Dict[str, Any]:
-    """The recognised settings in ``raw``, each checked. Anything else is dropped."""
+    """The screens' settings in ``raw``, each checked (numbers brought within range). Anything
+    else is dropped, including the settings only the file can change."""
     out: Dict[str, Any] = {}
     if not isinstance(raw, dict):
         return out
-    for key, allowed in _CHOICES.items():
-        if raw.get(key) in allowed:
-            out[key] = raw[key]
-    for key in _BOOLS:
-        if isinstance(raw.get(key), bool):
-            out[key] = raw[key]
-    for key, (low, high) in _UNIT.items():
-        value = raw.get(key)
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            out[key] = round(min(max(float(value), low), high), 3)
-    for key in _SECONDS:
-        value = raw.get(key)
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 24 * 3600:
-            out[key] = int(value)
-    for key in _TIMES:
-        if isinstance(raw.get(key), str) and _TIME_RE.match(raw[key]):
-            out[key] = raw[key]
-    name = raw.get("default_profile")
-    if isinstance(name, str) and 0 < len(name.strip()) <= 64:
-        out["default_profile"] = name.strip()
-    if isinstance(raw.get("mic"), str) and _MIC_RE.match(raw["mic"]):
-        out["mic"] = raw["mic"]
-    if "touch_calibration" in raw:
-        matrix = raw["touch_calibration"]
-        if matrix is None:
-            out["touch_calibration"] = None
-        elif isinstance(matrix, list) and len(matrix) == 6 and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= 1e6
-                for v in matrix):
-            out["touch_calibration"] = [float(v) for v in matrix]
+    for key in SETTINGS_DEFAULTS:
+        if key in raw:
+            with contextlib.suppress(ValueError):
+                out[key] = check_setting(key, raw[key], clamp=True)
     return out
 
 
+# -- settings.toml ----------------------------------------------------------------------------------
+
+def config_dir(base: Optional[Path] = None) -> Path:
+    """Where settings.toml is: ``$LANTERN_CONFIG``, else ``/etc/lantern`` for the desk's own
+    service (once the installer has given it that folder), else beside the rest of the desk's
+    files."""
+    override = os.environ.get("LANTERN_CONFIG")
+    if override:
+        return Path(override).expanduser()
+    base = base or home()
+    if base == SYSTEM_HOME and ((SYSTEM_CONFIG / SETTINGS_FILE).exists() or os.access(SYSTEM_CONFIG, os.W_OK)):
+        return SYSTEM_CONFIG
+    return base
+
+
+def settings_path(base: Optional[Path] = None) -> Path:
+    return config_dir(base) / SETTINGS_FILE
+
+
+def themes_dir(base: Optional[Path] = None) -> Path:
+    """Where the looks are kept as files, beside settings.toml: /etc/lantern/themes."""
+    return config_dir(base) / THEMES_DIR
+
+
+def fonts_dir(base: Optional[Path] = None) -> Path:
+    """Where typefaces are dropped in, beside settings.toml: /etc/lantern/fonts."""
+    return config_dir(base) / FONTS_DIR
+
+
+def toml_value(value: Any) -> str:
+    """``value`` written as TOML, on one line."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")  # a JSON string is TOML's
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(v) for v in value) + "]"
+    raise TypeError(f"no TOML for {value!r}")
+
+
+def _wrap(text: str, width: int = 98) -> List[str]:
+    lines, line = [], "#"
+    for word in text.split():
+        if len(line) + 1 + len(word) > width and line != "#":
+            lines.append(line)
+            line = "#"
+        line += " " + word
+    return lines + [line]
+
+
+HEADER = """\
+# Lantern's settings.
+#
+# Change a line (with sudo), or run `lantern config set KEY=VALUE`, and the desk picks it up within
+# a few seconds. `lantern config check` says if anything here is wrong: a value it cannot use is
+# left out and its default used instead. A setting still commented out has its default, which a
+# later version of Lantern may improve. docs/configuration.md describes every one.
+#
+# Updates never change this file, except to bring it up to a new layout (schema, below), and then
+# the old file is kept beside it. No secret is kept here: the sign-in is `lantern signin`, the
+# OpenRouter key `lantern stt-key`.
+"""
+
+# The file's layout. A later Lantern that renames or reshapes a setting raises it, and moves a
+# file written for an older one across (MIGRATIONS), keeping the old file beside it.
+SCHEMA = 1
+# From each layout to the next: the settings a file sets (name: value, before checking) in, the
+# same in the new layout out, with a sentence for each change. Empty until a setting changes.
+MIGRATIONS: Dict[int, Callable[[Dict[str, Any]], Tuple[Dict[str, Any], List[str]]]] = {}
+# What someone may paste here by mistake: a key or a token. The file is readable by everyone.
+_SECRET_RE = re.compile(r"(sk-or-v1-|sk-ant-|sk-[A-Za-z0-9]{20,}|ghp_|github_pat_|xox[bap]-|tskey-|"
+                        r"-----BEGIN [A-Z ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{20,}\.)")
+
+
+def template(values: Optional[Dict[str, Any]] = None) -> str:
+    """A whole settings.toml: every setting under its section, with what it does and what it takes.
+    Those in ``values`` are set; the rest are commented out at their default."""
+    values = values or {}
+    out = [HEADER.rstrip("\n"), "", f"schema = {SCHEMA}"]
+    for section, about in SECTIONS.items():
+        out += ["", ""] + _wrap(about) + [f"[{section}]"]
+        for key, (where, text) in SETTINGS_INFO.items():
+            if where != section:
+                continue
+            out += [""] + _wrap(f"{text}. Takes {allowed(key)}.")
+            if key in values and values[key] is not None:
+                out.append(f"{key} = {toml_value(values[key])}")
+            else:
+                default = ALL_DEFAULTS[key]
+                out.append(f"# {key} = {toml_value([] if default is None else default)}")
+    return "\n".join(out) + "\n"
+
+
+def _flatten(data: Dict[str, Any]):
+    for name, value in data.items():
+        if isinstance(value, dict) and name in SECTIONS:
+            for key, inner in value.items():
+                yield f"[{name}] {key}", key, inner
+        else:
+            yield name, name, value
+
+
+class SettingsFileError(ValueError):
+    """settings.toml cannot be used at all: it is not TOML, or cannot be read."""
+
+
+def parse_settings(text: str, name: str = SETTINGS_FILE) -> Tuple[Dict[str, Any], List[str]]:
+    """The settings ``text`` sets, each checked, and the problems found, in sentences. Text that
+    is not TOML sets nothing."""
+    try:
+        return parse_settings_strict(text, name)
+    except SettingsFileError as exc:
+        return {}, [str(exc)]
+
+
+def parse_settings_strict(text: str, name: str = SETTINGS_FILE) -> Tuple[Dict[str, Any], List[str]]:
+    """As :func:`parse_settings`, but text that is not TOML raises :class:`SettingsFileError`."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise SettingsFileError(f"{name} is not valid TOML ({exc}), so none of it is used until it is "
+                                "fixed.") from None
+    values: Dict[str, Any] = {}
+    problems: List[str] = []
+    schema = data.pop("schema", 1)  # a file from before there was a layout number is the first
+    if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
+        problems.append(f"schema must be a whole number, such as {SCHEMA}; this is read as {SCHEMA}.")
+        schema = SCHEMA
+    newer = schema > SCHEMA
+    entries = list(_flatten(data))
+    if schema < SCHEMA:  # an older layout: read through the migrations, in memory
+        first: Dict[str, Any] = {}
+        where_of: Dict[str, str] = {}
+        for where, key, value in entries:
+            if key not in first:
+                first[key], where_of[key] = value, where
+        moved, _ = migrate(first, schema)
+        entries = [(where_of.get(key, key), key, value) for key, value in moved.items()]
+    seen: Dict[str, str] = {}
+    for where, key, value in entries:
+        if isinstance(value, str) and _SECRET_RE.search(value):
+            problems.append(f"{where} looks like a key or a token. Everyone on the desk can read this file: take "
+                            "it out, and give a key with lantern stt-key (the sign-in with lantern signin).")
+            continue
+        if key not in ALL_DEFAULTS:
+            if newer:
+                problems.append(f"{where} is from a newer Lantern (this file's layout is {schema}; this version "
+                                f"reads {SCHEMA}), so it is left as it is.")
+            else:
+                problems.append(f"{where}: there is no setting called {key}" +
+                                (f" (the sections are {', '.join(SECTIONS)})." if isinstance(value, dict) else "."))
+            continue
+        if key in seen:
+            problems.append(f"{where}: {key} is set twice (first as {seen[key]}); the first is used.")
+            continue
+        seen[key] = where
+        try:
+            values[key] = check_setting(key, value)
+        except ValueError as exc:
+            problems.append(f"{where}: {exc} Its default is used.")
+    return values, problems
+
+
+def migrate(raw: Dict[str, Any], schema: int) -> Tuple[Dict[str, Any], List[str]]:
+    """Settings written for layout ``schema`` (name: value), in this version's layout, with a
+    sentence for each change. A file from a newer layout is left as it is."""
+    notes: List[str] = []
+    while schema < SCHEMA and schema in MIGRATIONS:
+        raw, said = MIGRATIONS[schema](dict(raw))
+        notes += said
+        schema += 1
+    return raw, notes
+
+
+def file_schema(text: str) -> int:
+    """The layout a settings.toml says it is written for (1 when it does not say)."""
+    try:
+        schema = tomllib.loads(text).get("schema", 1)
+    except tomllib.TOMLDecodeError:
+        return SCHEMA
+    return schema if isinstance(schema, int) and not isinstance(schema, bool) and schema >= 1 else SCHEMA
+
+
+def migrate_settings_file(base: Optional[Path] = None) -> List[str]:
+    """Bring settings.toml up to this version's layout, if it is older: the old file is kept beside
+    it (settings.toml.schema-N), every comment and value kept, only the moved settings changed.
+    Returns what changed, in sentences; nothing when the file is current, newer, or broken."""
+    path = settings_path(base)
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = tomllib.loads(text)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return []
+    schema = file_schema(text)
+    if schema >= SCHEMA:
+        return []
+    data.pop("schema", None)
+    before = {key: value for _, key, value in _flatten(data)}
+    after, notes = migrate(before, schema)
+    changes: Dict[str, Any] = {k: None for k in before if k not in after}
+    changes.update({k: v for k, v in after.items() if before.get(k) != v and k in ALL_DEFAULTS})
+    write_file(path.with_name(f"{path.name}.schema-{schema}"), text, 0o644)
+    new = edit_settings_text(text, changes)
+    line = f"schema = {SCHEMA}"
+    if re.search(r"^schema\s*=", new, flags=re.M):
+        new = re.sub(r"^schema\s*=.*$", line, new, count=1, flags=re.M)
+    else:  # before the first section, after the opening comments
+        lines = new.splitlines()
+        at = next((i for i, row in enumerate(lines) if row.strip() and not row.lstrip().startswith("#")), len(lines))
+        lines[at:at] = [line, ""]
+        new = "\n".join(lines) + "\n"
+    write_file(path, new, 0o644)
+    return notes or [f"settings.toml moved from layout {schema} to {SCHEMA}."]
+
+
+def read_settings_file(path: Path) -> Tuple[Dict[str, Any], List[str]]:
+    """What settings.toml at ``path`` sets, and its problems. A missing file sets nothing, and one
+    that cannot be used sets nothing and says why."""
+    try:
+        return read_settings_strict(path)
+    except SettingsFileError as exc:
+        return {}, [str(exc)]
+
+
+def read_settings_strict(path: Path) -> Tuple[Dict[str, Any], List[str]]:
+    """As :func:`read_settings_file`, but a file that cannot be used raises
+    :class:`SettingsFileError`."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, []
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SettingsFileError(f"{path} cannot be read: {getattr(exc, 'strerror', None) or exc}.") from None
+    return parse_settings_strict(text, str(path))
+
+
+def _key_line(key: str, commented: bool) -> re.Pattern:
+    return re.compile(rf"^\s*{'#+[ \t]*' if commented else ''}{re.escape(key)}\s*=")
+
+
+def edit_settings_text(text: str, changes: Dict[str, Any]) -> str:
+    """``text`` with each setting in ``changes`` set, line by line, keeping every other line as it
+    was. ``None`` puts a setting back to its default (its line commented out)."""
+    lines = text.splitlines()
+    for key, value in changes.items():
+        active = [i for i, line in enumerate(lines) if _key_line(key, False).match(line)]
+        if value is None:
+            for i in active:
+                lines[i] = "# " + lines[i].lstrip()
+            continue
+        line = f"{key} = {toml_value(value)}"
+        if active:
+            lines[active[0]] = line
+            for i in reversed(active[1:]):
+                del lines[i]
+            continue
+        commented = [i for i, row in enumerate(lines) if _key_line(key, True).match(row)]
+        if commented:
+            lines[commented[0]] = line
+            continue
+        section = SETTINGS_INFO.get(key, ("", ""))[0]
+        header = next((i for i, row in enumerate(lines) if row.strip() == f"[{section}]"), None)
+        if header is None:
+            lines += ["", f"[{section}]", line]
+            continue
+        end = next((i for i in range(header + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
+        # After the section's last setting, not among the words above the next section.
+        while end > header + 1 and (not lines[end - 1].strip() or (
+                lines[end - 1].lstrip().startswith("#") and "=" not in lines[end - 1])):
+            end -= 1
+        lines.insert(end, line)
+    return "\n".join(lines) + "\n"
+
+
+def _legacy_values(base: Optional[Path]) -> Dict[str, Any]:
+    """What a desk set before settings.toml: its settings.json, the speech-to-text choices in its
+    config.json, and (for the desk's own file) /etc/default/lantern-display. Only what differs
+    from the defaults."""
+    directory = base or home()
+    values: Dict[str, Any] = clean_settings(read_json(directory / "settings.json", {}))
+    if config_dir(base) != directory:  # a settings.toml beside the state, from before /etc/lantern
+        values.update(read_settings_file(directory / SETTINGS_FILE)[0])
+    raw = read_json(directory / "config.json", {})
+    for key in ("stt_model", "stt_providers", "stt_language"):
+        if isinstance(raw, dict) and key in raw:
+            with contextlib.suppress(ValueError):
+                values[key] = check_setting(key, raw[key])
+    if config_dir(base) == SYSTEM_CONFIG:
+        values.update(read_display_defaults(DISPLAY_DEFAULTS_FILE))
+    return {k: v for k, v in values.items() if v != ALL_DEFAULTS[k]}
+
+
+def read_display_defaults(path: Path) -> Dict[str, Any]:
+    """The display_* settings (and the microphone) /etc/default/lantern-display sets."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    env: Dict[str, str] = {}
+    for line in text.splitlines():
+        name, sep, value = line.strip().partition("=")
+        if sep and not name.startswith("#"):
+            env[name.strip()] = value.strip().strip("\"'")
+    values: Dict[str, Any] = {}
+    for key, variable in list(DISPLAY_ENV.items()) + [("mic", "LANTERN_DISPLAY_MIC")]:
+        if env.get(variable):
+            with contextlib.suppress(ValueError):
+                values[key] = parse_setting(key, env[variable])
+    return values
+
+
+def ensure_settings_file(base: Optional[Path] = None) -> Path:
+    """settings.toml, made the first time from the defaults and whatever the desk set before."""
+    path = settings_path(base)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        legacy = _legacy_values(base)
+        write_file(path, template(legacy), 0o644)
+        log.info("settings in %s%s", path, f" ({len(legacy)} carried over)" if legacy else "")
+        # Read once: a later settings.toml starts afresh.
+        old = (base or home()) / "settings.json"
+        with contextlib.suppress(OSError):
+            old.rename(old.with_name("settings.json.old"))
+        cfg = read_json((base or home()) / "config.json", None)
+        if isinstance(cfg, dict) and any(k.startswith("stt_") for k in cfg):
+            with contextlib.suppress(OSError):
+                write_private((base or home()) / "config.json", json.dumps(
+                    {k: v for k, v in cfg.items() if not k.startswith("stt_")}, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def write_settings(changes: Dict[str, Any], base: Optional[Path] = None) -> Path:
+    """Set each of ``changes`` (checked already; ``None`` for the default) in settings.toml,
+    keeping the rest of the file as it was. A file with a mistake in it is left for the person
+    to fix: this raises a ValueError saying so."""
+    path = ensure_settings_file(base)
+    text = path.read_text(encoding="utf-8")
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"{path} has a mistake in it ({exc}). Fix it first: lantern config check.") from None
+    new = edit_settings_text(text, changes)
+    got, _ = parse_settings(new)
+    if any(got.get(k) != v for k, v in changes.items() if v is not None) or any(
+            k in got for k, v in changes.items() if v is None):
+        # Not a file this can edit line by line (a value written over several lines): write it
+        # afresh, every value kept, rather than leave it wrong.
+        values, _ = parse_settings(text)
+        values.update(changes)
+        new = template({k: v for k, v in values.items() if v is not None})
+    write_file(path, new, 0o644)
+    return path
+
+
 def load_settings(base: Optional[Path] = None) -> Dict[str, Any]:
+    """The screens' settings: the defaults, and over them settings.toml (or, before there is one,
+    settings.json)."""
     settings = dict(SETTINGS_DEFAULTS)
-    settings.update(clean_settings(read_json((base or home()) / "settings.json", {})))
+    path = settings_path(base)
+    if path.exists():
+        values, problems = read_settings_file(path)
+        for problem in problems:
+            log.warning("%s", problem)
+    else:
+        values = clean_settings(read_json((base or home()) / "settings.json", {}))
+    settings.update({k: v for k, v in values.items() if k in SETTINGS_DEFAULTS})
     return settings
 
 
-def save_settings(settings: Dict[str, Any], base: Optional[Path] = None) -> None:
-    directory = base or home()
-    directory.mkdir(parents=True, exist_ok=True)
-    write_private(directory / "settings.json", json.dumps(clean_settings(settings), indent=1, sort_keys=True) + "\n")
+def apply_display_settings(environ: Any = os.environ, base: Optional[Path] = None) -> Dict[str, str]:
+    """Put settings.toml's display_* settings into the variables the small display reads, over what
+    /etc/default/lantern-display gave it. Returns the ones it set."""
+    if base is None and not os.environ.get("LANTERN_CONFIG") and not os.environ.get("LANTERN_HOME"):
+        base = SYSTEM_HOME  # the screen's own account: the desk's settings, wherever they are
+    values, _ = read_settings_file(settings_path(base))
+    out = {DISPLAY_ENV[k]: str(v) for k, v in values.items() if k in DISPLAY_ENV}
+    if values.get("display_font"):  # a folder's name, in fonts/ beside the file
+        out["LANTERN_DISPLAY_FONT"] = str(fonts_dir(base) / str(values["display_font"]))
+    environ.update(out)
+    return out
 
 
 def write_private(path: Path, text: str) -> None:
     """Write a file only this account can read, replacing it in one step (safe across power cuts)."""
+    write_file(path, text, 0o600)
+
+
+def write_file(path: Path, text: str, mode: int) -> None:
+    """Write a file with ``mode`` whatever the umask, replacing it in one step (safe across power
+    cuts). Run as root, the file keeps its owner, so the service can still change it."""
+    owner = None
+    with contextlib.suppress(OSError):
+        st = path.stat()
+        owner = (st.st_uid, st.st_gid)
     tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
+        os.fchmod(f.fileno(), mode)
+        if owner is not None and os.geteuid() == 0:
+            os.fchown(f.fileno(), *owner)
         f.write(text)
         f.flush()
         os.fsync(f.fileno())

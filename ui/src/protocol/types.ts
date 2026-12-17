@@ -62,6 +62,18 @@ export interface View {
   title: string
   messages: Message[]
   has_more: boolean
+  /** A new main chat after a quiet spell (or New chat): made in Hermes by the first message. */
+  fresh?: boolean
+  /** The chat that was open before a fresh one, to go back to. */
+  earlier?: Earlier
+}
+
+export interface Earlier {
+  session_id: string
+  kind: 'main' | 'session'
+  title: string
+  preview: string
+  last_active: number | null
 }
 
 export interface Tool {
@@ -129,9 +141,14 @@ export interface Settings {
   quiet_end: string
   touch_keyboard: 'auto' | 'always'
   default_profile: string
+  /** Seconds of quiet before the desk shows a fresh chat; 0 never. */
+  new_chat_after_s: number
   conversations: boolean
-  /** The highlight colour. The small display uses it; this screen does not yet. */
-  accent: 'amber' | 'green' | 'blue' | 'white'
+  /** The small display's highlight colour when the look has none: a name, or "#rrggbb". This screen
+   *  takes its colours from the theme. */
+  accent: 'amber' | 'green' | 'blue' | 'white' | string
+  /** A typeface installed on the desk, by its family name; "" for Lantern's own. */
+  font: string
   /** The small display's microphone (an ALSA device), "" for the first USB one. */
   mic: string
   /** The small display's touch panel calibration, saved by `lantern display --calibrate`. */
@@ -166,14 +183,21 @@ export interface Widget {
   from?: string
   error?: string
   stale?: boolean
+  /** Its own colours (the look's for its type or id, then Hermes's for it), checked by the service:
+   *  accent for its title and big number, background for its card in the dark theme. */
+  style?: { accent?: string; background?: string }
 }
 
 export interface Theme {
+  /** Who chose these colours: the look in settings.toml, or Hermes (a reset puts the look back). */
+  from?: 'settings' | 'hermes'
   preset?: string
   accent?: string
   on_accent?: string
   background?: string
   aura?: { idle?: string; working?: string; waiting?: string }
+  /** Colours for widgets by id or type. The service applies them to each widget's style. */
+  widgets?: Record<string, { accent?: string; background?: string }>
 }
 
 export interface McpStatus {
@@ -198,8 +222,10 @@ export const DEFAULT_SETTINGS: Settings = {
   quiet_end: '07:00',
   touch_keyboard: 'auto',
   default_profile: 'default',
+  new_chat_after_s: 14400,
   conversations: false,
   accent: 'amber',
+  font: '',
   mic: '',
   touch_calibration: null,
   hermes_tools: true,

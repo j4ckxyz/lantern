@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lantern"
-version = "0.2.0"
+version = "0.3.0"
 description = "A desk device for your own Hermes Agent: the service behind a Raspberry Pi touchscreen."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -29,8 +29,8 @@ packages = ["lantern", "lantern.display"]
 
 [tool.setuptools.package-data]
 # The built screen UI is copied here by the release build (device/build-bundle.sh). The small
-# display's fonts (Terminus Font, SIL OFL 1.1) live in fonts/.
-lantern = ["ui/**/*", "fonts/*"]
+# display's fonts (Terminus Font, SIL OFL 1.1) live in fonts/, and the looks that ship in looks/.
+lantern = ["ui/**/*", "fonts/*", "looks/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

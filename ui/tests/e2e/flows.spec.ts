@@ -335,6 +335,28 @@ for (const theme of ['dark', 'light'] as const) {
   })
 }
 
+test('a fresh chat: back to the earlier one, a new one by hand, and the first message starts it', async ({ page }) => {
+  await openApp(page, { mock: 'fresh' })
+  await expect(page.locator('.who-title')).toHaveText('New chat')
+  await page.getByRole('button', { name: /Back to the earlier chat/ }).click()
+  await expect(page.getByText('You have three things today')).toBeVisible()
+  await expect(page.locator('.who-title')).toHaveCount(0) // simply the main chat again
+
+  await page.keyboard.press('Control+n') // without side chats: the main chat's next one
+  const back = page.getByRole('button', { name: /Back to the earlier chat/ })
+  await expect(back).toContainText('You have three things today')
+  await say(page, 'hello there')
+  await expect(back).toHaveCount(0)
+  await expect(page.locator('.who-title')).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('button', { name: 'Earlier chats' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Earlier chats' })
+  await expect(sheet.getByText('Yesterday, 18:00')).toBeVisible()
+  await sheet.getByText('What time is the recycling').click()
+  await expect(page.locator('.who-title')).toHaveText('Earlier chat')
+})
+
 test('slash commands: the palette offers them, Enter runs one, and options can be picked', async ({ page }) => {
   await openChat(page)
   const box = page.locator('textarea')
@@ -431,6 +453,21 @@ test('a theme Hermes chose colours the desk, and Settings can reset it', async (
   await expect(page.getByText('Hermes can reach this desk and has used it 3 times')).toBeVisible()
   await page.getByRole('button', { name: 'Reset colours' }).click()
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'))).not.toBe('#3fb6ff')
+})
+
+test('a look from settings.toml colours the desk, and there is no Hermes colour to reset', async ({ page }) => {
+  await openChat(page, { look: 'harbour' })
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent'))).toBe('#5cc8ff')
+  await page.keyboard.press('Control+,')
+  await expect(page.getByRole('button', { name: 'Reset colours' })).toBeDisabled()
+})
+
+test('the font setting changes the typeface, and a name that is not one changes nothing', async ({ page }) => {
+  const font = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--font').trim())
+  await openChat(page, { font: 'Atkinson Hyperlegible' })
+  await expect.poll(font).toBe(`"Atkinson Hyperlegible", 'Inter', system-ui, sans-serif`)
+  await openChat(page, { font: 'x"; color: red' })
+  await expect.poll(font).toMatch(/^["']Inter["'], system-ui, sans-serif$/)  // Lantern's own, untouched
 })
 
 /** A finger held on an element (Playwright has no long-press of its own). */

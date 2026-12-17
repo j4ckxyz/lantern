@@ -1,0 +1,7 @@
+# Lantern's own look: amber on true black. Everything is the desk's default, so nothing is set.
+#
+# A look that ships with Lantern, replaced by each update. To change it, copy it to
+# /etc/lantern/themes/ (lantern config look lantern > /etc/lantern/themes/mine.toml), edit the copy
+# and choose it: lantern config set colours=mine. A file there named lantern.toml
+# replaces this one. docs/configuration.md has every key.
+

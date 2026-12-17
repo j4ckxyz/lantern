@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import config
+from . import theme as theme_mod
 from .errors import LanternError
 
 log = logging.getLogger("lantern.widgets")
@@ -190,6 +191,12 @@ def clean_widget(raw: Any) -> Dict[str, Any]:
     stale = raw.get("stale_after_s")
     if stale is not None:
         w["stale_after_s"] = int(_number(stale, "stale_after_s", 60, 7 * 86400))
+    try:
+        style = theme_mod.clean_widget_style(raw.get("style"))
+    except theme_mod.ThemeError as exc:
+        raise WidgetError(str(exc)) from None
+    if style:
+        w["style"] = style
     return w
 
 
@@ -217,6 +224,7 @@ class Widgets:
         saved = config.read_json(home / "widgets.json", {}) or {}
         self.items: List[Dict[str, Any]] = [w for w in saved.get("widgets") or [] if isinstance(w, dict)]
         self.state: Dict[str, Dict[str, Any]] = {}  # id -> {"updated", "error", "data"} for fetched values
+        self.styles: Dict[str, Dict[str, str]] = {}  # the look's colours for widgets, by type or id
         self._task: Optional[asyncio.Task] = None
         self._wake = asyncio.Event()
 
@@ -279,8 +287,25 @@ class Widgets:
 
     # -- what the screen sees ------------------------------------------------------------------
 
+    def restyle(self, styles: Dict[str, Dict[str, str]]) -> None:
+        """The look's colours for widgets (by type, then id) changed."""
+        if styles != self.styles:
+            self.styles = dict(styles)
+            self.emit({"type": "widgets", "widgets": self.public()})
+
+    def drop_styles(self) -> None:
+        """Take away the colours Hermes gave its widgets (Reset colours, or a look chosen)."""
+        if any("style" in w for w in self.items):
+            for w in self.items:
+                w.pop("style", None)
+            self._changed(refetch=False)
+
     def _public_one(self, w: Dict[str, Any]) -> Dict[str, Any]:
-        out = {k: v for k, v in w.items() if k != "source"}
+        out = {k: v for k, v in w.items() if k not in ("source", "style")}
+        # Its colours: the look's for its type, then for it, then the ones Hermes gave it.
+        style = {**self.styles.get(w["type"], {}), **self.styles.get(w["id"], {}), **(w.get("style") or {})}
+        if style:
+            out["style"] = style
         st = self.state.get(w["id"])
         if st:
             out["data"] = {**out.get("data", {}), **st.get("data", {})}

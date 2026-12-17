@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -25,6 +26,8 @@ from typing import Any, Dict, Optional, Set, Tuple
 
 from . import __version__, config
 from . import address
+from . import mcp
+from . import theme as theme_mod
 from .auth import Auth
 from .bridge import Bridge
 from .conversation import Conversation
@@ -40,6 +43,12 @@ log = logging.getLogger("lantern.service")
 SETUP, SIGNIN, CONNECTING, OFFLINE, READY = "setup", "signin", "connecting", "offline", "ready"
 SOCKET_LIMIT = 4 * 1024 * 1024
 NO_VOICE_KEY = "Voice needs an OpenRouter key. Over SSH, run: lantern stt-key"
+# Hermes looking at the screen (look_at_screen): at most one picture this often, the screen's
+# answer waited for this long, and no bigger than this.
+CAPTURE_EVERY_S = 10.0
+CAPTURE_WAIT_S = 5.0
+CAPTURE_MAX = 2 * 1024 * 1024
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 class _Client:
@@ -49,6 +58,8 @@ class _Client:
         self.kind = kind
         self._send_text, self._send_bytes, self._close = send_text, send_bytes, close
         self.queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=2000)
+        self.captures = False  # it said capture.able: it can draw what it shows as a picture
+        self.page: Optional[Tuple[int, int]] = None  # it said screen.size: the columns and lines of a reply it shows
 
     def send(self, msg: Dict[str, Any]) -> None:
         self._put(json.dumps(msg, separators=(",", ":"), ensure_ascii=False))
@@ -94,6 +105,29 @@ class _Voice:
         self.pcm = bytearray()
 
 
+SETTINGS_POLL_S = 2.0  # how often settings.toml is looked at for changes
+QUIET_CHECK_S = 30.0  # how often the open chat is looked at for a quiet spell (new_chat_after_s)
+# What someone does with the open chat: each starts its quiet spell again (as do commands, and a
+# voice message by the message it sends).
+USES = frozenset({"send", "react", "expand", "history.more", "speak", "answer", "chat.open", "chat.new",
+                  "chat.compact"})
+
+
+def _span(seconds: float) -> str:
+    """``seconds`` for a log line: ``4 h 10 min``."""
+    minutes = int(seconds // 60)
+    return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
+
+
+def _stamp(path: Path) -> Optional[Tuple[int, int, int]]:
+    """Enough to tell that a file changed (or was replaced) without reading it."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
 class Service:
     def __init__(self, home: Optional[Path] = None, port: int = 8765, dev: bool = False, token: str = ""):
         from . import net
@@ -125,7 +159,14 @@ class Service:
         self._voice_sent_at = 0.0  # when a transcript went to Hermes, to time its first words
         self._voice_available = False  # as the last hello said
         self.desk = DeskHost(self.home, self.broadcast)
+        self.desk.screen_picture = self.picture_for_hermes
+        self._captures: Dict[str, Tuple[_Client, "asyncio.Future[Dict[str, Any]]"]] = {}
+        self._captured_at = -1e9  # when Hermes last asked to see the screen (monotonic)
         self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
+        self._settings_seen: Optional[Tuple[int, int, int]] = None  # settings.toml as last read
+        self._look_seen: Optional[Tuple[str, Any]] = None  # the look's name and its file, as last read
+        self._settings_task: Optional[asyncio.Task] = None
+        self._quiet_task: Optional[asyncio.Task] = None
         self._setup_auth()
 
     def _setup_auth(self) -> None:
@@ -152,12 +193,26 @@ class Service:
         self._unix = await asyncio.start_unix_server(self._serve_unix, path=str(path), limit=SOCKET_LIMIT)
         os.chmod(path, 0o600)
         log.info("local socket at %s", path)
+        try:
+            settings_file = config.ensure_settings_file(self.home)
+            for note in config.migrate_settings_file(self.home):  # a file from an older layout
+                log.info("%s (the old file is kept beside it)", note)
+            self._settings_seen = _stamp(settings_file)
+            self.settings = config.load_settings(self.home)  # what was carried over, the first time
+        except (OSError, ValueError) as exc:
+            log.warning("can't make %s: %s", config.settings_path(self.home), exc)
+        self._refresh_look(self._look_name())
+        self._settings_task = asyncio.ensure_future(self._watch_settings())
+        self._quiet_task = asyncio.ensure_future(self._watch_quiet())
         if self.settings.get("hermes_tools"):
             await self.desk.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
+        for task in (self._settings_task, self._quiet_task):
+            if task is not None:
+                task.cancel()
         if self.pairing is not None:
             await self.pairing.stop()
         await self.desk.stop()
@@ -241,6 +296,7 @@ class Service:
         self.error = self.detail = ""
         self._features = self.features()
         await self._set_state(READY)
+        await self.check_quiet()  # a desk that comes back after a quiet spell starts afresh
         self.broadcast(self.snapshot())
         asyncio.ensure_future(self._learn_features())
         asyncio.ensure_future(self._offer_desk())
@@ -302,6 +358,114 @@ class Service:
             self.broadcast({"type": "link", "state": state, "error": error, "detail": detail, **extra})
         if state == READY and self.pairing is not None and self.pairing.state in ("waiting", "working"):
             await self.pairing.stop("done")  # signed in (here or from the phone): the page closes
+
+    # -- settings -------------------------------------------------------------------------
+
+    async def _watch_settings(self) -> None:
+        """Follow settings.toml: what a person or an agent changes in it reaches every screen within
+        a few seconds, with no restart."""
+        path = config.settings_path(self.home)
+        while not self._stopping:
+            await asyncio.sleep(SETTINGS_POLL_S)
+            stamp = _stamp(path)
+            if stamp != self._settings_seen:
+                self._settings_seen = stamp
+                with contextlib.suppress(Exception):
+                    await self.reload_settings()
+            elif self._look_seen is not None:
+                self._refresh_look(self._look_seen[0])  # its file edited
+
+    def _look_name(self, values: Optional[Dict[str, Any]] = None) -> str:
+        """The look settings.toml names (its colours setting)."""
+        if values is None:
+            values, _ = config.read_settings_file(config.settings_path(self.home))
+        return str(values.get("colours") or config.FILE_DEFAULTS["colours"])
+
+    def _refresh_look(self, name: str) -> None:
+        """Show the look called ``name``, if it or its file changed. A look chosen or edited after
+        the desk started goes over Hermes's colours."""
+        seen = (name, _stamp(config.themes_dir(self.home) / f"{name}.toml"))
+        if seen == self._look_seen:
+            return
+        chosen, self._look_seen = self._look_seen is not None, seen
+        look, problem = theme_mod.load_look(name, self.home)
+        if problem:
+            log.warning("%s", problem)
+            if chosen:
+                self.broadcast({"type": "notice", "level": "warning", "ttl_s": 12, "text":
+                                f"The look {name} can't be used, so the desk shows its own. lantern config check says why."})
+        elif chosen:
+            log.info("the look is %s now", name)
+        self.desk.set_look(look, chosen=chosen)
+
+    async def _watch_quiet(self) -> None:
+        """After new_chat_after_s with nothing new in the open chat, show a fresh one."""
+        while not self._stopping:
+            await asyncio.sleep(QUIET_CHECK_S)
+            await self.check_quiet()
+
+    async def check_quiet(self) -> bool:
+        """Show a fresh chat if the open one has been quiet long enough. True when it did."""
+        c = self.conversation
+        if self.state != READY or self._voice is not None:
+            return False
+        if not c.fresh_due(float(self.settings.get("new_chat_after_s") or 0)):
+            return False
+        try:
+            await c.fresh()
+        except Exception as exc:  # the next check tries again
+            log.info("could not start a fresh chat: %s", exc)
+            return False
+        log.info("the open chat was quiet for %s; showing a fresh one", _span(c.quiet_for()))
+        return True
+
+    async def reload_settings(self) -> Dict[str, Any]:
+        """Read settings.toml again and apply what changed. A file that is not TOML changes nothing
+        until it is fixed; a value it cannot use is left at its default. Returns the changes."""
+        path = config.settings_path(self.home)
+        if not path.exists():  # removed: back to the defaults, in a fresh file to edit
+            with contextlib.suppress(OSError):
+                config.write_file(path, config.template(), 0o644)
+                self._settings_seen = _stamp(path)
+        try:
+            values, problems = config.read_settings_strict(path)
+        except config.SettingsFileError as exc:
+            log.warning("%s", exc)
+            self.broadcast({"type": "notice", "level": "warning", "ttl_s": 12,
+                            "text": "settings.toml has a mistake, so nothing in it changed. lantern config check says where."})
+            return {}
+        for problem in problems:
+            log.warning("%s", problem)
+        self._refresh_look(self._look_name(values))
+        wanted = dict(config.SETTINGS_DEFAULTS)
+        wanted.update({k: v for k, v in values.items() if k in config.SETTINGS_DEFAULTS})
+        changes = {k: v for k, v in wanted.items() if self.settings.get(k) != v}
+        if changes:
+            log.info("settings.toml changed %s", ", ".join(sorted(changes)))
+            await self._apply_settings(changes)
+        if problems:
+            self.broadcast({"type": "notice", "level": "warning", "ttl_s": 12, "text":
+                            f"settings.toml has {len(problems)} {'value' if len(problems) == 1 else 'values'} the desk "
+                            "can't use. lantern config check says which."})
+        return changes
+
+    async def _apply_settings(self, changes: Dict[str, Any]) -> None:
+        """Settings changed (from a screen, or settings.toml): tell every screen, and do what follows."""
+        self.settings.update(changes)
+        self.broadcast({"type": "settings", "settings": dict(self.settings)})
+        if "hermes_tools" in changes:
+            asyncio.ensure_future(self._desk_tools(bool(changes["hermes_tools"])))
+        if self.settings.get("conversations") or self.hermes is None or self.state != READY:
+            return
+        view = self.conversation.view
+        profile = self.settings.get("default_profile") or "default"
+        names = [p["name"] for p in self.conversation.profiles]
+        profile = profile if profile in names else view["profile"]
+        if (changes.get("conversations") is False and view.get("kind") != "main") or (
+                "default_profile" in changes and profile != view.get("profile")):
+            # The simple desk's one conversation is the default bot's main chat.
+            with contextlib.suppress(Exception):
+                await self.conversation.open(profile, None)
 
     # -- what clients see -----------------------------------------------------------------
 
@@ -406,6 +570,55 @@ class Service:
         if req is not None:
             client.send({"type": "result", "req": req, "op": op, "ok": True, **(result or {})})
 
+    # -- Hermes looking at the screen ----------------------------------------------------------
+
+    async def picture_for_hermes(self) -> mcp.Picture:
+        """A PNG of what the screen shows, for Hermes's look_at_screen. Only when the person
+        turned hermes_screenshots on in settings.toml (a file-only setting), never of the lock
+        screen or while the desk is being set up, at most one every CAPTURE_EVERY_S, and only from
+        a client that can draw itself, which refuses too when resting, dark or half typed. Every
+        picture shows a notice on the screen and leaves a line in the log; none is kept."""
+        values, _ = config.read_settings_file(config.settings_path(self.home))
+        if values.get("hermes_screenshots") is not True:
+            raise LanternError("The desk's owner has not let Hermes see the screen. They can turn on "
+                               "hermes_screenshots in the desk's settings.toml.")
+        if self.state != READY or (self.pairing is not None and self.pairing.state in ("waiting", "working")):
+            raise LanternError("The desk is being set up, so it shows nothing to Hermes.")
+        if self.desk.screen == "lock":
+            raise LanternError("The desk is locked. Hermes never sees the lock screen.")
+        now = time.monotonic()
+        if now - self._captured_at < CAPTURE_EVERY_S:
+            wait = int(CAPTURE_EVERY_S - (now - self._captured_at)) + 1
+            raise LanternError(f"One picture every {int(CAPTURE_EVERY_S)} seconds. Try again in {wait} s.")
+        client = next((c for c in self.clients if c.captures), None)
+        if client is None:
+            raise LanternError("No screen here can take a picture of itself. Only the small display can, for now.")
+        self._captured_at = now
+        cid = f"c{uuid.uuid4().hex[:10]}"
+        future: "asyncio.Future[Dict[str, Any]]" = asyncio.get_running_loop().create_future()
+        self._captures[cid] = (client, future)
+        try:
+            client.send({"type": "capture", "id": cid})
+            answer = await asyncio.wait_for(future, CAPTURE_WAIT_S)
+        except asyncio.TimeoutError:
+            raise LanternError("The screen did not answer.") from None
+        finally:
+            self._captures.pop(cid, None)
+        if answer.get("error"):
+            log.info("Hermes asked to see the screen; it said no: %s", str(answer["error"])[:200])
+            raise LanternError(str(answer["error"])[:200])
+        try:
+            data = base64.b64decode(str(answer.get("png") or ""), validate=True)
+        except (ValueError, binascii.Error):
+            data = b""
+        if not data.startswith(PNG_MAGIC) or len(data) > CAPTURE_MAX:
+            raise LanternError("The screen did not send a picture.")
+        self.broadcast({"type": "notice", "text": "Hermes looked at the screen.", "level": "info", "ttl_s": 8})
+        log.info("Hermes looked at the screen (%d bytes)", len(data))
+        width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        return mcp.Picture(data, note=f"The desk's screen as it is now, {width}x{height} pixels. To see it, "
+                                      "look at the picture (vision_analyze takes its MEDIA path).")
+
     # -- operations ---------------------------------------------------------------------------
 
     def _ready(self) -> None:
@@ -427,17 +640,13 @@ class Service:
             changes = config.clean_settings(msg.get("changes"))
             if not changes:
                 raise LanternError("Nothing to change.")
-            self.settings.update(changes)
-            config.save_settings(self.settings, self.home)
-            self.broadcast({"type": "settings", "settings": dict(self.settings)})
-            if "hermes_tools" in changes:
-                asyncio.ensure_future(self._desk_tools(bool(changes["hermes_tools"])))
-            if changes.get("conversations") is False and self.conversation.view.get("kind") != "main":
-                # Back to the simple desk: its one conversation is the main chat.
-                with contextlib.suppress(Exception):
-                    profile = self.settings.get("default_profile") or "default"
-                    names = [p["name"] for p in self.conversation.profiles]
-                    await self.conversation.open(profile if profile in names else self.conversation.view["profile"], None)
+            try:
+                self._settings_seen = _stamp(config.write_settings(changes, self.home))
+            except ValueError as exc:  # settings.toml has a mistake a person must fix first
+                raise LanternError(str(exc)) from None
+            except OSError as exc:
+                log.warning("can't save the settings in %s: %s", config.settings_path(self.home), exc)
+            await self._apply_settings(changes)
             return {"settings": dict(self.settings)}
         if op == "setup":
             await self.configure(str(msg.get("url") or ""))
@@ -445,21 +654,20 @@ class Service:
         if op == "commands.list":
             self._ready()
             rows = await self.conversation.commands()
-            local = [{"name": "/stop", "description": "Stop Hermes", "args": None}]
-            if self.settings.get("conversations"):
-                local.insert(0, {"name": "/new", "description": "Start a new chat", "args": None})
+            local = [{"name": "/new", "description": "Start a new chat", "args": None},
+                     {"name": "/stop", "description": "Stop Hermes", "args": None}]
             names = {r["name"] for r in local}
             return {"commands": local + [r for r in rows if r["name"] not in names]}
         if op == "command":
             self._ready()
+            self.conversation.used()
             text = str(msg.get("text") or "").strip()
             name = text.split(" ", 1)[0].lower()
             if not name.startswith("/") or len(name) < 2:
                 raise LanternError("A command starts with / and a name.")
             if name in ("/new", "/reset", "/clear"):
                 if not self.settings.get("conversations"):
-                    raise LanternError("To start new chats, turn on Profiles and side chats in Settings. "
-                                       "Without them the desk keeps one conversation.")
+                    return {"view": await self.conversation.fresh()}  # the one conversation's next main chat
                 view = await self.conversation.new_chat(None)
                 return {"view": view}
             if name == "/stop":
@@ -468,6 +676,22 @@ class Service:
             return await self.conversation.run_command(text)
         if op == "screen":
             self.desk.screen = "lock" if msg.get("view") == "lock" else "chat"
+            return None
+        if op == "capture.able":
+            if client is not None:
+                client.captures = True
+            return None
+        if op == "screen.size":
+            cols, rows = msg.get("cols"), msg.get("rows")
+            if not (isinstance(cols, int) and isinstance(rows, int) and 8 <= cols <= 200 and 2 <= rows <= 100):
+                raise LanternError("screen.size takes cols (8 to 200) and rows (2 to 100).")
+            if client is not None:
+                client.page = (cols, rows)
+            return None
+        if op == "capture.done":
+            asked = self._captures.get(str(msg.get("id") or ""))
+            if asked is not None and asked[0] is client and not asked[1].done():
+                asked[1].set_result(msg)
             return None
         if op == "widgets.clear":
             self.desk.widgets.set_all([])
@@ -540,10 +764,11 @@ class Service:
                 self.broadcast(self.snapshot())
             return {"voice": voice}
         self._ready()
+        if op in USES:
+            c.used()
         if op == "send":
-            length = msg.get("length")
-            style = "full" if length == "full" else "brief" if self.settings.get("short_replies") else ""
-            return {"id": await c.send(str(msg.get("text") or ""), style=style)}
+            style = "full" if msg.get("length") == "full" else self._reply_style()
+            return {"id": await c.send(str(msg.get("text") or ""), style=style, **self._reply_fit(client))}
         if op == "react":
             emoji = msg.get("emoji")
             if emoji is not None and (not isinstance(emoji, str) or not 0 < len(emoji) <= 8):
@@ -565,6 +790,8 @@ class Service:
             profile = str(msg.get("profile") or c.view["profile"])
             return {"view": await c.open(profile, str(msg.get("session_id") or "") or None)}
         if op == "chat.new":
+            if msg.get("main") is True:
+                return {"view": await c.fresh(str(msg.get("profile") or "") or None)}
             return {"view": await c.new_chat(str(msg.get("profile") or "") or None)}
         if op == "chat.compact":
             await c.compact()
@@ -573,7 +800,8 @@ class Service:
             return await c.more()
         if op == "sessions.list":
             return {"sessions": await c.sessions(str(msg.get("profile") or c.view["profile"]), str(msg.get("query") or ""),
-                                                 int(msg.get("limit") or 30), int(msg.get("offset") or 0))}
+                                                 int(msg.get("limit") or 30), int(msg.get("offset") or 0),
+                                                 main=msg.get("main") is True)}
         if op == "answer":
             await c.answer(str(msg.get("id") or ""), msg.get("choice"), msg.get("text"))
             return None
@@ -586,6 +814,14 @@ class Service:
     def _voice_status(self) -> Dict[str, Any]:
         available = self._voice_available = bool(config.read_key(self.home))
         return {"available": available, "error": "" if available else NO_VOICE_KEY}
+
+    def _reply_style(self) -> str:
+        return "brief" if self.settings.get("short_replies") else ""
+
+    def _reply_fit(self, client: Optional[_Client]) -> Dict[str, Any]:
+        """How long a short answer may be: a budget from settings.toml, else the screen's size."""
+        return {"page": client.page if client is not None else None,
+                "words": int(self.settings.get("short_reply_words") or 0)}
 
     def _voice_start(self, client: Optional[_Client]) -> Dict[str, Any]:
         self._ready()
@@ -680,8 +916,8 @@ class Service:
                  f", ${facts['cost']:.6f}" if isinstance(facts.get("cost"), (int, float)) else "")
         if not text:
             self._voice_fail(voice, "I didn't catch that.")
-        try:
-            message_id = await self.conversation.send(text)
+        try:  # as if typed by the client that recorded it: with the same note, to fit its screen
+            message_id = await self.conversation.send(text, style=self._reply_style(), **self._reply_fit(voice.client))
         except LanternError as exc:
             self._voice_fail(voice, str(exc))
         self._voice = None

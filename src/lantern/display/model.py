@@ -23,11 +23,20 @@ class Model:
         self._profile = "default"
         self._rows: List[Dict[str, Any]] = []
         self.messages: List[Dict[str, Any]] = []
+        self.session_id = ""  # the open chat's
+        # A fresh chat after a quiet spell (made by the first message), and the one before it.
+        self.fresh = False
+        self.earlier: Optional[Dict[str, Any]] = None
+        # The list of chats (Ctrl+O) while it is on screen: None when it is not, [] while it loads.
+        self.chats: Optional[List[Dict[str, Any]]] = None
+        self.chats_loading = False
+        self.chat_at = 0  # the row chosen in it
         self.turn: Optional[Dict[str, Any]] = None
         self.prompt: Optional[Dict[str, Any]] = None
         self.notice: Optional[Tuple[str, str, float]] = None  # text, level, until (monotonic)
         self.pairing: Optional[Dict[str, Any]] = None
         self.settings: Dict[str, Any] = dict(config.SETTINGS_DEFAULTS)
+        self.theme: Dict[str, Any] = {}  # the desk's look (settings.toml's colours, or Hermes's): its accent
         self.activity_at = time.monotonic()  # the last thing worth waking the screen for
         self.prompt_at = 0.0  # when the prompt on screen arrived: its buttons wait a moment first
         # Voice messages: whether the service can take them, and where the current one is.
@@ -35,7 +44,16 @@ class Model:
         self.voice_error = ""
         self.voice: Dict[str, Any] = {}  # {"id", "state", "since", "level", "error", "until"}
         self.touch = False  # the screen has a working touch panel (the display sets this)
+        self.keys = ""  # "button" or "keyboard": what else there is to press (keys.controls)
+        self.keyboard = False  # a keyboard is plugged in: the screen takes typing
+        self.draft = ""  # what has been typed and not sent yet
         self.mic = False  # and a microphone
+
+    @property
+    def controls(self) -> str:
+        """How someone answers the screen: ``touch``, ``button``, ``keyboard``, or ``""`` when
+        nothing is plugged in to (the screen only shows the conversation)."""
+        return "touch" if self.touch else self.keys
 
     # -- events -------------------------------------------------------------------------------
 
@@ -45,6 +63,9 @@ class Model:
         if not up:
             self.turn = None
             self.prompt = None
+            # A voice message on screen belonged to that connection: the service cancels it for a
+            # screen that went away, or sends its transcript to every screen once it is done.
+            self.voice = {}
 
     def apply(self, msg: Dict[str, Any]) -> bool:
         """Take one event in. True when the screen may need drawing again."""
@@ -55,11 +76,12 @@ class Model:
             self.error = str(msg.get("error") or "")
             self.retry_at = 0.0
             self._profiles(msg.get("profiles"), (msg.get("view") or {}).get("profile"))
-            self.messages = list((msg.get("view") or {}).get("messages") or [])
+            self._view(msg.get("view") or {})
             self.turn = dict(msg["turn"]) if msg.get("turn") else None
             self.prompt = msg.get("prompt") or None
             self.prompt_at = now if self.prompt else 0.0
             self.settings.update(msg.get("settings") or {})
+            self.theme = dict(msg.get("theme") or {})
             self.pairing = msg.get("pairing") or None
             voice = msg.get("voice") or {}
             self.voice_available = bool(voice.get("available"))
@@ -77,8 +99,10 @@ class Model:
         elif kind == "view":
             view = msg.get("view") or {}
             self._profiles(None, view.get("profile"))
-            self.messages = list(view.get("messages") or [])
-            self.activity_at = now
+            self._view(view)
+            self.chats = None  # a chat was opened: the list has done its job
+            if not view.get("fresh"):  # a quiet spell's fresh chat is no reason to light the desk up
+                self.activity_at = now
         elif kind == "message":
             message = msg.get("message") or {}
             for n, old in enumerate(self.messages):
@@ -108,6 +132,7 @@ class Model:
             self.activity_at = now
         elif kind == "prompt":
             self.prompt = msg.get("prompt") or None
+            self.chats = None  # a question comes first
             self.prompt_at = now
             self.activity_at = now
         elif kind == "prompt.close":
@@ -127,6 +152,8 @@ class Model:
             self.activity_at = now
         elif kind == "settings":
             self.settings.update(msg.get("settings") or {})
+        elif kind == "theme":
+            self.theme = dict(msg.get("theme") or {})
         elif kind == "pair":
             pairing = msg.get("pairing") or {}
             self.pairing = pairing if pairing.get("state") in ("waiting", "working") else None
@@ -136,6 +163,22 @@ class Model:
         else:
             return False  # speech, titles, results: nothing to draw
         return True
+
+    def _view(self, view: Dict[str, Any]) -> None:
+        self.messages = list(view.get("messages") or [])
+        self.session_id = str(view.get("session_id") or "")
+        self.fresh = bool(view.get("fresh"))
+        earlier = view.get("earlier")
+        self.earlier = dict(earlier) if self.fresh and isinstance(earlier, dict) and earlier.get("session_id") else None
+
+    @property
+    def profile(self) -> str:
+        return self._profile
+
+    @property
+    def going_back(self) -> bool:
+        """A fresh chat with nothing in it yet, and an earlier one to go back to."""
+        return self.fresh and self.earlier is not None and not self.messages and self.turn is None
 
     def voice_event(self, msg: Dict[str, Any], now: float) -> None:
         state = str(msg.get("state") or "")

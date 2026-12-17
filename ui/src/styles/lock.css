@@ -156,6 +156,35 @@
   grid-column: span 2;
 }
 
+/* A widget's own colours (its style): the card in the dark theme, a hint of it in the light one;
+   the accent on its title and big number, deepened on the light theme so it still reads. */
+.widget.has-bg {
+  background: var(--w-bg);
+  border-color: color-mix(in srgb, var(--w-bg), white 14%);
+}
+
+[data-theme='light'] .widget.has-bg {
+  background: color-mix(in srgb, var(--w-bg) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--w-bg) 30%, var(--line));
+}
+
+.widget.has-accent {
+  --w-ink: var(--w-accent);
+}
+
+[data-theme='light'] .widget.has-accent {
+  --w-ink: color-mix(in srgb, var(--w-accent) 55%, black);
+}
+
+.widget.has-accent .w-title,
+.widget.has-accent .w-big {
+  color: var(--w-ink);
+}
+
+.widget.has-accent .w-bar i {
+  background: var(--w-ink);
+}
+
 .widget.dim {
   opacity: 0.7;
 }

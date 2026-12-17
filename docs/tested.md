@@ -251,6 +251,275 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   and 240x320 looked at by eye at 2x in the dark and light themes.
 - ShellCheck on `install.sh`, `console.sh` and `lantern-admin`: clean.
 
+## The small display's app layout, on a development machine (16 December 2026, later)
+
+Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, touch layer, microphone or OpenRouter
+key.
+
+- **Every sample screen** (27 scenes) drawn at 320x240, 240x320, 480x320, 800x480 and 128x64, in
+  the dark, light and mono themes, at compact, comfortable and large text: no errors, and **no
+  text cut off** anywhere (the tests now fail if any is, `Painter.overflow`). Looked at by eye at
+  2x: every scene at 320x240 dark; the main ones at 320x240 light and mono, at 240x320, compact
+  and large; and 800x480 and 128x64.
+- **Layout:** 10x20 replies, 30 columns and 9 lines on a full page at 320x240 between a 20 px
+  bar and a 22 px dock (compact: 38 by 11; portrait: 28 by 16); pages break between blocks,
+  never after a heading, and not a third empty to keep a heading with its text.
+- **Motion:** a page turn is three frames of about 190 rows, then nothing until the next page is
+  due; a new exchange rises for three frames; the working dots change 5 rows five times a
+  second; a still screen asks for no frame until the clock's minute.
+- **Cost:** 1.4 to 3 ms to draw a 320x240 frame in RGB565 (0.4 ms resting), 18 MB resident. A
+  Pi 4 will be slower; not yet measured there.
+- **End to end:** `lantern display --png` following `lantern run` and the stand-in Hermes over
+  the screen's WebSocket with the boot token: the last exchange, then a new message as a bubble,
+  the bubble of dots while Hermes worked, the tool in the dock, and the reply on its card. The
+  Python suite covers the rest against the service (a conversation, a hold sent as a voice
+  message, a quick tap sending nothing, the Allow once button, calibration saved).
+- **Behaviour:** the hold-to-talk pill lights as a finger lands and goes out at the hold; the
+  slide-to-cancel fraction follows the finger and back; a tap beside an approval's buttons turns
+  its pages without recording; the typing bubble, the "not calibrated" note with a conversation
+  on screen, the dock's offline countdown and elapsed time.
+- **Fixes from reviewing the touch and voice code** (each with a test): a lost service connection
+  no longer leaves Listening or Transcribing on screen; a voice message whose connection closes
+  says so instead of failing silently; two readings must now agree to start a touch; calibration
+  stops with a sentence if the touch device goes away.
+- **ShellCheck 0.12.0**, as CI installs it, on every device script: clean after the SC2337 fix
+  (CI installs the newest ShellCheck, which flagged three lines after the merge although earlier
+  runs here were clean). The installer's `config.txt` edit run twice on copies of Raspberry Pi
+  OS's files with the three new lines: one marked block, the lines kept on a run without
+  `--overlay`.
+- The Python suite: 151 tests, about 40 s. The UI (not changed here): Vitest 31, the build, and
+  Playwright 106, all passing.
+
+## The small display without touch, on a development machine (17 December 2026)
+
+Linux (x86_64), Python 3.12, Node 22. Still no Pi, panel, button, microphone or OpenRouter key.
+
+- **Every sample screen** (now 36 scenes, the nine new ones without touch: a button, a keyboard,
+  nothing plugged in) drawn at the five sizes, three themes and three text sizes: no text cut
+  off. Looked at by eye at 2x: the new scenes at 320x240 dark, the approvals in light and mono,
+  and five of them at 240x320. The screens with touch came out pixel for pixel as before.
+- **What a press means** (`keys.Keys`, 10 tests): a press of the button turns the page and goes
+  round after the last; a hold records and letting go sends; a press's audio is dropped; a
+  bouncing button is one press; Esc cancels while recording or transcribing; the waking press
+  does nothing else, nor does one in the 0.3 s after; on an approval a press switches, a hold
+  shorter than a second does nothing, a full second answers once; a keyboard chooses with the
+  arrows and Tab and answers with Enter; an answer for a question no longer on screen is not
+  sent.
+- **Reading devices:** reports split across reads, key repeats and keys without a use dropped,
+  the mouse's wheel and other buttons, a presenter's keys. Finding them in a made-up
+  `/sys/class/input` (keyboard, consumer keys, mouse, a `gpio-key` button, a presenter; not a
+  power button, HDMI's remote or the touch panel), and in this laptop's real one: its keyboard,
+  its media keys (as extra), its mouse, and none of the power buttons, the video bus or the
+  sound card's jack sensors. Opening them was not tried here (this account is not in `input`).
+- **End to end**, the display with keys written into a pipe as a driver would, against the
+  service and the stand-in Hermes and OpenRouter: holding Space sends a voice message (the hint
+  reads "Hold Space to talk", then "Let go to send. Esc to cancel"); Esc throws a recording away
+  with nothing sent; the one button answers an approval (a press to show Allow once, a hold let
+  go too soon answering nothing, then a full second answering "once").
+- **The installer:** ShellCheck 0.12.0 clean on every device script; the `gpio-key` line passes
+  `--overlay`'s check. Its parameters were read from the Raspberry Pi firmware's overlays README
+  (`gpio`, `active_low`, `gpio_pull` with pull-up as the default, `label`, `keycode`), and
+  `KEY_VOICECOMMAND` is 582 in the kernel's `input-event-codes.h`.
+- The Python suite: 172 tests, about 50 s. The UI (not changed): Vitest 31, the build and
+  Playwright, all passing.
+
+## Typing on the small display, on a development machine (17 December 2026, later)
+
+Linux (x86_64), Python 3.12. Still no Pi, panel, keyboard on the display, button or microphone.
+
+- **Reading a keyboard** (`keys.Reader`): British and American layouts, Shift, Caps Lock (letters
+  only), AltGr for € on the British one; a sentence with £, quotes, # and % typed through the
+  reports a keyboard sends and read back the same; a held letter typed once, a held Backspace
+  erasing on; Ctrl with a letter typing nothing and Ctrl+U clearing; the layout taken from a
+  made-up `/etc/default/keyboard`, from the setting, and American for one it does not know.
+- **What a key means** (`keys.Keys`): typing, Enter sending, Backspace, Esc clearing and, with
+  nothing typed, stopping Hermes; nothing typed while an approval is on screen, nor by the key
+  that woke the screen; with nothing typed, Space and Enter working as the button did (a tap
+  turns the page, a hold talks, on an approval they answer with the choice shown); a question's
+  choice by its number, and a number typed when there is no such choice or words come first.
+- **The `button` setting**: only keys that never type are taken; on an approval a tap allows
+  once, a hold past 0.4 s fills Deny and answers deny at a further second, and letting go before
+  that answers nothing; `button_approval` `hold` keeps the press-to-switch, hold-to-answer way.
+- **End to end**, keys written into a pipe as a driver would, against the service and the stand-in
+  Hermes: a typed message with £ and quotes sent with Enter after a Backspace, `/help` run as a
+  command, an approval answered with → and Enter (keys in its first 0.3 s ignored), Hermes's two
+  questions answered with "2" and typed words, F13 as the button on a keyboard allowing with a
+  tap, the one button allowing with a tap and denying with a hold, and an unplugged keyboard let
+  go. This found and fixed a real fault: keys arriving together (fast typing) were all judged by
+  the screen as it was before the first, so a space after a word could start a recording.
+- **Screens**: the typing scenes (message box, a draft scrolled to its end with the cursor, the
+  empty screen, a question with numbered answers) and the changed approval hints, looked at by
+  eye at 320x240 dark and 240x320 light; no text cut off at any size, theme or text size.
+- Grabbing the keyboard (`EVIOCGRAB`) so typing never reaches the text console was not tried:
+  this account cannot open input devices.
+- ShellCheck clean on the device scripts. The Python suite and Vitest pass.
+
+## Settings in a file, on a development machine (17 December 2026, later still)
+
+Linux (x86_64), Python 3.12, against the stand-in Hermes. Not run on a Pi or under systemd.
+
+- **The file** (`settings.toml`): written with every setting under its section, commented
+  out at its default and described; a value set by hand, or by the screen, changes only its own
+  line, and every comment and blank line stays; a value over several lines is rewritten rather
+  than broken; a setting set twice, one that does not exist, a wrong type or a value out of range
+  each said plainly, and a file that is not TOML left alone (nothing in it used, the screen's
+  changes refused) until it is fixed.
+- **Carrying a desk over**: `settings.json` (renamed `settings.json.old`), the speech-to-text
+  choices in `config.json` (taken out of it), and the small display's
+  `/etc/default/lantern-display` all carried into a new `settings.toml` once; deleting the file
+  later gives the defaults, not the old values again. `/etc/lantern` used only once the file is
+  there or the folder may be written, so a desk that has not run the new installer keeps working.
+- **The service**: a line changed in the file reaches the screen within the 2 s it polls; a change
+  from the screen lands in the file; a broken file sends the screen a notice and changes nothing;
+  `default_profile` changed in the file or with `lantern bot` moves the desk to that bot's main
+  chat when it has one chat.
+- **`lantern config`** by hand: `list`, `get`, `set` (several at once, refusing a value it cannot
+  use, with what it takes), `unset`, `check` and `path`, and `--json`; `lantern bot` listing and
+  choosing by name or display name; `lantern stt-model` writing the file.
+- **The small display** takes its `[display]` settings from the file before
+  `/etc/default/lantern-display` (`lantern display` and `lantern talk`), so the file wins.
+- `docs/configuration.md` describes every setting and section (a test keeps it so).
+- `install.sh`: ShellCheck clean, but not run. It now makes `/etc/lantern` the service's own folder,
+  the unit may write it (`ReadWritePaths`), and `--rotate` on a small display also changes
+  `display_rotate` in the file. None of this was tried under systemd.
+- The Python suite (238), Vitest (31) and Playwright (154) pass.
+
+## A new chat after a quiet spell, on a development machine (17 December 2026, last)
+
+Linux (x86_64), Python 3.12, against the stand-in Hermes. Not run against a real Hermes, or on the
+Pi.
+
+- **The service**: a desk that connects after 5 quiet hours shows a fresh chat at once, in its
+  first `hello`, with the earlier one (`earlier`, its last words as plain text) and nothing made in
+  Hermes; the first message then makes a hidden "Bot Chat" (`session.create`), the `view` comes
+  before the `message`, and the turn runs in the new chat, which the stand-in then names the main
+  chat. Going back before writing makes nothing; the phone carrying on with the main chat brings
+  the desk back to it; a reconnect keeps the fresh chat; a waiting prompt holds it off;
+  `new_chat_after_s` at 0 never starts one, and a changed value applies within the 30 s it looks.
+  `chat.new` with `main`, `/new` without side chats, and a command as the first message work.
+  `sessions.list` with `main` lists both main chats, the earlier one titled "Earlier chat", and
+  the usual list calls only the current one the main chat.
+- **The touch screen**, against its mock: the fresh chat with its way back in landscape,
+  portrait and the small layout (320x240 and 240x320, large text too), both themes; the Earlier
+  chats sheet (Ctrl+O, and the menu); New chat (Ctrl+N) without side chats; the header naming a
+  new or earlier chat. Looked at by eye. The flow test goes back, starts one by hand, sends, and
+  opens an earlier chat from the sheet.
+- **The small display**: the fresh chat with a keyboard and with the one button, and the list of
+  chats, at 320x240 and 240x320 in dark, light and mono, looked at by eye; no text cut off at any
+  size, theme or text size. End to end through a pipe, against the service and the stand-in
+  Hermes: ← back to the earlier chat, Ctrl+N for a new one, Ctrl+O and Esc, a typed first message
+  making the new chat, and the list opening the earlier one with ↓ and Enter. A tap of the one
+  button (and of the screen) going back is covered by unit tests only.
+- **The command line**, against the service and the stand-in Hermes: `lantern chats` listing the
+  main chats with the fresh one noted and `*` on the open one, `--json`, `open N` going back (and a
+  number out of range refused), and `new`; `lantern setup`'s question about the bot, kept with
+  Enter, chosen by number or name, an unknown name refused, and not asked with one bot. The
+  question as part of a whole `lantern setup` in a terminal has not been run.
+- **Not tried against a real Hermes:** that its `profiles.list` then gives the new "Bot Chat" as
+  the profile's main chat (Hermes Desktop's "New session" after a long break relies on the same,
+  and the stand-in does it), and so that the phone's app follows it.
+- The Python suite (252), Vitest (31) and Playwright (167) pass.
+
+## Looks, colours and typefaces as files, on a development machine (17 December 2026, at the end)
+
+- **Looks:** `colours` naming one of the desk's own or a file in `themes/`; a file starting from a
+  preset, and one replacing a look of the desk's own; files that would not read (a dark accent, a
+  bright background), are not TOML, or have unknown keys, refused with the file and the reason,
+  leaving the desk's own look; `lantern config set` refusing a look that is not there, and
+  `lantern config check` finding one that broke.
+- **Against the service and the stand-in Hermes:** the look in the first `hello` (`from:
+  "settings"`); Hermes's colours over it (`from: "hermes"`), `theme.reset` putting the look back;
+  an edit to the look's file going over Hermes's colours (and clearing `theme.json`); another look
+  chosen in the file; one that can't be used showing a notice.
+- **The small display:** the look's accent over `accent`, a `#rrggbb` accent, and either darkened
+  until it reads on the light theme; `--accent` to preview one; a dark one refused. A folder of
+  PSF fonts (`display_font`, `--font`) standing in for the sizes it has, bold by name, Terminus for
+  the rest; drawn with two of Debian's VGA console fonts and looked at by eye.
+- **The touch screen**, against its mock: the `font` setting changing the typeface, and a name
+  that is not one changing nothing; a look from the file colouring the screen with Reset colours
+  disabled, and Hermes's colours still resettable.
+- **Not run on a Pi:** the installer's `/etc/lantern/themes`, `/etc/lantern/fonts` and the
+  fontconfig file for it (ShellCheck is clean); a typeface dropped into `/etc/lantern/fonts`
+  reaching Chromium; `display_font` under the `lantern-display` unit.
+- The Python suite (257), Vitest (31) and Playwright (169) pass.
+
+## Releases and updates, on a development machine (17 December 2026, at the end)
+
+- **The download:** `install.sh`'s `fetch_release` against a stand-in for GitHub on this machine:
+  the newest release found through the API and fetched, a tag asked for by name, and refusals for
+  a checksum that does not match, a release without one, a tag that is not one and a release that
+  is not there. `--check` saying what is newer. ShellCheck is clean.
+- **Not run:** the GitHub Actions release job (it runs on a version tag); `install.sh --latest`
+  and `sudo lantern update` on a Pi, including the health check and going back to the old
+  version; signature checking, since the repository has no release key yet.
+- The Python suite (260) and Vitest (31) pass. One older test (the small display's approval
+  buttons) tapped "too soon" by assuming it saw the buttons within 0.3 s, and on a busy machine
+  it did not; it now widens that moment for itself.
+
+## Your files over the desk's own, on a development machine (17 December 2026, at the end)
+
+- **Looks as files:** the six that ship read from `looks/*.toml` and offered to Hermes the same;
+  a file of yours replacing one; a look for a newer Lantern not used; `lantern config looks` and
+  `look NAME`.
+- **The layout:** a file from a newer Lantern read as far as this one understands it; a made-up
+  layout 2 moving a renamed setting across once, keeping the old file and every comment; a key
+  or token pasted into the file refused.
+- **Export and import:** a round trip onto a fresh folder carrying only `settings.toml`, looks
+  and fonts (never `credentials.json`); a pack refused whole, with nothing written, for a path
+  outside, a link, a file of another kind, a look that would not read, a key in the settings, or
+  settings that are not TOML.
+- **What can change what:** Hermes's tools are the eight listed, refuse or drop anything else,
+  and leave `settings.toml` alone. The installer writes under `/etc/lantern` only to make its
+  folders, to turn `display_rotate` when told `--rotate`, and the touch screen's `display` file,
+  which now keeps its way round from last time instead of going back to 90 on a second run.
+- **Not run on a Pi:** an update with your files in place (the installer's tests above cover
+  what it may write).
+- The Python suite (275) and Vitest (31) pass. The keyboard's approval test had the same "too
+  soon" timing as the touch one, and now widens that moment for itself too.
+
+## Widgets of their own colour, on a development machine (17 December 2026, at the end)
+
+- **Checks:** an accent that would not read on its card, a background too light for the words, a
+  key that is not a colour, and a look's `[widgets]` with a bad name or too many entries, refused.
+- **Against the service and the stand-in Hermes:** a look's colours for a widget's type and for
+  its id, and Hermes's for one widget going over them; Reset colours taking Hermes's away (the
+  look's stay); editing the look going over what Hermes chose since.
+- **The touch screen**, against its mock: the lock screen with a red weather card, a blue inbox
+  and a tinted email list, in landscape, dark and light, looked at by eye. The small display has
+  no widgets.
+- The Python suite (277), Vitest (31) and Playwright (171) pass.
+
+## Hermes looking at the screen, on a development machine (17 December 2026, at the end)
+
+- **Against the service, the stand-in Hermes and the small display** (in memory, 320x240,
+  RGB565): `look_at_screen` refused while `hermes_screenshots` is off, then a 320x240 PNG once it
+  is on, with "Hermes looked at the screen." on both screens and a line in the log; a second
+  picture within 10 s refused; refused with something half typed, while resting, while dark, and
+  on the lock screen; refused again once the file turns it off.
+- **The service on its own:** nobody asked when no client said `capture.able` (the touch screen
+  cannot); something that is not a PNG, a refusal from the screen, and no answer within the wait
+  all come back to Hermes as errors. A screen's `settings.set` and Hermes's tools cannot turn it
+  on.
+- **The official MCP SDK client** (`mcp==2.3.0`, as before) reads the answer as a sentence and
+  an image (`TextContent`, `ImageContent`) with the PNG intact.
+- **Hermes's side, read and not run:** in Hermes's source on this machine (0.14.0,
+  `tools/mcp_tool.py`), an MCP image is saved to its image cache and given to the model as a
+  `MEDIA:` path, which its `vision_analyze` tool can open; the cache is cleared after 24 hours.
+- The Python suite (280), Vitest (31) and Playwright (171) pass.
+
+## Short answers sized to the screen, on a development machine (17 December 2026, late)
+
+- **Against the stand-in Hermes:** a screen that says `screen.size` 30 by 8 sends the note "Its
+  screen shows 30 characters by 8 lines. Answer in at most 50 words", hidden again when the desk
+  shows the message; `short_reply_words` 30 asks for 30; Longer answer (`expand`) carries no
+  budget; nonsense sizes are refused. A screen that never says its size keeps the old note.
+- **Voice:** a spoken message now carries the note (it did not before), and the small display's
+  hold-Space message asks for its own screen's 30 by 9 (55 words).
+- **Ctrl+L** on the small display asks for the full version of the newest reply, and says so when
+  there is none.
+- **Not run against a real Hermes:** whether the model keeps to its budget. The stand-in only reads
+  the note. Hermes 0.14.0's source (read, on this machine) has no per-client length setting.
+
 ## The native screen prototype, on a development machine (17 December 2026)
 
 `screen/` (docs/native-ui.md), on an x86-64 laptop, against the stand-in Hermes through the real
@@ -273,6 +542,10 @@ service (`lantern run --dev`).
   touch, keyboards and the GPIO button through evdev (not written yet), voice, frame times and
   memory on a Pi 4, and the aarch64 binary itself.
 
+- **Hermes looking at the screen with a real Hermes.** Not run: a live Hermes calling
+  `look_at_screen`, what its newer MCP client does with the picture, and its vision model reading
+  the small display's 8x16 text. Nor the touch screen, which cannot take a picture of itself yet.
+
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk
   message gets a short answer while the same question from another client does not, the main
   chat's system prompt is unchanged for other clients, a reaction reaches the agent once
@@ -285,9 +558,13 @@ service (`lantern run --dev`).
   place with the udev calibration matrix, and how the boot splash looks turned (it is a centred
   dot, so it should not matter).
 - A built release bundle installed from scratch.
-- **Anything of the small display on a Pi or on the panel.** Not run: the wiring, the `fbtft`
-  overlay line and its `rotate` and `bgr`, which framebuffer the panel becomes, writing to it,
-  the backlight going off (`FBIOBLANK`), `install.sh --small-display`, `lantern-display.service`
+- **Anything of the small display on a Pi or on the panel.** Not run: the wiring (RESET on GPIO
+  24, DC on GPIO 25) and the three touch links, the `fbtft` overlay line and its `rotate=270` and
+  `bgr`, which framebuffer the panel becomes, writing to it, how the cards, the amber bubble and
+  the 8x16 text look on the real ILI9341 at arm's length (its viewing angles flatten dark greys),
+  whether a page sliding in looks smooth over SPI, the backlight going off (`FBIOBLANK`: the
+  `fbtft` ILI9341 driver may not support blanking, in which case the off screen is black but
+  still lit), `install.sh --small-display`, `lantern-display.service`
   as the `kiosk` account with its sandboxing (now with `input` and `audio`, `char-input` and
   `char-alsa`), `console.sh`, `lantern display` through the `lantern` wrapper, the frame cost and
   memory on a Pi 4.
@@ -296,6 +573,13 @@ service (`lantern run --dev`).
   guesses until then), `EVIOCGABS` on the device, `lantern display --calibrate` with a stylus,
   how steady taps and holds are on a resistive layer, and the wrapper stopping and restarting the
   display around calibration.
+- **A button or keys on the device.** Not run: the `gpio-key` overlay on GPIO 26 and the name
+  its device gets, the button's bounce on real contacts (the kernel's own debounce plus 30 ms
+  here), a USB keyboard, numpad, macro pad, presenter or mouse read by the `kiosk` account in the
+  sandboxed unit (`char-input` is allowed, and the account is in `input`), plugging one in after
+  boot, and how a press and a hold feel at 0.4 seconds. Nor typing on a real keyboard (a
+  Bluetooth K380 paired with `bluetoothctl`), its layout from the Pi's `/etc/default/keyboard`,
+  or `EVIOCGRAB` keeping what is typed off the console.
 - **Voice on the device.** Not run: the RILL USB microphone, `arecord` from the `kiosk` account
   in the sandboxed unit, how long it takes to start (logged as "microphone open"), its levels at
   arm's length, `lantern talk`, and **any call to the real OpenRouter**: no key was used, so the

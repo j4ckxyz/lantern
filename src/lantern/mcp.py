@@ -13,6 +13,7 @@ can reach it; Hermes's MCP client does not send one.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
 import json
 import logging
@@ -31,6 +32,13 @@ IDLE_S = 120
 
 ToolHandler = Callable[[str, Dict[str, Any]], Awaitable[Tuple[Any, bool]]]
 
+
+class Picture:
+    """A tool's answer that is a picture (look_at_screen), with a sentence about it."""
+
+    def __init__(self, data: bytes, mime: str = "image/png", note: str = ""):
+        self.data, self.mime, self.note = data, mime, note
+
 INSTRUCTIONS = (
     "This is the owner's Lantern: a small desk device (a 5-inch landscape touchscreen) that talks to you. "
     "Messages typed on it end with a note in brackets, \"Sent from my Lantern desk\", saying how long to answer; follow it for that message only. "
@@ -38,7 +46,8 @@ INSTRUCTIONS = (
     "8 widgets you define as JSON with these tools (weather, clocks in other time zones, an inbox count, a "
     "short list, anything). Widgets can fetch their own data from a public JSON address, or you can push "
     "new values with update_widget_data (for example from a scheduled job). You can also change the "
-    "desk's colours with set_theme. Call desk_status first to see what is there.")
+    "desk's colours with set_theme. Call desk_status first to see what is there. If the owner has allowed "
+    "it, look_at_screen gives you a picture of what the desk shows.")
 
 _WIDGET_HELP = (
     "A widget is an object: id (lower-case, unique), type, title, size ('small' or 'wide'), and by type: "
@@ -50,7 +59,9 @@ _WIDGET_HELP = (
     "progress: data {value 0 to 1, caption}. "
     "Optional source {url: an https JSON address, fields: {widget field: path such as 'price.gbp' or "
     "'items[0].name'}, every_s: seconds, at least 300} makes the desk fetch the values itself. "
-    "Optional stale_after_s marks pushed data as out of date after that long.")
+    "Optional stale_after_s marks pushed data as out of date after that long. "
+    "Optional style {accent, background} as '#rrggbb' gives the widget its own colours (a red weather card, "
+    "say): accent colours its title and big number and must read on the card; background must stay dark.")
 
 TOOLS: List[Dict[str, Any]] = [
     {"name": "desk_status",
@@ -76,14 +87,23 @@ TOOLS: List[Dict[str, Any]] = [
      "description": "Change the desk's colours. Either preset (lantern, ember, forest, ocean, rose, mono) or "
                     "colours as '#rrggbb': accent (buttons and highlights; must read well on the background), "
                     "background (must stay near black), aura {idle, working, waiting} (the soft light behind "
-                    "the panel in each state). Text colours are worked out by the desk.",
+                    "the panel in each state), widgets {a widget's id or type: {accent, background}} (colours "
+                    "for lock-screen widgets; a widget's own style goes over these). Text colours are worked "
+                    "out by the desk.",
      "inputSchema": {"type": "object", "properties": {
          "preset": {"type": "string", "enum": ["lantern", "ember", "forest", "ocean", "rose", "mono"]},
          "accent": {"type": "string"}, "background": {"type": "string"},
          "aura": {"type": "object", "properties": {"idle": {"type": "string"}, "working": {"type": "string"},
-                                                   "waiting": {"type": "string"}}}}}},
+                                                   "waiting": {"type": "string"}}},
+         "widgets": {"type": "object"}}}},
     {"name": "reset_theme",
-     "description": "Put the desk's colours back to its own look.",
+     "description": "Put the desk's colours back to the look its owner chose in its settings.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "look_at_screen",
+     "description": "A picture (PNG) of what the desk's screen shows now, to check how something looks. Only "
+                    "if the owner has allowed it in the desk's settings; never of the lock screen, while the "
+                    "desk is being set up, resting or off, or while someone is typing. The desk tells the "
+                    "owner each time. At most one every 10 seconds.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "show_notice",
      "description": "Show a short message on the desk's screen for a while (for example a reminder).",
@@ -216,6 +236,12 @@ class McpServer:
                 value, failed = str(exc) or type(exc).__name__, True
             self.calls += 1
             self.last_call = asyncio.get_running_loop().time()
+            if isinstance(value, Picture) and not failed:
+                # The sentence first: Hermes's client turns the picture into a MEDIA: path after it.
+                content: List[Dict[str, Any]] = [{"type": "text", "text": value.note}] if value.note else []
+                content.append({"type": "image", "data": base64.b64encode(value.data).decode("ascii"),
+                                "mimeType": value.mime})
+                return _result(mid, {"content": content, "isError": False})
             text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1)
             result: Dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": bool(failed)}
             if not failed and isinstance(value, dict):

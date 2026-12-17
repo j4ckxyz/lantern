@@ -179,7 +179,7 @@ OLD_UNKNOWN_KEYS = {"defer_history", "omit_messages", "inline_images", "cols", "
 class FakeHermes:
     def __init__(self, username: str = "ada", password: str = "pw", host: str = "127.0.0.1", port: int = 0,
                  word_delay: float = 0.02, version: str = "0.22.5", flavour: str = "current",
-                 hang_commands: bool = False):
+                 hang_commands: bool = False, away_s: float = 0.0):
         # flavour: "current" (0.22.5), "old" (see OLD_MISSING) or "future" (more in everything it
         # sends, and refusals listed the session-authority way).
         self.flavour = flavour
@@ -200,6 +200,7 @@ class FakeHermes:
         self.mcp_servers: Dict[str, Dict[str, Dict[str, str]]] = {}
         self.mcp_reloads = 0
         self.styles: List[str] = []  # the desk's note on each turn: brief, full or none
+        self.notes: List[str] = []  # and its words
         self.config: Dict[str, Any] = {"display": {"message_reactions": False}}
         self.token_ttl = 12 * 3600
         self.rpc_log: List[tuple] = []
@@ -208,7 +209,8 @@ class FakeHermes:
         self.live: Dict[str, Dict[str, str]] = {}     # runtime id -> {stored, profile}
         self.speech_texts: List[str] = []
         self.interrupted: set = set()
-        now = time.time()
+        # away_s: everything below happened that much longer ago (a desk back after a quiet spell).
+        now = time.time() - away_s
         self.profiles: Dict[str, Dict[str, Any]] = {
             "default": {"name": "default", "display_name": None, "is_default": True, "has_avatar": True, "main": "bot-1"},
             "sidequest-content": {"name": "sidequest-content", "display_name": None, "is_default": False,
@@ -707,9 +709,12 @@ class FakeHermes:
             return {"found": False}
         if method == "session.list":
             profile = p.get("profile") or "default"
-            rows = [dict(r, resolved_id=r["id"]) for r in self.sessions.values() if r["profile"] == profile
+            rows = [dict(r, resolved_id=r["id"], message_count=len(self.messages.get(r["id"], [])),
+                         preview=next((m["content"][:80] for m in self.messages.get(r["id"], []) if m["role"] == "user"), ""))
+                    for r in self.sessions.values() if r["profile"] == profile
                     and (not p.get("title") or r["title"] == p["title"])]
-            return {"sessions": rows}
+            rows.sort(key=lambda r: -r["last_active"])
+            return {"sessions": rows[:int(p.get("limit") or 20)]}
         if method == "session.create":
             profile = p.get("profile") or "default"
             stored = f"s-{uuid.uuid4().hex[:6]}"
@@ -836,7 +841,9 @@ class FakeHermes:
     async def _turn(self, ws, runtime: str, stored: str, text: str) -> None:
         self._add(stored, "user", text)
         # Like the model, read the desk's note on its own messages, and answer the words before it.
-        self.styles.append("brief" if "answer in a few short lines" in text else "full" if "full answer is fine" in text else "")
+        brief = "answer in a few short lines" in text or "Answer in at most" in text
+        self.styles.append("brief" if brief else "full" if "full answer is fine" in text else "")
+        self.notes.append(text[text.rfind("(Sent from my Lantern desk"):] if "(Sent from my Lantern desk" in text else "")
         text = text.split("\n\n(Sent from my Lantern desk", 1)[0]
         low = text.lower()
         turn_id = uuid.uuid4().hex[:8]

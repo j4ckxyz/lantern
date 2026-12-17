@@ -36,11 +36,34 @@ function clockNote(zone: string, now: Date): string {
 
 const num = (v: number | undefined, digits = 0) => (typeof v === 'number' ? v.toFixed(digits) : '')
 
+const HEX = /^#[0-9a-f]{6}$/i
+
+/** A widget's own colours as CSS variables. The service checked them; they go into a style, so
+ *  anything that is not a plain colour is dropped here too. */
+function styleOf(w: Widget): { vars: Record<string, string>; classes: string } {
+  const vars: Record<string, string> = {}
+  let classes = ''
+  if (w.style?.accent && HEX.test(w.style.accent)) {
+    vars['--w-accent'] = w.style.accent
+    classes += ' has-accent'
+  }
+  if (w.style?.background && HEX.test(w.style.background)) {
+    vars['--w-bg'] = w.style.background
+    classes += ' has-bg'
+  }
+  return { vars, classes }
+}
+
 export function WidgetCard({ w, now }: { w: Widget; now: Date }) {
   const d = w.data || {}
   const status = w.error ? 'Could not update' : w.stale ? 'Out of date' : ''
+  const { vars, classes } = styleOf(w)
   return (
-    <section class={`widget ${w.type} ${w.size}${w.error || w.stale ? ' dim' : ''}`} aria-label={w.title || w.type}>
+    <section
+      class={`widget ${w.type} ${w.size}${w.error || w.stale ? ' dim' : ''}${classes}`}
+      style={vars}
+      aria-label={w.title || w.type}
+    >
       {w.title ? <h3 class="w-title">{w.title}</h3> : null}
       {w.type === 'clock' && w.zone ? (
         <>

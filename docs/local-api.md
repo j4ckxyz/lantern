@@ -49,7 +49,9 @@ Without `req`, a success is silent and a failure still comes back as a `result` 
 ```text
 Profile  {name, display_name, is_default, avatar: "/avatar/<name>" | null,
           main: {id, preview, last_active, message_count} | null}
-View     {profile, session_id, kind: "main" | "session", title, messages: [Message], has_more}
+View     {profile, session_id, kind: "main" | "session", title, messages: [Message], has_more,
+          fresh?: true, earlier?: Earlier}
+Earlier  {session_id, kind: "main" | "session", title, preview, last_active}
 Message  {id, role: "user" | "assistant", text, ts, media: [Media],
           interim?: true, voice?: true, error?: "...", command?: "/usage",
           reactions?: [{emoji, author: "you" | "hermes"}]}
@@ -65,6 +67,29 @@ Session  {id, title, preview, source, last_active, message_count, is_main}
 `text` is Markdown with `MEDIA:` tags already taken out; what they pointed at is in `media`.
 `ts`, `started` and `last_active` are Unix seconds. A `Message` id is stable, so an event with
 an id the client already shows replaces it.
+
+A `Session`'s `is_main` is true only for its profile's main chat as it is now. An earlier main chat
+(one set aside after a quiet spell, below) has `is_main: false` and the title `Earlier chat`.
+
+### A new chat after a quiet spell
+
+After `new_chat_after_s` (4 hours unless set) with nothing new in the open chat and nothing done
+with it on any screen, the service shows a fresh view: `fresh: true`, `kind: "main"`, an empty
+`session_id` and no messages. A turn in progress, a prompt waiting for an answer or a voice
+message being recorded holds it off. The whole quiet spell counts, so a desk left overnight
+starts the day with a new chat.
+
+Nothing is made in Hermes until the first message. `send` (or a voice message, or a command that
+sends a turn) then makes the profile's new main chat, a hidden session titled "Bot Chat" as
+Hermes's own apps make after a long break, and a `view` with its `session_id` arrives before the
+`message`. Until then the phone and computer still have the earlier chat, and if one of them adds
+to it, the desk opens it again.
+
+`earlier` is the chat that was open before. `chat.open` with its `session_id` goes back to it, and
+the quiet spell counts again from then. `sessions.list` with `main: true` lists the profile's main
+chats, this one first, for a screen without side chats. `chat.new` with `main: true` shows a fresh
+view at once, as `/new` does while `conversations` is off. With `new_chat_after_s` at 0 the desk
+never does this by itself.
 
 ### The first message: `hello`
 
@@ -95,9 +120,14 @@ when it cannot, `error` says what to do, in a sentence.
 
 `widgets` are the lock screen's, set by Hermes through the desk's MCP tools (`src/lantern/widgets.py`
 has the format): `{id, type: clock|weather|stat|text|list|progress, title, size: small|wide,
-zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?}`. `theme` is
-`{preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}}` (colours as
-`#rrggbb`; `{}` is the desk's own look). `mcp` is the desk's standing with Hermes as an MCP server:
+zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?, style?: {accent?,
+background?}}`. `style` is the widget's own colours, already worked out by the service: the look's
+for its type, then for its id, then those Hermes gave it; each checked to read (the background
+stays dark). `theme` is
+`{from?, preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}, widgets?}` (colours as
+`#rrggbb`; `{}` is the desk's own look). It is the look `colours` names in settings.toml
+(`from: "settings"`), or the colours Hermes chose over it (`from: "hermes"`); whichever was chosen
+last wins, and `theme.reset` takes Hermes's away. The small display uses only its `accent`. `mcp` is the desk's standing with Hermes as an MCP server:
 `{state: off|registering|connected|unreachable|error, url, error, calls, tools?}`.
 
 `features` says what the connected Hermes can do for the desk. Everything is true until Hermes
@@ -136,11 +166,12 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
 | `hermes` | `hermes` | Settings of Hermes's that matter to the desk: `reactions_seen` (whether the model hears about reactions) |
 | `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, or fetched values arrived) |
-| `theme` | `theme` | Hermes (or a reset) changed the desk's colours |
+| `theme` | `theme` | The desk's colours changed: Hermes chose some, a reset took them away, or the look in settings.toml changed |
 | `mcp` | `mcp` | The desk's standing with Hermes as an MCP server changed |
 | `features` | `features` | What the connected Hermes can do changed (an older Hermes showed it lacks something). The screen hides what is false |
 | `speech.clip` | `id`, `message_id`, `url` | The whole reply as one clip (`/media/<id>`), for a Hermes voice that cannot stream; play it instead of PCM frames. `speech.end` follows straight away |
 | `voice` | `id`, `state`, `text?`, `message_id?`, `error?` | Where a voice message is (below). `state` is `listening`, `transcribing`, `transcript` (with `text` and the `message_id` it was sent as), `cancelled` or `error` (with `error`, a sentence) |
+| `capture` | `id` | Hermes asked to see the screen ([below](#hermes-looking-at-the-screen)). Sent only to a client that said `capture.able`, and only after the service's own checks. Answer with `capture.done` |
 
 A turn reads `turn.start` → (`turn.delta` | `turn.activity` | `prompt`)* → `message` → `turn.end`.
 Commentary before the answer arrives as a `message` with `interim: true`.
@@ -149,18 +180,18 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 
 | Op | Fields | Result | Does |
 |---|---|---|---|
-| `send` | `text`, `length?` (`full`) | `id` | Send a message in the open chat. With `short_replies` on, the message carries a short note asking Hermes for a brief but complete answer (the shared chat itself is never changed, so other clients answer as before); `length: full` asks for the full answer this time |
+| `send` | `text`, `length?` (`full`) | `id` | Send a message in the open chat. With `short_replies` on, the message carries a short note asking Hermes for a brief but complete answer (the shared chat itself is never changed, so other clients answer as before). From a client that said `screen.size`, the note gives Hermes a budget in words that fits that screen (or `short_reply_words`); `length: full` asks for the full answer this time |
 | `react` | `message_id`, `emoji` (null clears) | `reactions` | Your emoji on a message, stored in Hermes (`message.react`); the same emoji again takes it back. Hermes tells the model on its next turn when its `display.message_reactions` is on |
 | `expand` | `message_id` | `id` | Ask for the full version of one of Hermes's replies (shown as "Longer answer, please") |
 | `reactions.enable` | | | Turn on Hermes's `display.message_reactions`, so the model hears about reactions |
 | `stop` | | | Stop the turn in progress |
 | `chat.open` | `profile`, `session_id?` | `view` | Open a chat; without `session_id`, that profile's main chat (created if it has none) |
-| `chat.new` | `profile?` | `view` | Start a new side chat on the profile (default: the open one) |
+| `chat.new` | `profile?`, `main?` | `view` | Start a new side chat on the profile (default: the open one). With `main: true`, a fresh view instead: the profile's next main chat, made by the first message ([above](#a-new-chat-after-a-quiet-spell)) |
 | `chat.compact` | | | Ask Hermes to compact the open chat; a `view` follows |
 | `history.more` | | `messages`, `has_more` | Older messages of the open chat, oldest first, to put above the current ones |
-| `sessions.list` | `profile`, `query?`, `limit?`, `offset?` | `sessions` | Conversations on a profile, most recent first. Automation (cron and the like) is left out |
+| `sessions.list` | `profile`, `query?`, `limit?`, `offset?`, `main?` | `sessions` | Conversations on a profile, most recent first. Automation (cron and the like) is left out. With `main: true`, only its main chats: the one it has now, then earlier ones |
 | `answer` | `id`, `choice?` or `text?` | | Answer a prompt. Approvals accept only `once` and `deny` |
-| `commands.list` | | `commands` | Hermes's slash commands for the open chat's profile, as `{name, description, args, options?}` (`args`: null, `text`, `options` or `mixed`). Commands Hermes's own apps keep out of their menus (terminal-only, settings, hidden) are left out. The desk's own `/stop` comes first, and `/new` when conversations are on |
+| `commands.list` | | `commands` | Hermes's slash commands for the open chat's profile, as `{name, description, args, options?}` (`args`: null, `text`, `options` or `mixed`). Commands Hermes's own apps keep out of their menus (terminal-only, settings, hidden) are left out. The desk's own `/new` and `/stop` come first. `/new` starts a side chat when conversations are on, and otherwise a fresh view of the main chat |
 | `command` | `text` (`/name arg`) | `output?`, `prefill?`, `notice?`, `sent?`, `view?` | Run a command. Output also arrives as a `message` with `command` set. A command that expands into a prompt is sent as a turn (the screen shows the command, Hermes gets the expansion) and answers `sent`. `prefill` is text for the message box |
 | `link.preview` | `url` | `preview` | `{url, title, description, site, favicon, image}`; the pictures are `/proxy/image` paths or null |
 | `speak` | `message_id` | `id` | Read a message aloud; `speech.*` events follow |
@@ -168,7 +199,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `settings.set` | `changes` | `settings` | Change settings (keys below) |
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say |
 | `widgets.clear` | | Remove every lock-screen widget |
-| `theme.reset` | | Back to the desk's own colours |
+| `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
 | `mcp.retry` | | `mcp` | Offer the desk to Hermes again (after it could not reach it) |
 | `setup.check` | `url` | `url`, `version`, `tried`, `insecure` | Check what was typed before saving it. The service repairs typos (`https//`, a missing scheme, a pasted dashboard route), tries every likely address at once, and answers with the likeliest one that a Hermes dashboard answers on (`url` is null when none does). `insecure` is true for plain `http` outside this network or tailnet |
 | `setup` | `url` | | Set the Hermes address, after the same checks as `setup.check`. When nothing answers yet, the likeliest address is kept and tried again |
@@ -179,13 +210,21 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `alive` | | | The UI is responsive. The kiosk watchdog restarts Chromium after 30 s without one |
 | `voice.start` | | `id` | Begin a voice message. Refused while not `ready`, while Hermes is answering, or without an OpenRouter key. A newer one cancels an older one |
 | `voice.audio` | `id`, `pcm` | | Some of the recording: base64 of signed 16-bit little-endian mono PCM at 16 kHz, at most 64 KB of base64 a message and 60 s in all |
-| `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed; the answer comes when that is done |
+| `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed by the client that recorded it (with the same short note); the answer comes when that is done |
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
 | `voice.check` | | `voice` | Look for the OpenRouter key again (`lantern stt-key` sends this after saving or clearing it). When that changes whether voice is available, every client gets a fresh `hello` |
+| `screen.size` | `cols`, `rows` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The small display says so when it connects and when its text size changes |
+| `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display says so when it connects |
+| `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
 
 ### Settings
 
-Kept by the service in `$LANTERN_HOME/settings.json`, so they survive restarts and updates.
+Kept in `settings.toml` ([configuration.md](configuration.md)), so they survive restarts and updates.
+People and agents edit that file too: a change there reaches every screen as a `settings` event
+within a few seconds, and a value the service cannot use is left at its default (with a `notice`).
+While the file has a mistake that stops it being read, `settings.set` is refused with an error
+saying so. The file holds a few more settings (speech to text, the small display's panel) that no
+screen can change.
 
 | Key | Values | Default |
 |---|---|---|
@@ -199,13 +238,18 @@ Kept by the service in `$LANTERN_HOME/settings.json`, so they survive restarts a
 | `quiet_start`, `quiet_end` | `"HH:MM"` | `"23:00"`, `"07:00"` |
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
-| `short_replies` | bool: messages typed on the desk ask for short but complete answers (hold or right-click Send for a full one) | `true` |
+| `new_chat_after_s` | seconds of quiet before the desk shows a fresh chat, from 0 (never) to 604800 (a week) ([above](#a-new-chat-after-a-quiet-spell)) | `14400` |
+| `short_replies` | bool: messages typed or spoken on the desk ask for short but complete answers (hold or right-click Send for a full one) | `true` |
+| `short_reply_words` | int: the word budget in that note; `0` works it out from the screen that sent the message (`screen.size`), else 20 to 400 | `0` |
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |
-| `accent` | `amber`, `green`, `blue`, `white`: the highlight colour. The small display uses it; the touch screen does not yet | `amber` |
+| `accent` | `amber`, `green`, `blue`, `white`, or `#rrggbb` that reads on black: the small display's highlight colour when the theme has no accent. The touch screen takes its colours from the theme | `amber` |
+| `font` | A typeface installed on the desk, by its family name (letters, digits, spaces, `.`, `_`, `-`; at most 64), or `""` for Lantern's own. The touch screen uses it | `""` |
 | `mic` | an ALSA capture device such as `plughw:CARD=Device,DEV=0`, or `""` for the first USB microphone | `""` |
 | `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
+| `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
+| `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies) | `hold` |
 
 ## Voice messages
 
@@ -226,3 +270,30 @@ with the key only it can read, and keeps the audio in memory until that request 
 there was nothing but silence, the answer is an `error` ("I didn't catch that.") and nothing is
 sent. Recording, sending and transcribing take at most 60 s, 64 KB a message and 15 s
 respectively; past those the answer is an `error` too.
+
+## Hermes looking at the screen
+
+Hermes's `look_at_screen` tool (the desk as an MCP server) asks for a picture of the screen, to
+check how something looks. It is off unless the person turns on `hermes_screenshots` in
+settings.toml: it is a file-only setting, so no screen, `settings.set`, or anything Hermes can
+reach can turn it on.
+
+```text
+Hermes → look_at_screen
+            service checks: the setting is on, the desk is ready, no setup page is open,
+            the screen is not the lock screen, the last picture was 10 s ago or more,
+            and a client said capture.able
+         ← {"type": "capture", "id": "c1"}               (to that client only)
+→ {"op": "capture.done", "id": "c1", "png": "..."}    (or "error": "Someone is typing on the desk.")
+         ← {"type": "notice", "text": "Hermes looked at the screen.", ...}   (to every client)
+Hermes ← the picture
+```
+
+The client checks again from what it knows and refuses, with a sentence, while the screen is
+resting or dark, while the desk is being set up or a pairing code shows, while something is half
+typed, and while a voice message is being recorded. The service waits 5 s for the answer. The
+picture goes only to Hermes (as an MCP image, after a sentence saying what it is), is never
+written to disk on the desk, and every picture shows the notice and leaves a line in the service's
+log. Only the small display (`lantern display`) can take one for
+now; with only the touch screen connected, the answer is that no screen here can.
+
