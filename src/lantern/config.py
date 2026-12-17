@@ -90,6 +90,9 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # a hold answers with the one shown).
     "button": "",
     "button_approval": "hold",
+    # The small display's lettering: a folder in fonts/ ("" for Terminus, built in). A screen
+    # setting, unlike the other display_ ones, because the display follows it while it runs.
+    "display_font": "",
 }
 
 def home() -> Path:
@@ -193,7 +196,6 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "display_touch": "",
     "display_keys": "",
     "display_keymap": "",
-    "display_font": "",
     # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
     "colours": "lantern",
     # Hermes may ask for a picture of the screen (its look_at_screen tool). Off unless the person
@@ -208,7 +210,7 @@ ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
 HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "sounds", "sound_volume", "speech_volume",
                    "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
                    "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
-                   "short_reply_words")
+                   "short_reply_words", "display_font")
 _HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
 OWNER_ONLY: Dict[str, str] = {
     "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
@@ -221,7 +223,6 @@ OWNER_ONLY: Dict[str, str] = {
     "stt_language": "Where voice messages are sent is the owner's to decide.",
     "mic": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE, "display_rotate": _HARDWARE,
     "display_theme": _HARDWARE, "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
-    "display_font": _HARDWARE,
 }
 
 
@@ -871,11 +872,19 @@ def load_settings(base: Optional[Path] = None) -> Dict[str, Any]:
     return settings
 
 
+def screen_base() -> Optional[Path]:
+    """For the screen's own account (which has no desk files of its own): the desk's, so its
+    settings.toml and fonts/ are found wherever they are."""
+    if not os.environ.get("LANTERN_CONFIG") and not os.environ.get("LANTERN_HOME"):
+        return SYSTEM_HOME
+    return None
+
+
 def apply_display_settings(environ: Any = os.environ, base: Optional[Path] = None) -> Dict[str, str]:
     """Put settings.toml's display_* settings into the variables the small display reads, over what
     /etc/default/lantern-display gave it. Returns the ones it set."""
-    if base is None and not os.environ.get("LANTERN_CONFIG") and not os.environ.get("LANTERN_HOME"):
-        base = SYSTEM_HOME  # the screen's own account: the desk's settings, wherever they are
+    if base is None:
+        base = screen_base()
     values, _ = read_settings_file(settings_path(base))
     out = {DISPLAY_ENV[k]: str(v) for k, v in values.items() if k in DISPLAY_ENV}
     if values.get("display_font"):  # a folder's name, in fonts/ beside the file

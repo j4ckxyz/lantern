@@ -293,13 +293,27 @@ restarts: `sudo fc-cache && sudo systemctl restart lantern-kiosk`. The small dis
 sudo mkdir /etc/lantern/fonts/vga
 sudo cp /usr/share/consolefonts/Uni2-VGA16.psf.gz /usr/share/consolefonts/Uni2-VGA32x16.psf.gz /etc/lantern/fonts/vga/
 lantern config set display_font=vga
-sudo systemctl restart lantern-display
 ```
 
 Each font whose letters are one of the display's sizes (6x12, 8x16, 10x20, 12x24 or 16x32 pixels)
 takes that size's place, and a file with "bold" in its name is the bold one; Terminus, built in,
-draws the sizes the folder lacks, so nothing is ever cut off. `lantern display --demo reply --png
-x.png --font /etc/lantern/fonts/vga` shows it first.
+draws the sizes the folder lacks, and any letter a font lacks, so nothing is ever cut off or
+missing. The display switches within a few seconds. `lantern display --demo reply --png x.png
+--font /etc/lantern/fonts/vga` shows it first.
+
+**Typefaces from Hermes.** Ask Hermes for a different font and it can add one (its `install_font`
+tool), from these places only, never an address it is given:
+
+| For | What Hermes can add | From |
+|---|---|---|
+| The small display | `tamzen` (slim; 6x12, 8x16, 10x20), `spleen` (rounded; 6x12, 8x16, 12x24, 16x32) | a fixed address on GitHub each, checked against its SHA-256 in `src/lantern/fontstore.py` |
+| The small display | `terminus-heavy` (Terminus in bold throughout), `vga`, `fixed` | the desk itself: Terminus, and Raspberry Pi OS's console fonts |
+| The touch screen (and the native screen to come) | any Google Fonts family, by name | Google's own repository of them, each file checked against the checksum its listing gives |
+
+Each goes into a folder of its own in `/etc/lantern/fonts/` (with a `.lantern-font` note) as font
+files and their licence, nothing else, written whole or not at all; a folder you made is never
+touched. Then Hermes sets `display_font` or `font` to it, which "put it back" or
+`restore_defaults` undoes. The touch screen sees a new family once it restarts.
 
 Plugins are not built yet; [plugins.md](plugins.md) is a proposal for them.
 
@@ -391,7 +405,7 @@ The small display's panel. Read as it starts: sudo systemctl restart lantern-dis
 | `display_touch` (file only) | a device, a device's name, "off", or "" | `""` | The touch panel: a device such as /dev/input/event0, its name, or off. Empty: found by itself |
 | `display_keys` (file only) | "" or "off" | `""` | off: read no keyboards, mice or buttons. Empty: every one plugged in |
 | `display_keymap` (file only) | "", "gb" or "us" | `""` | The keyboard's layout for typing. Empty: the Pi's own, else us |
-| `display_font` (file only) | the name of a folder in fonts/, or "" | `""` | The small display's lettering: a folder in fonts/ beside this file holding PSF console fonts. Empty: Terminus, built in |
+| `display_font` | the name of a folder in fonts/, or "" | `""` | The small display's lettering: a folder in fonts/ beside this file holding PSF console fonts. Empty: Terminus, built in |
 
 ### `[hermes]`
 
@@ -435,6 +449,7 @@ typing, to do what you could do on the desk's keyboard:
 | "Lock the desk", "turn the screen off" | `lock_screen` | The lock screen (or, with `screen_off`, a dark screen) at once. Only you end it, with a touch or a key: no tool unlocks the desk. A question or an approval for you still shows |
 | "A new chat", "go back to yesterday's chat" | `new_chat`, `list_chats`, `open_chat` | As Ctrl+N and Ctrl+O. It waits for the reply Hermes is writing, so that reply is not cut off |
 | "Bigger text", "the light theme", "the ember look", "dim it after a minute" | `change_settings` | The settings below, checked as `lantern config set` checks them, written to `settings.toml` like any other change. The answer gives each value before, so "put it back" sets exactly that again |
+| "A different font" | `list_fonts`, `install_font` | A typeface from [a few trusted places](#looks-colours-and-typefaces), then the setting that shows it |
 | "Back to how it was out of the box" | `restore_defaults` | Named settings, or all of them, back to the desk's own defaults: their lines in `settings.toml` are commented out, so the shipped values apply again. All of them also drops the colours Hermes chose. This undoes your own choices too |
 | Widgets, colours, a notice | `put_widget`, `set_theme`, `show_notice` and the rest | As before: [looks](#looks-colours-and-typefaces) and the lock screen's widgets |
 
@@ -445,7 +460,8 @@ value now and its default.
 The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`, `sounds`,
 `sound_volume`, `speech_volume`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
 `quiet_start`, `quiet_end`, `touch_keyboard`, `default_profile`, `new_chat_after_s`,
-`conversations`, `short_replies` and `short_reply_words`.
+`conversations`, `short_replies`, `short_reply_words` and `display_font`. It can also add a
+typeface from a few trusted places (`list_fonts`, `install_font`; [typefaces](#looks-colours-and-typefaces)).
 
 **What stays yours.** Hermes can reach your email and the rest of your life, so the desk keeps a
 few things out of its reach. The service enforces these, whatever a tool is sent, and Hermes is
@@ -459,7 +475,7 @@ told the reason when it tries:
 - **Its own reach.** `hermes_tools` and `hermes_screenshots` are yours; the second only in this
   file.
 - **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.
-- **The hardware.** `mic`, `touch_calibration` and every `display_*` setting.
+- **The hardware.** `mic`, `touch_calibration` and every `display_*` setting but `display_font`.
 - **Secrets.** The sign-in and the OpenRouter key never cross to Hermes: no tool reads them and
   `desk_status` does not include them.
 - **The machine.** No tool reaches SSH, the network, Tailscale, packages, `sudo` or a shell. The

@@ -507,6 +507,21 @@ Pi.
   `MEDIA:` path, which its `vision_analyze` tool can open; the cache is cleared after 24 hours.
 - The Python suite (280), Vitest (31) and Playwright (171) pass.
 
+## Typefaces from Hermes, on a development machine (17 December 2026, night)
+
+- Run here: `install_font` and `list_fonts` through the desk's MCP server; a small display font
+  checked against its SHA-256 and written whole (and refused when a byte differs, leaving the old
+  folder), never over a folder the owner made; `terminus-heavy` and `vga` from the desk itself;
+  a Google Fonts family checked file by file against its listing's git checksum, and refused for
+  a wrong checksum, a file that is not TrueType, or a file outside Google's repository; fetches
+  refused for any host but GitHub's; a running small display switching to the new lettering and
+  back within seconds; a letter a font lacks drawn in Terminus.
+- Tamzen and Spleen were fetched once from their fixed addresses to take their checksums, and
+  drawn on the sample screens (Tamzen draws the 2.8 inch panel's 10x20 text; Spleen has no 10x20,
+  so that size stays Terminus). The tests use stand-ins, not the network.
+- Not run against Google's live listing from the desk, and not yet on the Pi. The touch screen
+  needs a restart to see a new family; the native screen is to read the folder itself.
+
 ## Hermes doing what the keyboard can, on a development machine (17 December 2026, night)
 
 - Run here, against the fake Hermes through the desk's real MCP server: `lock_screen` (the event

@@ -637,6 +637,19 @@ class Service:
                 self.desk.set_theme({})
             self._tell_owner("Hermes put back", done)
             return {"restored": done, **({"colours": "the look's own"} if everything else {})}
+        if name == "list_fonts":
+            from . import fontstore
+
+            have = fontstore.installed(self.home)
+            return {"small_display": {"now": self.settings.get("display_font") or "terminus (built in)",
+                                      "installed": have["small_display"],
+                                      "can_install": {k: v["about"] for k, v in fontstore.SMALL_FONTS.items()}},
+                    "touch_screen": {"now": self.settings.get("font") or "Lantern's own",
+                                     "installed": have["touch_screen"],
+                                     "can_install": "any Google Fonts family, by its name"}}
+        if name == "install_font":
+            return await self._install_font(str(args.get("name") or "").strip(), str(args.get("screen") or ""),
+                                            args.get("use") is not False)
         self._ready()
         if name == "list_chats":
             limit = args.get("limit") if isinstance(args.get("limit"), int) else 10
@@ -655,10 +668,38 @@ class Service:
             return {"open_chat": sid, "when": "once this reply is finished" if waits else "now"}
         raise LanternError(f"Unknown tool {name}.")
 
+    async def _install_font(self, name: str, screen: str, use: bool) -> Dict[str, Any]:
+        """A typeface from fontstore's trusted places, then (``use``) the setting that shows it."""
+        from . import fontstore
+
+        loop = asyncio.get_running_loop()
+        if screen == "small_display":
+            folder = await loop.run_in_executor(None, lambda: fontstore.install_small(name, self.home))
+            setting, value = "display_font", folder.name
+        elif screen == "touch_screen":
+            folder, files = await loop.run_in_executor(None, lambda: fontstore.install_family(name, self.home))
+            setting, value = "font", folder.name
+        else:
+            raise LanternError("screen is small_display or touch_screen.")
+        log.info("Hermes installed the font %s in %s", name, folder)
+        out: Dict[str, Any] = {"installed": str(folder)}
+        if use:
+            out["changed"] = await self._hermes_write({setting: value})
+        self.broadcast({"type": "notice", "level": "info", "ttl_s": 8, "text": f"Hermes added the font {folder.name}."})
+        if screen == "touch_screen":
+            out["note"] = "The touch screen uses it once it restarts; a native screen reads the folder at once."
+        return out
+
     def _check_choices(self, changes: Dict[str, Any]) -> None:
         """What only the desk knows: the looks it has, and the bots on this Hermes."""
         if "colours" in changes and changes["colours"] not in theme_mod.look_names(self.home):
             raise LanternError(f"There is no look called {changes['colours']}; desk_status lists them. Nothing was changed.")
+        if changes.get("display_font"):
+            from . import fontstore
+
+            if changes["display_font"] not in fontstore.installed(self.home)["small_display"]:
+                raise LanternError(f"There is no small display font called {changes['display_font']} on the desk; "
+                                   "list_fonts says which there are, and install_font adds one. Nothing was changed.")
         names = [p.get("name") for p in self.conversation.profiles]
         if "default_profile" in changes and names and changes["default_profile"] not in names:
             raise LanternError(f"There is no bot called {changes['default_profile']} (there are: {', '.join(map(str, names))}). "

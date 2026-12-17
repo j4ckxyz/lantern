@@ -251,6 +251,7 @@ screen can change.
 | `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
 | `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
 | `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies) | `hold` |
+| `display_font` | the small display's lettering: a folder of PSF fonts in `/etc/lantern/fonts/`, or `""` for Terminus. The display follows it as it changes | `""` |
 
 ## Voice messages
 
