@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // The conversation: messages as blocks, the reply being written, and the message box.
 import { Palette, Metrics, Motion } from "theme.slint";
-import { BlockData, MessageData } from "types.slint";
+import { BlockData, MessageData, ChatRow } from "types.slint";
 import { Thinking, SendIcon, StopIcon, SpeakerIcon, FileIcon } from "parts.slint";
 
 component BlockView inherits VerticalLayout {
@@ -236,8 +237,17 @@ export component ChatView inherits Flickable {
     in property <[MessageData]> messages;
     in property <string> empty-title;
     in property <string> empty-text;
+    // On a fresh chat: the one before it, a key away
+    in property <string> earlier-title;
+    in property <string> earlier-text;
     callback link(string);
     property <bool> stick: true;
+    // A page up (negative) or down, as Page Up and Page Down do: most of a screen, so a line or
+    // two stays in view.
+    public function page(n: int) {
+        self.content-y = clamp(self.content-y - n * self.height * 0.8, min(0px, self.height - self.content-height), 0px);
+        self.stick = self.content-y <= self.height - self.content-height + 8px;
+    }
     interactive: true;
     content-height: max(col.preferred-height, root.height);
     content-width: root.width;
@@ -265,6 +275,29 @@ export component ChatView inherits Flickable {
                 font-size: Metrics.fs-small;
                 horizontal-alignment: center;
                 wrap: word-wrap;
+            }
+            if root.earlier-title != "": Rectangle {
+                border-radius: Metrics.radius;
+                background: Palette.surface;
+                border-width: 1px;
+                border-color: Palette.line;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 2px;
+                    Text {
+                        text: root.earlier-title;
+                        color: Palette.text-2;
+                        font-size: Metrics.fs-meta;
+                    }
+                    if root.earlier-text != "": Text {
+                        text: root.earlier-text;
+                        color: Palette.text;
+                        font-size: Metrics.fs-small;
+                        wrap: word-wrap;
+                        max-height: Metrics.fs-small * 2.8;
+                        overflow: elide;
+                    }
+                }
             }
         }
         for m in root.messages: MessageView {
@@ -354,6 +387,133 @@ export component Composer inherits Rectangle {
                     } else if input.text != "" {
                         root.send(input.text);
                         input.text = "";
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A voice message in place of the message box: listening (with how loud, and how long), being
+// written down, or why it did not work.
+export component VoiceBar inherits Rectangle {
+    // "listening", "transcribing" or "error"
+    in property <string> state;
+    in property <float> level;
+    in property <string> title;
+    in property <string> hint;
+    height: Metrics.hit + 6px;
+    border-radius: self.height / 2;
+    background: root.state == "error" ? Palette.danger-soft : Palette.surface;
+    border-width: 1px;
+    border-color: root.state == "listening" ? Palette.accent : Palette.line;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 14px;
+        spacing: 10px;
+        // The microphone: a dot that swells with your voice.
+        Rectangle {
+            width: self.height;
+            Rectangle {
+                property <length> d: root.state == "listening" ? 12px + root.level * (parent.height - 18px) : 12px;
+                width: self.d;
+                height: self.d;
+                border-radius: self.d / 2;
+                background: root.state == "error" ? Palette.danger : root.state == "listening" ? Palette.accent : Palette.text-3;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: root.title;
+                color: root.state == "error" ? Palette.danger : Palette.text;
+                font-size: root.state == "error" ? Metrics.fs-small : Metrics.fs-name;
+                font-weight: root.state == "error" ? 400 : 600;
+                overflow: elide;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                color: Palette.text-2;
+                font-size: Metrics.fs-meta;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The chats to go back to (Ctrl+O), the chosen one marked. Up and Down move, Enter opens, Esc
+// closes; a touch opens one.
+export component ChatsSheet inherits Rectangle {
+    in property <[ChatRow]> rows;
+    in property <int> at;
+    in property <bool> loading;
+    callback pick(int);
+    callback close();
+    property <length> row-height: Metrics.fs-small * 1.4 + Metrics.fs-meta * 1.4 + 14px;
+    background: Palette.bg;
+    VerticalLayout {
+        padding-left: Metrics.gutter;
+        padding-right: Metrics.gutter;
+        padding-top: 6px;
+        spacing: 6px;
+        HorizontalLayout {
+            Text {
+                text: "Earlier chats";
+                color: Palette.text;
+                font-size: Metrics.fs-name;
+                font-weight: 600;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: "Esc closes";
+                color: Palette.text-3;
+                font-size: Metrics.fs-meta;
+                vertical-alignment: center;
+            }
+        }
+        if root.rows.length == 0: Text {
+            text: root.loading ? "Looking…" : "No earlier chats yet.";
+            color: Palette.text-2;
+            font-size: Metrics.fs-small;
+        }
+        list := Flickable {
+            vertical-stretch: 1;
+            interactive: true;
+            content-height: root.rows.length * (root.row-height + 4px);
+            // Keep the chosen row in view.
+            content-y: min(0px, max(self.height - (root.at + 1) * (root.row-height + 4px), self.height - self.content-height));
+            for r[i] in root.rows: Rectangle {
+                x: 0;
+                y: i * (root.row-height + 4px);
+                width: list.width;
+                height: root.row-height;
+                border-radius: 10px;
+                background: i == root.at ? Palette.accent-soft : Palette.surface;
+                border-width: 1px;
+                border-color: i == root.at ? Palette.accent : Palette.line;
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: r.title + (r.current ? " (open)" : "");
+                        color: Palette.text;
+                        font-size: Metrics.fs-small;
+                        font-weight: i == root.at ? 600 : 400;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: r.preview;
+                        color: Palette.text-2;
+                        font-size: Metrics.fs-meta;
+                        overflow: elide;
+                    }
+                }
+                TouchArea {
+                    clicked => {
+                        root.pick(i);
                     }
                 }
             }

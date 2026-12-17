@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! A tour of the screen against a running service (the fake Hermes behind `lantern run --dev`),
 //! written as PNGs, with the render times and memory that docs/native-ui.md quotes.
 //!
@@ -256,6 +257,8 @@ pub fn report(app: &App) -> Value {
             "small_frames": s.small_frames,
             "mean_small_frame_ms": if s.small_frames > 0 { s.small_render_s * 1000.0 / s.small_frames as f64 } else { 0.0 },
             "mean_dirty_share": if s.frames > 0 { s.dirty_px as f64 / s.frames as f64 / (w * h) as f64 } else { 0.0 },
+            "mean_copy_ms": if s.frames > 0 { s.present_s * 1000.0 / s.frames as f64 } else { 0.0 },
+            "max_copy_ms": s.max_present_s * 1000.0,
         })
     });
     json!({

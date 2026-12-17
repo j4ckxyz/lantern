@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The screen's sleep: dim, then off (backlight off, no frames drawn), and what wakes it.
 //!
 //! - After `dim_after_s` without use the backlight dims; after `off_after_s` it goes off and the

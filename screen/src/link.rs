@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The connection to `lantern run`: its WebSocket for events and operations, and plain HTTP on
 //! the same port for bytes (pictures, avatars). Only ever 127.0.0.1 (rule 2): remote pictures
 //! come through the service's `/proxy/image`, which refuses private and tailnet addresses.
@@ -153,13 +154,21 @@ impl Ops {
         Ops { tx, next: 1 }
     }
 
-    pub fn fire(&mut self, op: &str, mut fields: Value) {
+    /// Sends an operation; its `req`, to match the result with.
+    pub fn fire(&mut self, op: &str, mut fields: Value) -> String {
+        let req = format!("s{}", self.next);
+        self.next += 1;
         if let Some(map) = fields.as_object_mut() {
             map.insert("op".into(), op.into());
-            map.insert("req".into(), format!("s{}", self.next).into());
-            self.next += 1;
+            map.insert("req".into(), req.clone().into());
         }
         let _ = self.tx.send(fields);
+        req
+    }
+
+    /// The way to the link, for the voice thread's audio.
+    pub fn sender(&self) -> Sender<Value> {
+        self.tx.clone()
     }
 }
 

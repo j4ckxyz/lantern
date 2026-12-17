@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Hermes's Markdown, as a closed set of blocks (rule 3: agent output is untrusted).
 //!
 //! pulldown-cmark parses the reply; what comes out is only ever one of [`Block`]'s kinds, so

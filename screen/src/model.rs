@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Everything the service's events say (docs/local-api.md), as plain Rust.
 //!
 //! This is the one copy of the screen's state logic: the same rules as `ui/src/protocol/state.ts`
@@ -54,6 +55,21 @@ pub struct View {
     pub messages: Vec<Message>,
     #[serde(default)]
     pub fresh: bool,
+    /// On a fresh chat: the one before it, to go back to.
+    #[serde(default)]
+    pub earlier: Option<Earlier>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct Earlier {
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub preview: String,
+    #[serde(default)]
+    pub last_active: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -171,6 +187,8 @@ pub struct Changed {
     pub settings: bool,
     pub widgets: bool,
     pub link: bool,
+    pub voice: bool,
+    pub notice: bool,
     /// Something that should wake the screen (a new message in the open chat, a prompt).
     pub attention: bool,
 }
@@ -186,6 +204,8 @@ impl Changed {
             settings: true,
             widgets: true,
             link: true,
+            voice: true,
+            notice: false,
             attention: false,
         }
     }
@@ -214,6 +234,13 @@ pub struct Model {
     pub theme: Theme,
     pub widgets: Vec<Value>,
     pub device_name: String,
+    /// Whether the service can turn speech into text, and if not, why.
+    pub voice_available: bool,
+    pub voice_error: String,
+    /// The latest `voice` event: `(id, state, error)`.
+    pub voice: Option<(String, String, String)>,
+    /// The latest `notice`: text, whether it is a warning or an error, and for how long.
+    pub notice: Option<(String, bool, f64)>,
 }
 
 impl Model {
@@ -240,6 +267,8 @@ impl Model {
                 self.theme = from(field("theme"));
                 self.widgets = field("widgets").as_array().cloned().unwrap_or_default();
                 self.device_name = event.pointer("/device/name").and_then(Value::as_str).unwrap_or("").into();
+                self.voice_available = event.pointer("/voice/available").and_then(Value::as_bool).unwrap_or(false);
+                self.voice_error = event.pointer("/voice/error").and_then(Value::as_str).unwrap_or("").into();
                 changed = Changed::all();
             }
             "link" => {
@@ -343,6 +372,16 @@ impl Model {
                 changed.widgets = true;
             }
             "attention" => changed.attention = true,
+            "voice" => {
+                self.voice = Some((str_of(event, "id"), str_of(event, "state"), str_of(event, "error")));
+                changed.voice = true;
+            }
+            "notice" => {
+                let level = str_of(event, "level");
+                let ttl = event.get("ttl_s").and_then(Value::as_f64).unwrap_or(6.0).clamp(2.0, 30.0);
+                self.notice = Some((str_of(event, "text"), level == "warning" || level == "error", ttl));
+                changed.notice = true;
+            }
             _ => {}
         }
         changed
@@ -430,6 +469,18 @@ impl Model {
             _ => String::new(),
         };
         (line1, line2)
+    }
+
+    /// A fresh chat with an earlier one to go back to.
+    pub fn going_back(&self) -> Option<&Earlier> {
+        let earlier = self.view.earlier.as_ref()?;
+        let fresh = self.view.fresh && self.view.messages.is_empty() && self.turn.is_none();
+        (fresh && !earlier.session_id.is_empty()).then_some(earlier)
+    }
+
+    /// The newest reply of Hermes's with an id, for Ctrl+L.
+    pub fn newest_reply(&self) -> Option<&Message> {
+        self.view.messages.iter().rev().find(|m| m.role == "assistant" && !m.interim && !m.text.trim().is_empty())
     }
 
     /// How far the running tool has got, if it says.

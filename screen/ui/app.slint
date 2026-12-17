@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Lantern's screen: one window, laid out for the panel's size class (Metrics.layout).
 //
 // mini  320x240 and other small panels: a 40 px header carrying Hermes's state, then the chat.
@@ -10,13 +11,13 @@ import "../fonts/Inter-Italic.ttf";
 import "../fonts/JetBrainsMonoNL-Regular.ttf";
 
 import { Palette, Metrics, Motion } from "theme.slint";
-import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData } from "types.slint";
+import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow } from "types.slint";
 import { Avatar, Ring, Thinking, More, StopIcon } from "parts.slint";
-import { ChatView, Composer } from "chat.slint";
+import { ChatView, Composer, VoiceBar, ChatsSheet } from "chat.slint";
 import { PromptCard } from "prompt.slint";
 import { LockView } from "lock.slint";
 
-export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData }
+export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow }
 
 component AvatarWithRing inherits Rectangle {
     in property <length> size;
@@ -359,6 +360,21 @@ export component AppWindow inherits Window {
     in property <int> sleep-level;
     // A black veil, for a panel without a backlight to switch (0 to 1)
     in property <float> shade;
+    // What the empty chat says: whose it is, and how to talk (the keyboard's way or the button's)
+    in property <string> empty-title: "Hermes";
+    in property <string> empty-text: "Type, or hold the button to talk.";
+    in property <string> earlier-title;
+    in property <string> earlier-text;
+    // A voice message: "listening", "transcribing" or "error" ("" for none)
+    in property <string> voice-state;
+    in property <float> voice-level;
+    in property <string> voice-title;
+    in property <string> voice-hint;
+    // The list of chats (Ctrl+O)
+    in property <bool> chats-open;
+    in property <bool> chats-loading;
+    in property <[ChatRow]> chats;
+    in property <int> chats-at;
 
     callback send(string);
     callback stop();
@@ -376,9 +392,18 @@ export component AppWindow inherits Window {
     // The waking touch or key, which does nothing else
     callback wake();
     callback resized(length, length);
+    // Every key, down (and repeating) and up, with Control, Shift and Alt: true if it was taken,
+    // false to let it reach the message box. The rules are in keys.rs.
+    callback key(string, bool, bool, bool, bool, bool) -> bool;
+    callback pick-chat(int);
+    callback close-chats();
 
     public function focus-composer() {
         composer.focus-input();
+    }
+    // Scroll the conversation by pages (negative: back)
+    public function scroll(pages: int) {
+        chat.page(pages);
     }
 
     property <bool> wide: Metrics.layout == "wide";
@@ -400,50 +425,13 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         // Keys pass through here on their way to whatever has focus, so this sees every key.
         capture-key-pressed(e) => {
-            if e.text == Key.F8 {
-                // The one button decides for itself whether a press only wakes the screen.
-                if !e.repeat {
-                    root.button(true);
-                }
-                return accept;
-            }
-            if root.sleep-level > 0 {
-                root.wake();
-                return accept;
-            }
-            root.touched();
-            if root.locked {
-                root.unlock();
-                return accept;
-            }
-            if root.prompt.shown && !root.prompt.free-text {
-                if e.text == Key.LeftArrow || e.text == Key.UpArrow || e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift) {
-                    root.move-focus(-1);
-                    return accept;
-                }
-                if e.text == Key.RightArrow || e.text == Key.DownArrow || e.text == Key.Tab {
-                    root.move-focus(1);
-                    return accept;
-                }
-                if e.text == Key.Return {
-                    root.answer-focused();
-                    return accept;
-                }
-                if e.text == Key.Escape {
-                    root.answer("deny");
-                    return accept;
-                }
-                return accept;
-            }
-            if e.text == Key.Escape && root.working {
-                root.stop();
+            if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.repeat, true) {
                 return accept;
             }
             reject
         }
         capture-key-released(e) => {
-            if e.text == Key.F8 {
-                root.button(false);
+            if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, false, false) {
                 return accept;
             }
             reject
@@ -492,11 +480,13 @@ export component AppWindow inherits Window {
                         root.stop();
                     }
                 }
-                ChatView {
+                chat := ChatView {
                     vertical-stretch: 1;
                     messages: root.messages;
-                    empty-title: root.name;
-                    empty-text: "Type, or hold the button to talk.";
+                    empty-title: root.empty-title;
+                    empty-text: root.empty-text;
+                    earlier-title: root.earlier-title;
+                    earlier-text: root.earlier-text;
                     link(url) => {
                         root.link(url);
                     }
@@ -526,8 +516,14 @@ export component AppWindow inherits Window {
                             root.answer(choice);
                         }
                     }
+                    if root.voice-state != "": VoiceBar {
+                        state: root.voice-state;
+                        level: root.voice-level;
+                        title: root.voice-title;
+                        hint: root.voice-hint;
+                    }
                     composer := Composer {
-                        visible: !root.prompt.shown || root.prompt.free-text;
+                        visible: (!root.prompt.shown || root.prompt.free-text) && root.voice-state == "";
                         height: self.visible ? Metrics.hit + 6px : 0px;
                         working: root.working;
                         enabled: root.can-send;
@@ -540,6 +536,23 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+
+        // The list of chats, over the conversation (below the small screen's header).
+        if root.chats-open: ChatsSheet {
+            x: root.wide ? Metrics.panel + 1px : 0px;
+            y: root.wide ? 0px : Metrics.bar;
+            width: root.wide ? root.width - Metrics.panel - 1px : root.width;
+            height: root.wide ? root.height : root.height - Metrics.bar;
+            rows: root.chats;
+            at: root.chats-at;
+            loading: root.chats-loading;
+            pick(i) => {
+                root.pick-chat(i);
+            }
+            close => {
+                root.close-chats();
             }
         }
 
@@ -585,10 +598,29 @@ export component AppWindow inherits Window {
         opacity: root.shade;
     }
 
-    changed prompt => {
-        if root.prompt.shown && !root.prompt.free-text {
+    // Keys go to whatever has focus, and to nothing when nothing has it, so something always has
+    // it: the message box while it takes typing, otherwise the scope that hands every key to Rust.
+    public function refocus() {
+        if (root.prompt.shown && !root.prompt.free-text) || root.voice-state != "" || root.chats-open || root.locked || !root.can-send {
             keys.focus();
+        } else {
+            composer.focus-input();
         }
+    }
+    changed prompt => {
+        root.refocus();
+    }
+    changed voice-state => {
+        root.refocus();
+    }
+    changed chats-open => {
+        root.refocus();
+    }
+    changed locked => {
+        root.refocus();
+    }
+    changed can-send => {
+        root.refocus();
     }
     changed width => {
         root.resized(self.width, self.height);

@@ -62,6 +62,9 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "off_after_s": 600,
     "quiet_start": "23:00",
     "quiet_end": "07:00",
+    # Off for the whole of quiet hours: nothing from Hermes lights the screen, and a touch, key or
+    # press lights it for 30 seconds. The native screen reads it; the others keep quiet hours as before.
+    "off_during_quiet": False,
     "touch_keyboard": "auto",
     "default_profile": "default",
     # After this long with nothing new in the open chat, the desk shows a fresh one; the first
@@ -156,7 +159,8 @@ _CHOICES = {
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
 }
-_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots")
+_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
+          "off_during_quiet")
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
@@ -168,6 +172,8 @@ _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$")
 _PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 _LANGUAGE_RE = re.compile(r"^(|[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?)$")
 _FB_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_/.-]{0,63})$")
+# A backlight in /sys/class/backlight, by name or path; "none" for none. Never "..".
+_BACKLIGHT_RE = re.compile(r"^(|none|[A-Za-z0-9_/][A-Za-z0-9_/.:-]{0,79})$")
 _TOUCH_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_ /.:()-]{0,79})$")
 ACCENTS = ("amber", "green", "blue", "white")  # the small display's own highlight colours
 ACCENT_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -194,6 +200,8 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "display_keys": "",
     "display_keymap": "",
     "display_font": "",
+    # The native screen switches this off when it sleeps (bl_power): "" for the panel's own.
+    "display_backlight": "",
     # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
     "colours": "lantern",
     # Hermes may ask for a picture of the screen (its look_at_screen tool). Off unless the person
@@ -250,6 +258,9 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "quiet_start": ("sleep", "When quiet hours begin: the small display goes off at dim_after_s, and a "
                              "message in a chat it is not showing does not wake it"),
     "quiet_end": ("sleep", "When quiet hours end. They may run past midnight"),
+    "off_during_quiet": ("sleep", "Keep the screen off for the whole of quiet hours, even with a question "
+                                  "waiting: nothing from Hermes lights it, and a touch, key or press lights it "
+                                  "for 30 seconds. Read by the native screen only, so far"),
     "read_aloud": ("sound", "Speak each reply as it finishes, on the touch screen's speaker"),
     "speech_volume": ("sound", "How loud replies are read aloud"),
     "sounds": ("sound", "Thinking sounds while Hermes works. Not used yet"),
@@ -276,6 +287,9 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                  "Empty: found by itself"),
     "display_keys": ("display", "off: read no keyboards, mice or buttons. Empty: every one plugged in"),
     "display_keymap": ("display", "The keyboard's layout for typing. Empty: the Pi's own, else us"),
+    "display_backlight": ("display", "The backlight the native screen switches off as it sleeps: a name in "
+                                     "/sys/class/backlight, or none to draw a black screen instead. Empty: the "
+                                     "panel's own, found by itself"),
     "display_font": ("display", "The small display's lettering: a folder in fonts/ beside this file holding "
                                 "PSF console fonts. Empty: Terminus, built in"),
     "hermes_tools": ("hermes", "Offer the desk to Hermes as an MCP server, so Hermes can set the lock "
@@ -340,6 +354,7 @@ def allowed(key: str) -> str:
         "colours": 'a look: "lantern", "ember", "forest", "ocean", "rose", "mono", or a file\'s name in themes/',
         "font": 'a font family\'s name, such as "Atkinson Hyperlegible", or ""',
         "display_font": 'the name of a folder in fonts/, or ""',
+        "display_backlight": 'a name in /sys/class/backlight, "none", or ""',
     }.get(key, "")
 
 
@@ -420,8 +435,8 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
         value = " ".join(value.split())
     pattern = {"mic": _MIC_RE, "stt_model": _MODEL_RE, "stt_language": _LANGUAGE_RE, "display_fb": _FB_RE,
                "display_touch": _TOUCH_RE, "colours": LOOK_RE, "font": FONT_RE,
-               "display_font": FONT_DIR_RE}.get(key)
-    if pattern is None or not pattern.match(value):
+               "display_font": FONT_DIR_RE, "display_backlight": _BACKLIGHT_RE}.get(key)
+    if pattern is None or not pattern.match(value) or (key == "display_backlight" and ".." in value):
         raise bad
     return value
 

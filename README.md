@@ -191,4 +191,9 @@ and Chromium.
 
 ## Licence
 
-MIT; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+MIT; see [LICENSE](LICENSE) and [NOTICE](NOTICE), with one exception. `screen/`, the native screen
+(a prototype, `docs/native-ui.md`), is **GPL-3.0-only** ([screen/LICENSE](screen/LICENSE)), because
+it is built with [Slint](https://slint.dev) under Slint's GPLv3 licence. Everything else, the
+service, the web screen and the small display among it, stays MIT: the native screen is a
+separate program that talks to the service over the local API, and nothing outside `screen/`
+includes or links its code.

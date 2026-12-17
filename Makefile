@@ -22,7 +22,7 @@ lint:
 copy-check:       ## British English copy has no em dashes, anywhere a person reads
 	@! grep -rn --include='*.ts' --include='*.tsx' --include='*.css' --include='*.html' --include='*.md' --include='*.py' --include='*.sh' \
 		--include='*.rs' --include='*.slint' \
-		$$(printf '\xe2\x80\x94') ui/src ui/index.html docs src device screen/src screen/ui screen/README.md README.md AGENTS.md PLAN.md \
+		$$(printf '\xe2\x80\x94') ui/src ui/index.html docs src device screen/src screen/ui screen/README.md screen/device README.md AGENTS.md PLAN.md \
 		|| (echo "em dash found (above): use a colon, comma or full stop instead" && false)
 
 ui:

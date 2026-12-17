@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Pictures: fetched from the service, decoded under limits, scaled once to the size they are
 //! shown at, dithered for 16-bit panels, and kept in a small cache.
 

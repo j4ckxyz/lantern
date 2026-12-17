@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The state light: Hermes's state as a soft light behind the avatar (`mini.css`, `aura.css`).
 //!
 //! It is drawn here rather than as a live gradient, into a small opaque picture composited over

@@ -1,17 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The model into Slint, and the screen's actions back out as operations.
 //!
 //! Everything here runs on the UI thread. The link and picture threads hand their results over
 //! with `slint::invoke_from_event_loop`.
 
 use crate::button::{self, Button, Context};
+use crate::keys::{self, Act, Key, Keys, Mods};
 use crate::light::{self, Lights, Mix, Rgb, Shape};
 use crate::link::{self, Endpoint, Ops};
 use crate::markdown::{self, Block};
 use crate::media::{self, Cache, Picture};
 use crate::model::{Changed, Model, Mood, Pacer};
 use crate::sleep::{self, Screen, Sleep, Wake};
+use crate::voice::{self, Phase, Recording};
 use crate::{
-    backlight::Backlight, AppWindow, BlockData, ChoiceData, MessageData, Metrics, Motion, Palette, PromptData,
+    backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MessageData, Metrics, Motion, Palette, PromptData,
     ToolData, WidgetData, WidgetLine, WidgetRow,
 };
 use serde_json::{json, Value};
@@ -21,7 +24,9 @@ use slint::{
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// What the screen is, as the platform or window says.
@@ -80,6 +85,37 @@ struct Row {
     data: MessageData,
 }
 
+/// An operation waiting for its result.
+enum Pending {
+    VoiceStart,
+    Chats,
+    /// Only a failure matters: it is shown, in the service's words.
+    Say,
+}
+
+/// The list of chats (Ctrl+O): `None` rows while it loads.
+struct ChatsList {
+    rows: Option<Vec<Value>>,
+    at: usize,
+}
+
+/// What the screen shows of a voice message.
+#[derive(Default)]
+struct VoiceUi {
+    /// "listening", "transcribing", "error" or ""
+    state: String,
+    /// The service's id for it, once it has one
+    id: String,
+    error: String,
+    until: Option<Instant>,
+}
+
+/// What can talk to the screen besides touch: a keyboard, the one button.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Controls {
+    pub keyboard: bool,
+    pub button: bool,
+}
 pub struct App {
     pub model: Model,
     ui: slint::Weak<AppWindow>,
@@ -112,6 +148,20 @@ pub struct App {
     avatar: Option<Image>,
     avatar_for: String,
     lights_key: String,
+    keys: Keys,
+    voice: Option<Recording>,
+    voice_start: Option<String>,
+    voice_ui: VoiceUi,
+    waiting: HashMap<String, Pending>,
+    chats: Option<ChatsList>,
+    notice: Option<(String, bool, Instant)>,
+    controls: Controls,
+    told_size: (i32, i32),
+    /// The `button` setting's key, for the evdev reader.
+    pub button_code: Arc<AtomicU32>,
+    /// Where ALSA lists the sound cards (`/proc/asound`).
+    pub asound: std::path::PathBuf,
+    backlight_failed: bool,
 }
 
 pub struct PictureRequest {
@@ -217,6 +267,18 @@ impl App {
             avatar: None,
             avatar_for: String::new(),
             lights_key: String::new(),
+            keys: Keys::default(),
+            voice: None,
+            voice_start: None,
+            voice_ui: VoiceUi::default(),
+            waiting: HashMap::new(),
+            chats: None,
+            notice: None,
+            controls: Controls::default(),
+            told_size: (0, 0),
+            button_code: Arc::new(AtomicU32::new(0)),
+            asound: std::path::PathBuf::from("/proc/asound"),
+            backlight_failed: false,
         }));
         app.borrow_mut().me = Rc::downgrade(&app);
         App::wire(&app, ui);
@@ -227,7 +289,19 @@ impl App {
             a.refresh_header();
             a.refresh_clock();
             a.draw_lights(true);
+            a.refresh_hints();
+            // The backlight on, whatever an earlier run left it at.
+            if let Some(bl) = &a.backlight {
+                if let Err(e) = bl.writable().and_then(|_| bl.set(1.0)) {
+                    link::log::info(&format!(
+                        "backlight {}: {e}; sleep will draw black instead (screen/device/README.md)",
+                        bl.name()
+                    ));
+                    a.backlight_failed = true;
+                }
+            }
         }
+        ui.invoke_refocus();
         // The clock, sleep and lock: once a second.
         let weak = Rc::downgrade(&app);
         let ticker = Timer::default();
@@ -279,15 +353,7 @@ impl App {
         let a = Rc::downgrade(app);
         ui.on_move_focus(move |delta| {
             if let Some(app) = a.upgrade() {
-                let mut app = app.borrow_mut();
-                if let Some(ctx) = app.context().filter(|c| matches!(c, Context::Prompt { .. })) {
-                    let Context::Prompt { answers, .. } = ctx else { return };
-                    if answers > 0 {
-                        let next = (app.button.focus() as i32 + delta).rem_euclid(answers as i32) as usize;
-                        app.button.set_focus(ctx, next);
-                        app.refresh_prompt();
-                    }
-                }
+                app.borrow_mut().move_focus(delta);
             }
         });
         let a = Rc::downgrade(app);
@@ -313,9 +379,25 @@ impl App {
             }
         });
         let a = Rc::downgrade(app);
-        ui.on_button(move |down| {
+        ui.on_key(move |text, ctrl, shift, alt, repeat, down| {
+            let Some(app) = a.upgrade() else { return false };
+            let Ok(mut app) = app.try_borrow_mut() else { return false };
+            app.key(text.as_str(), Mods { ctrl, shift, alt }, repeat, down)
+        });
+        let a = Rc::downgrade(app);
+        ui.on_pick_chat(move |i| {
             if let Some(app) = a.upgrade() {
-                App::button_event(&app, down);
+                let mut app = app.borrow_mut();
+                if let Some(c) = app.chats.as_mut() {
+                    c.at = i.max(0) as usize;
+                }
+                app.chats_pick();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_close_chats(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().chats_close();
             }
         });
         let a = Rc::downgrade(app);
@@ -348,9 +430,9 @@ impl App {
         let changed = match incoming {
             link::Incoming::Event(v) => {
                 if v.get("type").and_then(Value::as_str) == Some("result") {
-                    if v.get("ok") == Some(&Value::Bool(false)) {
-                        link::log::info(&format!("refused: {}", v.get("error").and_then(Value::as_str).unwrap_or("")));
-                    }
+                    a.result(&v);
+                    drop(a);
+                    App::ensure_effects(app);
                     return;
                 }
                 let kind = v.get("type").and_then(Value::as_str).unwrap_or("").to_string();
@@ -358,6 +440,8 @@ impl App {
                 if kind == "hello" {
                     let view = if a.locked { "lock" } else { "chat" };
                     a.ops.fire("screen", json!({ "view": view }));
+                    a.told_size = (0, 0);
+                    a.tell_size();
                 }
                 if c.attention {
                     let (now, minute) = (a.now(), a.minute());
@@ -371,7 +455,21 @@ impl App {
                 }
                 c
             }
-            link::Incoming::Closed => a.model.disconnected(),
+            link::Incoming::Closed => {
+                // Whatever was waiting for an answer will not get one.
+                a.waiting.clear();
+                if let Some(r) = a.voice.take() {
+                    r.cancel();
+                }
+                a.voice_start = None;
+                if a.voice_ui.state != "error" {
+                    a.voice_ui = VoiceUi::default();
+                }
+                if a.chats.is_some() {
+                    a.chats_close();
+                }
+                a.model.disconnected()
+            }
         };
         a.changed(changed);
         drop(a);
@@ -399,6 +497,22 @@ impl App {
         }
         if c.widgets {
             self.refresh_widgets();
+        }
+        if c.settings {
+            let code = crate::evdev::button_code(&self.model.setting_str("button", "")).unwrap_or(0);
+            self.button_code.store(code as u32, Ordering::Relaxed);
+            self.tell_size();
+        }
+        if c.voice {
+            self.voice_event();
+        }
+        if c.notice {
+            if let Some((text, warn, ttl)) = self.model.notice.take() {
+                self.say(&text, warn, ttl);
+            }
+        }
+        if c.messages || c.header || c.voice || c.settings || c.turn {
+            self.refresh_hints();
         }
     }
 
@@ -453,6 +567,7 @@ impl App {
         motion.set_local(if light { 0.0 } else { 1.0 });
         motion.set_screen(if light { 0.0 } else { 1.0 });
         motion.set_tick(if light { 66 } else { 16 });
+        self.tell_size();
     }
 
     fn dark(&self) -> bool {
@@ -627,7 +742,10 @@ impl App {
                     true,
                 ),
                 "setup" | "signin" => ("Set this desk up first: lantern setup, over SSH".into(), true),
-                _ => (String::new(), false),
+                _ => match &self.notice {
+                    Some((text, warn, until)) if Instant::now() < *until => (text.clone(), *warn),
+                    _ => (String::new(), false),
+                },
             }
         };
         ui.set_link_text(text.into());
@@ -1060,8 +1178,17 @@ impl App {
 
     fn second(&mut self) {
         self.refresh_clock();
+        let now = Instant::now();
+        if self.notice.as_ref().is_some_and(|(_, _, until)| now >= *until) {
+            self.notice = None;
+            self.refresh_header();
+        }
+        if self.voice_ui.until.is_some_and(|until| now >= until) {
+            self.voice_ui = VoiceUi::default();
+            self.refresh_voice();
+        }
         let s = self.sleep_settings();
-        let busy = self.model.turn.is_some() || self.model.prompt.is_some();
+        let busy = self.model.turn.is_some() || self.model.prompt.is_some() || self.voice_busy();
         let (now, minute) = (self.now(), self.minute());
         let out = self.sleep.tick(now, minute, busy, &s);
         if out.lock && !busy && self.model.connected {
@@ -1079,65 +1206,106 @@ impl App {
             Screen::Dim => 1,
             Screen::Off => 2,
         };
-        if ui.get_sleep_level() == screen {
+        let was = ui.get_sleep_level();
+        if was == screen {
             return;
         }
         ui.set_sleep_level(screen);
-        match &self.backlight {
-            Some(bl) => {
-                if let Err(e) = bl.set(level) {
-                    link::log::info(&format!("backlight {}: {e}", bl.name()));
-                }
-                ui.set_shade(0.0);
-                crate::platform::set_drawing(self.sleep.drawing());
-            }
-            None if self.sleep.screen != Screen::Dim && crate::platform::blank(self.sleep.screen == Screen::Off) => {
-                // The framebuffer switched the panel off itself.
-                ui.set_shade(0.0);
-                crate::platform::set_drawing(self.sleep.drawing());
-            }
-            None => {
-                // No backlight to switch: draw black (or a dim veil), then stop drawing.
-                ui.set_shade(match self.sleep.screen {
-                    Screen::On => 0.0,
-                    Screen::Dim => 0.55,
-                    Screen::Off => 1.0,
-                });
-                if self.sleep.drawing() {
-                    crate::platform::set_drawing(true);
+        if let Some(bl) = self.backlight.as_ref().filter(|_| !self.backlight_failed) {
+            // Dimmed: the backlight's own levels, or (fbtft's has none) a veil with it on.
+            ui.set_shade(if self.sleep.screen == Screen::Dim && !bl.dims() { 0.55 } else { 0.0 });
+            let result = if self.sleep.screen == Screen::Off {
+                crate::platform::set_drawing(false);
+                bl.set(0.0)
+            } else {
+                crate::platform::set_drawing(true);
+                if was == 2 {
+                    // Back from off: light it once the first frame is on the panel, not before.
+                    let me = self.me.clone();
+                    Timer::single_shot(Duration::from_millis(150), move || {
+                        if let Some(app) = me.upgrade() {
+                            let a = app.borrow();
+                            if let (Some(bl), false) = (&a.backlight, a.sleep.screen == Screen::Off) {
+                                let _ = bl.set(a.sleep.level(&a.sleep_settings()));
+                            }
+                        }
+                    });
+                    Ok(())
                 } else {
-                    Timer::single_shot(Duration::from_millis(250), || crate::platform::set_drawing(false));
+                    bl.set(level)
+                }
+            };
+            match result {
+                Ok(()) => return,
+                Err(e) => {
+                    link::log::info(&format!("backlight {}: {e}; drawing black instead", bl.name()));
+                    self.backlight_failed = true;
+                    ui.set_sleep_level(was);
+                    return self.apply_sleep();
                 }
             }
+        }
+        if self.sleep.screen != Screen::Dim && crate::platform::blank(self.sleep.screen == Screen::Off) {
+            // The framebuffer switched the panel off itself.
+            ui.set_shade(0.0);
+            crate::platform::set_drawing(self.sleep.drawing());
+            return;
+        }
+        // No backlight to switch: draw black (or a dim veil), then stop drawing.
+        ui.set_shade(match self.sleep.screen {
+            Screen::On => 0.0,
+            Screen::Dim => 0.55,
+            Screen::Off => 1.0,
+        });
+        if self.sleep.drawing() {
+            crate::platform::set_drawing(true);
+        } else {
+            Timer::single_shot(Duration::from_millis(250), || crate::platform::set_drawing(false));
         }
     }
 
     // -- the one button ---------------------------------------------------------------------------
 
     pub fn button_event(app: &Rc<RefCell<App>>, down: bool) {
-        let mut a = app.borrow_mut();
-        let now = a.now();
-        let Some(ctx) = a.context() else { return };
+        app.borrow_mut().button(down);
+    }
+
+    fn button(&mut self, down: bool) {
+        let now = self.now();
+        let Some(ctx) = self.context() else { return };
         let actions = if down {
-            a.button_down = true;
-            let waking = a.input().swallow;
-            a.button.press(now, ctx, waking)
+            self.button_down = true;
+            let waking = self.input().swallow;
+            if !waking && matches!(ctx, Context::Chat | Context::Lock) {
+                // Recording starts as the button goes down, so the first word is not clipped; a
+                // tap throws it away.
+                self.voice_begin();
+            }
+            self.button.press(now, ctx, waking)
         } else {
-            a.button_down = false;
-            a.button.release(now, ctx)
+            self.button_down = false;
+            self.button.release(now, ctx)
         };
-        a.button_actions(actions);
-        drop(a);
-        App::ensure_effects(app);
+        self.button_actions(actions);
+        self.kick();
     }
 
     fn button_actions(&mut self, actions: Vec<button::Action>) {
         for action in actions {
             match action {
-                button::Action::Ok => {}
-                button::Action::Unlock => self.set_locked(false),
-                button::Action::TalkStart => link::log::info("push to talk: voice is not in the prototype yet"),
-                button::Action::TalkEnd => {}
+                button::Action::Ok => {
+                    self.voice_drop();
+                    // On a fresh chat, a tap of the button goes back to the earlier one.
+                    if self.model.going_back().is_some() && !self.controls.keyboard {
+                        self.earlier();
+                    }
+                }
+                button::Action::Unlock => {
+                    self.voice_drop();
+                    self.set_locked(false);
+                }
+                button::Action::TalkStart => self.voice_hold(),
+                button::Action::TalkEnd => self.voice_release(),
                 button::Action::Focus(_) => self.refresh_prompt(),
                 button::Action::Fill(f) => {
                     self.prompt_hold = f;
@@ -1162,13 +1330,17 @@ impl App {
     // -- effects: the light, the pacer and a held button, at the panel's rate ----------------------
 
     pub fn ensure_effects(app: &Rc<RefCell<App>>) {
-        let a = app.borrow();
-        if a.effects.running() || !a.effects_needed() {
+        app.borrow_mut().kick();
+    }
+
+    /// Starts the effects timer if something needs it.
+    fn kick(&mut self) {
+        if self.effects.running() || !self.effects_needed() {
             return;
         }
-        let interval = Duration::from_millis(if a.display.light_motion() { 83 } else { 33 });
-        let weak = Rc::downgrade(app);
-        a.effects.start(TimerMode::Repeated, interval, move || {
+        let interval = Duration::from_millis(if self.display.light_motion() { 83 } else { 33 });
+        let weak = self.me.clone();
+        self.effects.start(TimerMode::Repeated, interval, move || {
             if let Some(app) = weak.upgrade() {
                 let keep = app.borrow_mut().effects_step();
                 if !keep {
@@ -1176,15 +1348,18 @@ impl App {
                 }
             }
         });
-        drop(a);
-        app.borrow_mut().effects_last = Instant::now();
+        self.effects_last = Instant::now();
     }
 
     fn effects_needed(&self) -> bool {
         let target = self.mood_index();
         let w = [self.mix.idle, self.mix.working, self.mix.waiting, self.mix.away];
         let fading = w[target] < 1.0 || w.iter().enumerate().any(|(i, v)| i != target && *v > 0.0);
-        fading || self.model.mood() == Mood::Working || !self.pacer.done() || self.button_down
+        fading
+            || self.model.mood() == Mood::Working
+            || !self.pacer.done()
+            || self.button_down
+            || self.voice_ui.state == "listening"
     }
 
     fn mood_index(&self) -> usize {
@@ -1222,6 +1397,12 @@ impl App {
                 self.button_actions(actions);
             }
         }
+        if self.voice.is_some() {
+            self.voice_poll();
+        }
+        if self.voice_ui.state == "listening" {
+            self.refresh_voice();
+        }
         self.effects_needed()
     }
 
@@ -1233,6 +1414,509 @@ impl App {
     pub fn cache_bytes(&self) -> usize {
         self.cache.used()
     }
+
+    // -- keys -------------------------------------------------------------------------------------
+
+    fn key_screen(&self) -> keys::Screen {
+        let prompt = self.model.prompt.as_ref();
+        let free_text = prompt.is_some_and(|p| p.free_text && p.choices.is_empty());
+        keys::Screen {
+            asleep: self.sleep.screen != Screen::On,
+            locked: self.locked,
+            prompt: prompt.filter(|_| !free_text).map(|p| key_of(&p.id)),
+            free_text,
+            armed: self.armed(),
+            chats: self.chats.as_ref().map(|c| c.rows.as_ref().map_or(0, Vec::len)),
+            voice: self.voice_busy(),
+            draft_empty: self.ui().get_draft().is_empty(),
+            can_type: self.model.connected && self.model.state == "ready",
+            working: self.model.turn.is_some(),
+            fresh: self.model.going_back().is_some(),
+        }
+    }
+
+    /// A key from the window (a keyboard through evdev on the desk). True if it was taken.
+    pub fn key(&mut self, text: &str, mods: Mods, repeat: bool, down: bool) -> bool {
+        let key = Key::from_text(text);
+        let screen = self.key_screen();
+        let (acts, taken) =
+            if down { self.keys.press(key, mods, repeat, &screen) } else { self.keys.release(key, &screen) };
+        if down && key != Key::Modifier {
+            self.activity();
+        }
+        for act in acts {
+            self.act(act);
+        }
+        self.kick();
+        taken
+    }
+
+    fn act(&mut self, act: Act) {
+        match act {
+            Act::Pass => {}
+            Act::Wake => {
+                self.input();
+            }
+            Act::Unlock => {
+                self.input();
+                self.set_locked(false);
+            }
+            Act::Stop => {
+                self.ops.fire("stop", json!({}));
+            }
+            Act::Clear => self.ui().set_draft("".into()),
+            Act::Focus(delta) => self.move_focus(delta),
+            Act::FocusTo(i) => self.focus_to(i),
+            Act::Answer(id) => {
+                let p = self.model.prompt.as_ref().filter(|p| key_of(&p.id) == id);
+                if let Some(choice) = p.and_then(|p| p.answers().get(self.button.focus()).map(|c| c.id.clone())) {
+                    self.answer(&choice);
+                }
+            }
+            Act::Deny(id) => {
+                if self.model.prompt.as_ref().is_some_and(|p| key_of(&p.id) == id && p.kind == "approval") {
+                    self.answer("deny");
+                }
+            }
+            Act::ButtonDown => self.button(true),
+            Act::ButtonUp => self.button(false),
+            Act::Chats => self.chats_open(),
+            Act::ChatsMove(d) => {
+                if let Some(c) = self.chats.as_mut() {
+                    let n = c.rows.as_ref().map_or(0, Vec::len);
+                    if n > 0 {
+                        c.at = (c.at as i32 + d).clamp(0, n as i32 - 1) as usize;
+                    }
+                }
+                self.refresh_chats();
+            }
+            Act::ChatsPick => self.chats_pick(),
+            Act::ChatsClose => self.chats_close(),
+            Act::NewChat => {
+                self.op("chat.new", json!({"main": true}), Pending::Say);
+            }
+            Act::Longer => match self.model.newest_reply().map(|m| m.id.clone()) {
+                Some(id) => {
+                    self.op("expand", json!({"message_id": id}), Pending::Say);
+                }
+                None => self.say("There is no answer here to make longer yet.", false, 6.0),
+            },
+            Act::Earlier => self.earlier(),
+            Act::Scroll(pages) => self.ui().invoke_scroll(pages),
+            Act::CancelVoice => self.voice_cancel(),
+        }
+    }
+
+    fn move_focus(&mut self, delta: i32) {
+        if let Some(ctx @ Context::Prompt { answers, .. }) = self.context() {
+            if answers > 0 {
+                let next = (self.button.focus() as i32 + delta).rem_euclid(answers as i32) as usize;
+                self.button.set_focus(ctx, next);
+                self.refresh_prompt();
+            }
+        }
+    }
+
+    fn focus_to(&mut self, i: usize) {
+        if let Some(ctx @ Context::Prompt { answers, .. }) = self.context() {
+            if answers > 0 {
+                self.button.set_focus(ctx, i.min(answers - 1));
+                self.refresh_prompt();
+            }
+        }
+    }
+
+    /// What can talk to the screen, as the evdev reader finds it.
+    pub fn set_controls(&mut self, controls: Controls) {
+        if self.controls != controls {
+            self.controls = controls;
+            self.refresh_hints();
+        }
+    }
+
+    // -- operations and their results ------------------------------------------------------------
+
+    fn op(&mut self, op: &str, fields: Value, pending: Pending) -> String {
+        let req = self.ops.fire(op, fields);
+        self.waiting.insert(req.clone(), pending);
+        req
+    }
+
+    fn result(&mut self, v: &Value) {
+        let req = v.get("req").and_then(Value::as_str).unwrap_or("");
+        let ok = v.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let error = v.get("error").and_then(Value::as_str).unwrap_or("").to_string();
+        match self.waiting.remove(req) {
+            Some(Pending::VoiceStart) => {
+                self.voice_start = None;
+                let id = v.get("id").and_then(Value::as_str).filter(|_| ok);
+                match (self.voice.as_ref(), id) {
+                    (Some(r), Some(id)) => {
+                        self.voice_ui.id = id.to_string();
+                        r.set_id(id);
+                        if let Some(ms) = r.first_audio() {
+                            link::log::info(&format!("voice: microphone open {} ms after the press", ms.as_millis()));
+                        }
+                    }
+                    (None, Some(id)) => {
+                        // Cancelled before the service answered.
+                        self.ops.fire("voice.cancel", json!({ "id": id }));
+                    }
+                    (_, None) => {
+                        if let Some(r) = self.voice.take() {
+                            r.cancel();
+                        }
+                        self.button.cancel();
+                        let why = if error.is_empty() { "Voice messages are not working right now." } else { &error };
+                        self.voice_error(why);
+                    }
+                }
+            }
+            Some(Pending::Chats) => {
+                let Some(c) = self.chats.as_mut() else { return }; // closed while it loaded
+                if !ok {
+                    self.chats_close();
+                    self.say(if error.is_empty() { "The chats could not be listed." } else { &error }, true, 8.0);
+                    return;
+                }
+                let rows: Vec<Value> = v
+                    .get("sessions")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter(|r| r.get("id").and_then(Value::as_str).is_some()).cloned().collect())
+                    .unwrap_or_default();
+                let open = &self.model.view.session_id;
+                c.at = rows.iter().position(|r| r.get("id").and_then(Value::as_str) == Some(open)).unwrap_or(0);
+                c.rows = Some(rows);
+                self.refresh_chats();
+            }
+            Some(Pending::Say) | None => {
+                if !ok && !req.is_empty() && !error.is_empty() {
+                    self.say(&error, true, 8.0);
+                }
+            }
+        }
+    }
+
+    /// A short message in the status line for a while.
+    fn say(&mut self, text: &str, warn: bool, ttl: f64) {
+        if text.is_empty() {
+            return;
+        }
+        self.notice = Some((text.to_string(), warn, Instant::now() + Duration::from_secs_f64(ttl)));
+        self.refresh_header();
+    }
+
+    /// How much of a reply this screen shows at once, so Hermes can fit its short answers to it.
+    fn tell_size(&mut self) {
+        if !self.model.connected {
+            return;
+        }
+        let ui = self.ui();
+        let m = ui.global::<Metrics>();
+        let cols = (self.avail() / (m.get_fs_body() * 0.5)).floor() as i32;
+        let header = if self.display.layout() == "wide" { 0.0 } else { m.get_bar() };
+        let rows = ((self.display.height - header - m.get_hit() - 14.0) / m.get_lh_body()).floor() as i32;
+        let size = (cols.clamp(8, 200), rows.clamp(2, 100));
+        if size != self.told_size {
+            self.told_size = size;
+            self.ops.fire("screen.size", json!({"cols": size.0, "rows": size.1}));
+        }
+    }
+
+    // -- chats --------------------------------------------------------------------------------------
+
+    fn chats_open(&mut self) {
+        let profile = self.model.view.profile.clone();
+        self.chats = Some(ChatsList { rows: None, at: 0 });
+        self.op("sessions.list", json!({"profile": profile, "main": true, "limit": 20}), Pending::Chats);
+        self.refresh_chats();
+    }
+
+    fn chats_pick(&mut self) {
+        let Some(c) = self.chats.take() else { return };
+        let Some(row) = c.rows.as_ref().and_then(|rows| rows.get(c.at)).cloned() else {
+            self.chats = Some(c); // still loading
+            return;
+        };
+        let mut fields = json!({"profile": self.model.view.profile.clone()});
+        if row.get("is_main").and_then(Value::as_bool) != Some(true) {
+            fields["session_id"] = row.get("id").cloned().unwrap_or(Value::Null);
+        }
+        link::log::info("opening an earlier chat from the list");
+        self.op("chat.open", fields, Pending::Say);
+        self.refresh_chats();
+    }
+
+    pub fn chats_close(&mut self) {
+        self.chats = None;
+        self.refresh_chats();
+    }
+
+    fn refresh_chats(&mut self) {
+        let ui = self.ui();
+        ui.set_chats_open(self.chats.is_some());
+        let Some(c) = &self.chats else {
+            ui.set_chats(ModelRc::default());
+            return;
+        };
+        ui.set_chats_loading(c.rows.is_none());
+        let now = chrono::Utc::now().timestamp() as f64;
+        let rows: Vec<ChatRow> = c
+            .rows
+            .iter()
+            .flatten()
+            .map(|r| {
+                let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                let when = r.get("last_active").and_then(Value::as_f64).map(|ts| ago(ts, now)).unwrap_or_default();
+                let preview = [s("preview"), s("title")].into_iter().find(|p| !p.is_empty());
+                ChatRow {
+                    title: if when.is_empty() { "Not used yet".into() } else { capitalise(&when).into() },
+                    preview: preview.unwrap_or_else(|| "Nothing said yet".into()).into(),
+                    current: s("id") == self.model.view.session_id,
+                }
+            })
+            .collect();
+        ui.set_chats(ModelRc::new(VecModel::from(rows)));
+        ui.set_chats_at(c.at as i32);
+    }
+
+    fn earlier(&mut self) {
+        let Some(e) = self.model.going_back() else { return };
+        let fields = json!({"profile": self.model.view.profile.clone(), "session_id": e.session_id.clone()});
+        link::log::info("back to the earlier chat");
+        self.op("chat.open", fields, Pending::Say);
+    }
+
+    /// What the empty chat says, by what can talk to the screen.
+    fn refresh_hints(&mut self) {
+        let ui = self.ui();
+        let talk = self.model.voice_available;
+        let c = self.controls;
+        if let Some(e) = self.model.going_back() {
+            let hint = if c.keyboard {
+                "Type to start it. ← goes back to the earlier chat, and Ctrl+O lists them all."
+            } else if c.button {
+                if talk {
+                    "Tap the button for the earlier chat, or hold it to talk."
+                } else {
+                    "Tap the button for the earlier chat."
+                }
+            } else {
+                "The next message starts it."
+            };
+            let when = e.last_active.map(|ts| ago(ts, chrono::Utc::now().timestamp() as f64)).unwrap_or_default();
+            let preview = if e.preview.is_empty() { e.title.clone() } else { e.preview.clone() };
+            ui.set_empty_title("New chat".into());
+            ui.set_empty_text(hint.into());
+            ui.set_earlier_title(if when.is_empty() {
+                "Earlier chat".into()
+            } else {
+                format!("Earlier chat, {when}").into()
+            });
+            ui.set_earlier_text(preview.into());
+            return;
+        }
+        let hint = match (c.keyboard, c.button, talk) {
+            (true, _, true) => "Type, or hold Space to talk.",
+            (true, _, false) => "Type a message to Hermes.",
+            (false, true, true) => "Hold the button to talk.",
+            _ => "Type, or hold the button to talk.",
+        };
+        ui.set_empty_title(self.model.name().into());
+        ui.set_empty_text(hint.into());
+        ui.set_earlier_title("".into());
+        ui.set_earlier_text("".into());
+    }
+
+    // -- voice messages -------------------------------------------------------------------------------
+
+    fn voice_busy(&self) -> bool {
+        self.voice.is_some() || matches!(self.voice_ui.state.as_str(), "listening" | "transcribing")
+    }
+
+    fn mic(&self) -> Option<String> {
+        voice::find(&self.model.setting_str("mic", ""), &self.asound)
+    }
+
+    /// Why a hold cannot be a voice message now, or None.
+    fn cannot_talk(&self) -> Option<String> {
+        if !self.model.connected || self.model.state != "ready" {
+            return Some("Not connected to Hermes right now.".into());
+        }
+        if !self.model.voice_available {
+            return Some(if self.model.voice_error.is_empty() {
+                "Voice messages are not set up.".into()
+            } else {
+                self.model.voice_error.clone()
+            });
+        }
+        if self.model.turn.is_some() {
+            return Some("Hermes is answering. Wait for it, or stop it first.".into());
+        }
+        if self.mic().is_none() {
+            return Some("No microphone found. Is it plugged in?".into());
+        }
+        None
+    }
+
+    fn voice_begin(&mut self) {
+        if self.voice.is_some() || self.cannot_talk().is_some() {
+            return;
+        }
+        let Some(device) = self.mic() else { return };
+        let changed = || {
+            let _ = slint::invoke_from_event_loop(|| crate::with_app(|app| app.borrow_mut().voice_poll()));
+        };
+        match Recording::start(&device, self.ops.sender(), changed) {
+            Ok(r) => self.voice = Some(r),
+            Err(e) => self.voice_error(&e),
+        }
+    }
+
+    fn voice_hold(&mut self) {
+        if let Some(why) = self.cannot_talk() {
+            self.voice_drop();
+            self.voice_error(&why);
+            return;
+        }
+        let Some(r) = &self.voice else { return };
+        r.hold();
+        self.voice_ui = VoiceUi { state: "listening".into(), ..Default::default() };
+        self.voice_start = Some(self.op("voice.start", json!({}), Pending::VoiceStart));
+        self.refresh_voice();
+    }
+
+    fn voice_release(&mut self) {
+        let Some(r) = &self.voice else { return };
+        if r.phase() == Phase::Holding {
+            r.release();
+            self.voice_ui.state = "transcribing".into();
+            self.refresh_voice();
+        }
+    }
+
+    /// A tap: whatever was recorded never leaves the screen.
+    fn voice_drop(&mut self) {
+        if let Some(r) = self.voice.take() {
+            r.drop_it();
+        }
+    }
+
+    /// Esc: no voice message after all.
+    fn voice_cancel(&mut self) {
+        match self.voice.take() {
+            Some(r) => r.cancel(),
+            None if !self.voice_ui.id.is_empty() => {
+                self.ops.fire("voice.cancel", json!({"id": self.voice_ui.id.clone()}));
+            }
+            None => {}
+        }
+        self.button.cancel();
+        self.voice_start = None;
+        self.voice_ui = VoiceUi::default();
+        self.refresh_voice();
+    }
+
+    fn voice_error(&mut self, text: &str) {
+        self.voice_ui = VoiceUi {
+            state: "error".into(),
+            error: text.to_string(),
+            until: Some(Instant::now() + Duration::from_secs(8)),
+            ..Default::default()
+        };
+        self.refresh_voice();
+    }
+
+    /// The recording failed or finished.
+    pub fn voice_poll(&mut self) {
+        let Some(r) = &self.voice else { return };
+        if let Some(why) = r.take_failure() {
+            if let Some(r) = self.voice.take() {
+                r.cancel();
+            }
+            self.button.cancel();
+            self.voice_error(&why);
+            return;
+        }
+        if r.finished() && matches!(r.phase(), Phase::Sent | Phase::Dropped | Phase::Cancelled) {
+            self.voice = None;
+        }
+    }
+
+    /// Where the service says a voice message is.
+    fn voice_event(&mut self) {
+        let Some((id, state, error)) = self.model.voice.clone() else { return };
+        let ours = !self.voice_ui.state.is_empty() && (self.voice_ui.id.is_empty() || self.voice_ui.id == id);
+        if !ours {
+            return;
+        }
+        match state.as_str() {
+            "transcribing" => self.voice_ui.state = "transcribing".into(),
+            "transcript" | "cancelled" if self.voice_ui.state != "error" => self.voice_ui = VoiceUi::default(),
+            "error" => self.voice_error(if error.is_empty() { "That didn't work. Try again." } else { &error }),
+            _ => {}
+        }
+        self.refresh_voice();
+    }
+
+    fn refresh_voice(&mut self) {
+        let ui = self.ui();
+        let v = &self.voice_ui;
+        let keyboard = self.controls.keyboard;
+        let (title, hint) = match v.state.as_str() {
+            "listening" => {
+                let secs = self.voice.as_ref().map(|r| r.seconds() as u32).unwrap_or(0);
+                (
+                    format!("Listening {}:{:02}", secs / 60, secs % 60),
+                    if keyboard { "Let go to send. Esc to cancel" } else { "Let go to send" },
+                )
+            }
+            "transcribing" => ("Transcribing".to_string(), if keyboard { "Esc to cancel" } else { "" }),
+            "error" => (v.error.clone(), ""),
+            _ => (String::new(), ""),
+        };
+        let level = if v.state == "listening" { self.voice.as_ref().map(|r| r.level()).unwrap_or(0.0) } else { 0.0 };
+        if ui.get_voice_state().as_str() != v.state {
+            ui.set_voice_state(v.state.clone().into());
+        }
+        if ui.get_voice_title().as_str() != title {
+            ui.set_voice_title(title.into());
+        }
+        ui.set_voice_hint(hint.into());
+        // Small steps only, so the dot redraws a few times a second at most on an SPI panel.
+        if (ui.get_voice_level() - level).abs() > 0.06 {
+            ui.set_voice_level(level);
+        }
+    }
+}
+
+/// How long ago, in words: "5 minutes ago", "4 hours ago", "yesterday", "3 days ago".
+pub fn ago(ts: f64, now: f64) -> String {
+    if ts <= 0.0 {
+        return String::new();
+    }
+    let s = (now - ts).max(0.0);
+    if s < 90.0 {
+        "just now".into()
+    } else if s < 3600.0 {
+        format!("{} minutes ago", (s / 60.0).round())
+    } else if s < 1.5 * 3600.0 {
+        "an hour ago".into()
+    } else if s < 86400.0 {
+        format!("{} hours ago", (s / 3600.0).round())
+    } else {
+        let days = (s / 86400.0).round();
+        if days <= 1.0 {
+            "yesterday".into()
+        } else {
+            format!("{days} days ago")
+        }
+    }
+}
+
+fn capitalise(text: &str) -> String {
+    let mut c = text.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 /// Changes a model to `new`, touching only rows that differ.

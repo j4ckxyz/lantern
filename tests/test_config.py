@@ -42,12 +42,17 @@ def test_typed_values_are_read_and_refusals_say_why():
     assert config.parse_setting("display_rotate", "270") == 270
     assert config.parse_setting("button", "F13") == "f13"
     assert config.parse_setting("theme", '"light"') == "light"  # TOML's own form works too
+    assert config.parse_setting("off_during_quiet", "yes") is True
+    assert config.parse_setting("display_backlight", "fb_ili9341") == "fb_ili9341"
+    assert config.parse_setting("display_backlight", "none") == "none"
     for key, text, says in [("theme", "purple", '"dark", "light" or "auto"'), ("sounds", "maybe", "true or false"),
                             ("brightness", "3", "from 0.05 to 1"), ("dim_after_s", "-1", "seconds"),
                             ("quiet_start", "7am", "HH:MM"), ("mic", "hw:0; rm -rf /", "ALSA"),
                             ("touch_calibration", "1,2,3", "six numbers"), ("nope", "1", "no setting called nope"),
                             ("display_rotate", "45", "0, 90, 180 or 270"), ("button", "a", "never types"),
-                            ("stt_model", "a b", "OpenRouter model"), ("stt_providers", "groq;x", "providers")]:
+                            ("stt_model", "a b", "OpenRouter model"), ("stt_providers", "groq;x", "providers"),
+                            ("display_backlight", "/sys/class/backlight/../../etc", "/sys/class/backlight"),
+                            ("display_backlight", "a b", "/sys/class/backlight")]:
         with pytest.raises(ValueError, match=says):
             config.parse_setting(key, text)
 
@@ -56,8 +61,9 @@ def test_the_screen_is_still_forgiving_and_cannot_reach_the_file_only_settings()
     """What a screen sends is cleaned, never refused: a slider past its end is brought within it. The
     speech-to-text and panel settings are not the screens' to change."""
     cleaned = config.clean_settings({"brightness": 7, "theme": "purple", "bogus": 1, "dim_after_s": 300.0,
-                                     "stt_model": "someone/else", "display_keys": "off"})
-    assert cleaned == {"brightness": 1.0, "dim_after_s": 300}
+                                     "stt_model": "someone/else", "display_keys": "off",
+                                     "display_backlight": "none", "off_during_quiet": True})
+    assert cleaned == {"brightness": 1.0, "dim_after_s": 300, "off_during_quiet": True}
 
 
 # -- the file ---------------------------------------------------------------------------------------

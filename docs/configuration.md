@@ -345,6 +345,7 @@ Resting, switching off and quiet hours.
 | `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the touch screen shows its lock screen (the clock and widgets). 0: never |
 | `quiet_start` | a time, "HH:MM" | `"23:00"` | When quiet hours begin: the small display goes off at dim_after_s, and a message in a chat it is not showing does not wake it |
 | `quiet_end` | a time, "HH:MM" | `"07:00"` | When quiet hours end. They may run past midnight |
+| `off_during_quiet` | true or false | `false` | Keep the screen off for the whole of quiet hours, even with a question waiting: nothing from Hermes lights it, and a touch, key or press lights it for 30 seconds. Read by the native screen only, so far |
 
 ### `[sound]`
 
@@ -390,6 +391,7 @@ The small display's panel. Read as it starts: sudo systemctl restart lantern-dis
 | `display_touch` (file only) | a device, a device's name, "off", or "" | `""` | The touch panel: a device such as /dev/input/event0, its name, or off. Empty: found by itself |
 | `display_keys` (file only) | "" or "off" | `""` | off: read no keyboards, mice or buttons. Empty: every one plugged in |
 | `display_keymap` (file only) | "", "gb" or "us" | `""` | The keyboard's layout for typing. Empty: the Pi's own, else us |
+| `display_backlight` (file only) | a name in /sys/class/backlight, "none", or "" | `""` | The backlight the native screen switches off as it sleeps: a name in /sys/class/backlight, or none to draw a black screen instead. Empty: the panel's own, found by itself |
 | `display_font` (file only) | the name of a folder in fonts/, or "" | `""` | The small display's lettering: a folder in fonts/ beside this file holding PSF console fonts. Empty: Terminus, built in |
 
 ### `[hermes]`

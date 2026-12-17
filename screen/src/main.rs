@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! lantern-screen: Lantern's screen, native. One program for every panel from the 2.8 inch SPI
 //! display to the Touch Display 2, as a client of the service's local API (docs/local-api.md).
 //! docs/native-ui.md is the design.
@@ -7,7 +8,10 @@ slint::include_modules!();
 mod backlight;
 mod bind;
 mod button;
+mod config;
 mod dither;
+mod evdev;
+mod keys;
 mod light;
 mod link;
 mod markdown;
@@ -16,27 +20,39 @@ mod model;
 mod platform;
 mod shots;
 mod sleep;
+mod voice;
 
-use bind::{App, Clock, Display, PictureRequest};
+use bind::{App, Clock, Controls, Display, PictureRequest};
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
+use std::time::Duration;
 
 const USAGE: &str = "\
 lantern-screen: Lantern's screen
 
   lantern-screen [--window WxH]              a desktop window (development)
-  lantern-screen --fb /dev/fb1               a Linux framebuffer (fbtft)
-  lantern-screen --headless WxH --shots DIR  a tour against the service, as PNGs
+  lantern-screen --fb auto                   the panel's framebuffer (fbtft), keys from /dev/input
+  lantern-screen --headless WxH --shots DIR  a tour against the service, as PNGs (--fb: on the panel)
 
 Options:
   --url URL           the service's start URL (default: the file below)
   --url-file PATH     where the start URL is (default /run/lantern/start-url, or $LANTERN_URL_FILE)
+  --fb DEV|NAME|auto  the framebuffer: a device, a driver's name (fb_ili9341), or auto: settings.toml's
+                      display_fb, else the first fbtft panel, else /dev/fb0
   --scale S           logical pixel size in physical pixels (headless and framebuffer; default 1)
   --depth 16|32       colour depth (headless; a framebuffer says its own)
   --fps N             frames a second at most (default 30 on 16-bit, 60 otherwise)
-  --backlight NAME    a backlight in /sys/class/backlight, a path to one, or none
+  --backlight NAME    a backlight in /sys/class/backlight, a path to one, or none (default:
+                      settings.toml's display_backlight, else the panel's own)
+  --keymap us|gb      the keyboard's layout (default: settings.toml's display_keymap, else the Pi's)
+  --no-keys           read no keyboards or buttons from /dev/input
+  --keys-from PATH    also read raw key reports from this file or FIFO, as a keyboard
+  --stats SECONDS     log frame times and memory this often
+  --snapshot PATH     write the screen to this PNG whenever the program gets SIGUSR1
+  --restart-on-update exit when this program's file changes, for systemd to start the new one
+  --watch PATH        exit when this file changes too (the unit's arguments)
   --clock HH:MM       show this time (screenshots)
 ";
 
@@ -50,6 +66,13 @@ struct Args {
     depth: u32,
     fps: Option<u32>,
     backlight: Option<String>,
+    keymap: Option<String>,
+    no_keys: bool,
+    keys_from: Vec<PathBuf>,
+    stats: Option<u64>,
+    snapshot: Option<PathBuf>,
+    restart_on_update: bool,
+    watch: Vec<PathBuf>,
     shots: Option<PathBuf>,
     clock: Option<String>,
 }
@@ -70,6 +93,13 @@ fn args() -> Result<Args, String> {
         depth: 32,
         fps: None,
         backlight: None,
+        keymap: None,
+        no_keys: false,
+        keys_from: Vec::new(),
+        stats: None,
+        snapshot: None,
+        restart_on_update: false,
+        watch: Vec::new(),
         shots: None,
         clock: None,
     };
@@ -86,6 +116,13 @@ fn args() -> Result<Args, String> {
             "--depth" => a.depth = value()?.parse().map_err(|_| "--depth: 16 or 32")?,
             "--fps" => a.fps = Some(value()?.parse().map_err(|_| "--fps: a number")?),
             "--backlight" => a.backlight = Some(value()?),
+            "--keymap" => a.keymap = Some(value()?),
+            "--no-keys" => a.no_keys = true,
+            "--keys-from" => a.keys_from.push(PathBuf::from(value()?)),
+            "--stats" => a.stats = Some(value()?.parse().map_err(|_| "--stats: seconds")?),
+            "--snapshot" => a.snapshot = Some(PathBuf::from(value()?)),
+            "--restart-on-update" => a.restart_on_update = true,
+            "--watch" => a.watch.push(PathBuf::from(value()?)),
             "--shots" => a.shots = Some(PathBuf::from(value()?)),
             "--clock" => a.clock = Some(value()?),
             "-h" | "--help" => {
@@ -98,22 +135,31 @@ fn args() -> Result<Args, String> {
     if a.depth != 16 && a.depth != 32 {
         return Err("--depth: 16 or 32".into());
     }
-    if a.shots.is_some() && a.headless.is_none() {
-        return Err("--shots needs --headless WxH".into());
+    if a.shots.is_some() && a.headless.is_none() && a.fb.is_none() {
+        return Err("--shots needs --headless WxH or --fb".into());
     }
     Ok(a)
 }
 
 thread_local! {
     static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
+    static UI: RefCell<Option<slint::Weak<AppWindow>>> = const { RefCell::new(None) };
 }
 
-fn with_app(f: impl FnOnce(&Rc<RefCell<App>>)) {
+pub(crate) fn with_app(f: impl FnOnce(&Rc<RefCell<App>>)) {
     APP.with(|a| {
         if let Some(app) = a.borrow().as_ref() {
             f(app)
         }
     });
+}
+
+/// A key for the window, as if the window system had sent it (on the UI thread).
+fn dispatch(event: slint::platform::WindowEvent) {
+    let ui = UI.with(|u| u.borrow().as_ref().and_then(|w| w.upgrade()));
+    if let Some(ui) = ui {
+        ui.window().dispatch_event(event);
+    }
 }
 
 fn main() {
@@ -130,6 +176,45 @@ fn main() {
     }
 }
 
+// -- the backlight on the way out ---------------------------------------------------------------
+
+static BACKLIGHT_POWER: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+static SNAPSHOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn on_usr1(_: libc::c_int) {
+    SNAPSHOT.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Stopped (by systemd, or Ctrl+C): the backlight back on before going, so the next screen (the
+/// text display, say) is not left dark. Only async-signal-safe calls in here.
+extern "C" fn on_signal(_: libc::c_int) {
+    if let Some(path) = BACKLIGHT_POWER.get() {
+        // SAFETY: open, write, close and _exit are async-signal-safe; path is a valid C string.
+        unsafe {
+            let fd = libc::open(path.as_ptr(), libc::O_WRONLY);
+            if fd >= 0 {
+                libc::write(fd, b"0".as_ptr().cast(), 1);
+                libc::close(fd);
+            }
+        }
+    }
+    // SAFETY: ends the process at once, as the signal asked.
+    unsafe { libc::_exit(0) }
+}
+
+fn light_on_and_exit(code: i32) -> ! {
+    if let Some(path) = BACKLIGHT_POWER.get() {
+        let _ = std::fs::write(path.to_string_lossy().as_ref(), "0");
+    }
+    std::process::exit(code)
+}
+
+fn modified(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.ino()))
+}
+
 fn run(a: Args) -> Result<(), String> {
     // Where the service is: a fixed URL, or the file the service writes at start (read again on
     // every reconnection, since the token changes when the service restarts).
@@ -139,14 +224,29 @@ fn run(a: Args) -> Result<(), String> {
         Some(url) => link::Endpoint::parse(url),
         None => link::Endpoint::from_file(&file),
     };
+    // The panel's own settings, from settings.toml (no screen can change them).
+    let settings = config::load(&config::path());
 
     // The platform: our own for a framebuffer or screenshots, Slint's window otherwise.
     let mut display = Display { width: 640.0, height: 360.0, scale: 1.0, depth16: false, fps: 60 };
     let mut light_backlight = None;
-    if let Some(path) = &a.fb {
-        let fb = platform::Fbdev::open(path)?;
+    if let Some(wanted) = &a.fb {
+        let wanted = if wanted == "auto" { config::string(&settings, "display_fb") } else { wanted.clone() };
+        let path = platform::find_fb(&wanted, Path::new("/sys/class/graphics"))
+            .ok_or_else(|| format!("no framebuffer {wanted:?} (is the panel's dtoverlay line in config.txt?)"))?;
+        let fb = platform::Fbdev::open(&path)?;
+        let driver = std::fs::read_to_string(format!("/sys/class/graphics/{}/name", path.trim_start_matches("/dev/")))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         let depth16 = fb.depth16();
         let fps = a.fps.unwrap_or(if depth16 { 30 } else { 60 });
+        link::log::info(&format!(
+            "drawing on {path} ({driver}, {}x{}, {} bits)",
+            fb.width,
+            fb.height,
+            if depth16 { 16 } else { 32 }
+        ));
         display = Display {
             width: fb.width as f32 / a.scale,
             height: fb.height as f32 / a.scale,
@@ -157,8 +257,19 @@ fn run(a: Args) -> Result<(), String> {
         let (w, h) = (fb.width, fb.height);
         let p = platform::DeskPlatform::new(w, h, a.scale, depth16, fps, platform::Sink::Fbdev(fb));
         slint::platform::set_platform(Box::new(p)).map_err(|e| e.to_string())?;
-        if a.backlight.as_deref() != Some("none") {
-            light_backlight = backlight::Backlight::find(a.backlight.as_deref());
+        let named = a.backlight.clone().unwrap_or_else(|| config::string(&settings, "display_backlight"));
+        if named != "none" && named != "off" {
+            light_backlight =
+                backlight::Backlight::find(Some(named.as_str()), &driver, Path::new("/sys/class/backlight"));
+            match &light_backlight {
+                Some(bl) => {
+                    link::log::info(&format!("backlight: {}", bl.name()));
+                    if let Ok(c) = std::ffi::CString::new(bl.power_path().to_string_lossy().as_bytes()) {
+                        let _ = BACKLIGHT_POWER.set(c);
+                    }
+                }
+                None => link::log::info("no backlight to switch: sleep draws black"),
+            }
         }
     } else if let Some((w, h)) = a.headless {
         let depth16 = a.depth == 16;
@@ -169,13 +280,22 @@ fn run(a: Args) -> Result<(), String> {
     } else if cfg!(not(feature = "window")) {
         return Err("built without a desktop window: use --fb or --headless".into());
     }
+    // SAFETY: installing a handler that only makes async-signal-safe calls.
+    unsafe {
+        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+    }
 
     let ui = AppWindow::new().map_err(|e| e.to_string())?;
+    UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
     if a.fb.is_none() && a.headless.is_none() {
         let (w, h) = a.window.unwrap_or((640, 360));
         ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
         display =
             Display { width: w as f32, height: h as f32, scale: ui.window().scale_factor(), depth16: false, fps: 60 };
+    } else {
+        // No window system to say so: this window is the active one, so the message box takes keys.
+        ui.window().dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
     }
 
     let clock = match &a.clock {
@@ -195,12 +315,62 @@ fn run(a: Args) -> Result<(), String> {
     #[cfg(feature = "window")]
     if a.fb.is_none() && a.headless.is_none() {
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        app.borrow_mut().set_controls(Controls { keyboard: true, button: false });
         ui.window().on_winit_window_event(|_, event| {
             if matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) | WindowEvent::MouseWheel { .. })
             {
                 with_app(|app| app.borrow_mut().activity());
             }
             EventResult::Propagate
+        });
+    }
+
+    // A picture of the screen on request (SIGUSR1), for trying it out over SSH.
+    let snapshot_timer = slint::Timer::default();
+    if let Some(path) = a.snapshot.clone() {
+        // SAFETY: the handler only stores to an atomic.
+        unsafe {
+            libc::signal(libc::SIGUSR1, on_usr1 as *const () as libc::sighandler_t);
+        }
+        snapshot_timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), move || {
+            if SNAPSHOT.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                let written = platform::with_frame(|f| f.write_png(&path.to_string_lossy()));
+                if let Some(Err(e)) = written {
+                    link::log::info(&format!("snapshot: {e}"));
+                }
+            }
+        });
+    }
+
+    // Keyboards and buttons on the desk, through evdev (and keys from a file, anywhere).
+    if (a.fb.is_some() && !a.no_keys) || !a.keys_from.is_empty() {
+        let keymap = a.keymap.clone().unwrap_or_else(|| config::string(&settings, "display_keymap"));
+        let layout = evdev::layout_name(&keymap, Path::new("/etc/default/keyboard"));
+        let devices = a.fb.is_some() && !a.no_keys && config::string(&settings, "display_keys") != "off";
+        link::log::info(&format!("keys: typing as {layout}"));
+        let cfg =
+            evdev::Config { layout, button: app.borrow().button_code.clone(), extra: a.keys_from.clone(), devices };
+        evdev::spawn(cfg, |event| {
+            let _ = slint::invoke_from_event_loop(move || {
+                use slint::platform::WindowEvent;
+                match event {
+                    evdev::Event::Key(evdev::Out::Press(text)) => {
+                        dispatch(WindowEvent::KeyPressed { text: text.into() })
+                    }
+                    evdev::Event::Key(evdev::Out::Repeat(text)) => {
+                        dispatch(WindowEvent::KeyPressRepeated { text: text.into() })
+                    }
+                    evdev::Event::Key(evdev::Out::Release(text)) => {
+                        dispatch(WindowEvent::KeyReleased { text: text.into() })
+                    }
+                    evdev::Event::Devices(kinds) => with_app(|app| {
+                        app.borrow_mut().set_controls(Controls {
+                            keyboard: kinds.contains(&evdev::Kind::Keyboard),
+                            button: kinds.contains(&evdev::Kind::Button),
+                        })
+                    }),
+                }
+            });
         });
     }
 
@@ -217,10 +387,57 @@ fn run(a: Args) -> Result<(), String> {
         let _ = slint::invoke_from_event_loop(move || with_app(|app| app.borrow_mut().picture(url, width, result)));
     });
 
+    // Frame times and memory, now and then, for the journal.
+    let stats_timer = slint::Timer::default();
+    if let Some(every) = a.stats.filter(|s| *s > 0) {
+        let mut last = platform::Stats::default();
+        stats_timer.start(slint::TimerMode::Repeated, Duration::from_secs(every), move || {
+            let (rss, hwm) = shots::memory_kb();
+            if let Some(s) = platform::with_frame(|f| f.stats) {
+                let frames = s.frames - last.frames;
+                let mean = |total: f64, n: u64| if n > 0 { total * 1000.0 / n as f64 } else { 0.0 };
+                link::log::info(&format!(
+                    "stats: {frames} frames, {:.2} ms to draw on average ({:.2} ms at worst so far), {:.2} ms to copy \
+                     ({:.2} ms at worst); memory {:.1} MB, at most {:.1} MB",
+                    mean(s.render_s - last.render_s, frames),
+                    s.max_render_s * 1000.0,
+                    mean(s.present_s - last.present_s, frames),
+                    s.max_present_s * 1000.0,
+                    rss as f64 / 1024.0,
+                    hwm as f64 / 1024.0,
+                ));
+                last = s;
+            }
+        });
+    }
+
+    // A new build copied over this one (or the unit's arguments changed): exit, and systemd starts
+    // the new one.
+    let watch_timer = slint::Timer::default();
+    let mut watched: Vec<PathBuf> = a.watch.clone();
+    if a.restart_on_update {
+        if let Ok(me) = std::env::current_exe() {
+            watched.push(me);
+        }
+    }
+    if !watched.is_empty() {
+        let before: Vec<_> = watched.iter().map(|p| modified(p)).collect();
+        watch_timer.start(slint::TimerMode::Repeated, Duration::from_secs(2), move || {
+            for (path, was) in watched.iter().zip(&before) {
+                let now = modified(path);
+                if now.is_some() && now != *was {
+                    link::log::info(&format!("{} changed: restarting", path.display()));
+                    light_on_and_exit(0);
+                }
+            }
+        });
+    }
+
     let tour = a.shots.as_ref().map(|out| {
         let _ = std::fs::create_dir_all(out);
         let prefix = match a.headless {
             Some((w, h)) => format!("{w}x{h}"),
+            None if a.fb.is_some() => "panel".into(),
             None => "window".into(),
         };
         shots::Tour::start(app.clone(), out.clone(), prefix)
@@ -241,12 +458,14 @@ fn run(a: Args) -> Result<(), String> {
         let report = shots::report(&app.borrow());
         println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
         if let Some(out) = &a.shots {
-            if let Some((w, h)) = a.headless {
-                let _ = std::fs::write(
-                    out.join(format!("{w}x{h}-numbers.json")),
-                    serde_json::to_string_pretty(&report).unwrap_or_default(),
-                );
-            }
+            let name = match a.headless {
+                Some((w, h)) => format!("{w}x{h}"),
+                None => "panel".into(),
+            };
+            let _ = std::fs::write(
+                out.join(format!("{name}-numbers.json")),
+                serde_json::to_string_pretty(&report).unwrap_or_default(),
+            );
         }
         if let Some(e) = tour.failed() {
             return Err(format!("the tour stopped: {e}"));

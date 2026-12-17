@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Lets the screens switch the panel's backlight for sleep: the video group, which may already draw
+# on the framebuffer, may also write bl_power and brightness (the kernel leaves them to root).
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys%p/bl_power /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/bl_power /sys%p/brightness"

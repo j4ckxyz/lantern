@@ -170,7 +170,7 @@ const SESSIONS = {
 
 const SETTINGS = {
   text_size: 'comfortable', theme: 'dark', sounds: false, sound_volume: 0.4, speech_volume: 0.8, read_aloud: false,
-  brightness: 0.8, dim_after_s: 120, off_after_s: 600, quiet_start: '23:00', quiet_end: '07:00', touch_keyboard: 'auto',
+  brightness: 0.8, dim_after_s: 120, off_after_s: 600, quiet_start: '23:00', quiet_end: '07:00', off_during_quiet: false, touch_keyboard: 'auto',
   default_profile: 'default',
   conversations: false,
   accent: 'amber', font: '', mic: '', touch_calibration: null,

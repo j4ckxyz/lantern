@@ -19,8 +19,10 @@ cargo run --release -- --url 'ws://127.0.0.1:8765/ws?t=dev' --window 640x360    
 ```
 
 F8 stands in for the one button: tap to move between Deny and Allow once on an approval, hold
-to answer the one in focus. `--help` lists the options, among them `--fb /dev/fb1` for a Linux
-framebuffer and `--headless WxH` for drawing in memory.
+to answer the one in focus. With nothing typed, Space and Enter are the button too, so holding
+Space talks; `docs/native-ui.md` section 8 lists the keys. `--help` lists the options, among
+them `--fb auto` for the panel's framebuffer, `--headless WxH` for drawing in memory, and
+`--keys-from PATH` for keys from a named pipe. `device/README.md` covers a desk.
 
 `make screen-shots` (with `make fake` and `make dev` stopped) runs a scripted conversation at
 320x240 and 240x320 in 16-bit colour and at 1280x720 and 720x1280 at scale 2, and writes the
@@ -48,12 +50,31 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/platform.rs` | Slint's platform: event loop, frame pacing, dirty regions to memory or a framebuffer |
 | `src/light.rs`, `src/dither.rs` | The state light as a picture; ordered dither for 16-bit panels |
 | `src/button.rs`, `src/sleep.rs`, `src/backlight.rs` | The one button's rules; dim, off, lock and waking; the backlight |
+| `src/keys.rs` | What each key does where: typing, the button (Space or Enter with nothing typed), approvals, the chats sheet, shortcuts |
+| `src/evdev.rs` | Keyboards and buttons from `/dev/input`, grabbed, in the gb or us layout; found again when they reconnect |
+| `src/voice.rs` | The microphone: `arecord` while the button is held, sent to the service as `voice.audio` |
+| `src/config.rs` | The few `[display]` settings read from `settings.toml` as it starts |
+| `device/` | Installing it on a desk beside the text display, switching between them, and trying it against the stand-ins (`device/README.md`) |
 | `src/shots.rs`, `shots.sh` | The screenshot tour |
 | `ui/*.slint` | The screens: header and panel, chat, approval, lock screen |
 | `fonts/` | Inter and JetBrains Mono NL (OFL), built in |
 
 ## Licence
 
-This directory is GPL-3.0-only, because Slint is used under its GPLv3 licence (the rest of
-Lantern stays MIT; see docs/native-ui.md, section 1). The fonts keep their own licence, the SIL
-Open Font License, in `fonts/`.
+Copyright (c) 2026 Lantern contributors.
+
+**This directory is GPL-3.0-only**, unlike the rest of Lantern, which is MIT. It is free software:
+you can redistribute it and change it under the terms of the GNU General Public License as
+published by the Free Software Foundation, version 3. It comes with no warranty; see
+[LICENSE](LICENSE), the licence's full text. Each source file says so in its first line
+(`SPDX-License-Identifier: GPL-3.0-only`), and `Cargo.toml` says it too.
+
+Why: the screen is built with [Slint](https://slint.dev), whose free licence for an embedded
+device such as the desk is GPLv3 (`docs/native-ui.md`, section 1). The service, the web screen
+and the small display stay MIT: this program talks to the service over the local API, a socket,
+and nothing outside `screen/` includes or links its code. A `lantern-screen` binary is GPLv3 and
+its source is this directory. To keep a change of toolkit cheap, Slint stays at the edge: the
+`.slint` files and `bind.rs` and `platform.rs`; the model, the link, the key and button rules,
+voice, sleep and the backlight are plain Rust.
+
+The fonts keep their own licence, the SIL Open Font License 1.1, in `fonts/`.

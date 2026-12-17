@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! The one button: a GPIO key, or any key the `button` setting names (F8 on a development
 //! machine). A tap is OK; a hold talks. On an approval a tap moves between Deny and Allow once
 //! (it starts on Deny) and only a whole hold answers, so an accidental tap never answers and a
@@ -111,6 +112,15 @@ impl Button {
         }
     }
 
+    /// The press is over as far as it goes (Esc cancelled the recording it started): letting go
+    /// does nothing.
+    pub fn cancel(&mut self) {
+        if self.down_at.is_some() {
+            self.spent = true;
+            self.talking = false;
+        }
+    }
+
     pub fn release(&mut self, now: f64, ctx: Context) -> Vec<Action> {
         self.sync(ctx);
         let Some(down) = self.down_at.take() else { return Vec::new() };
@@ -218,6 +228,16 @@ mod tests {
         }
         out.extend(b.release(2.0, APPROVAL));
         assert!(answers(&out).is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_hold_ends_with_nothing() {
+        let mut b = Button::default();
+        b.press(0.0, Context::Chat, false);
+        assert_eq!(b.tick(0.5, Context::Chat), vec![Action::TalkStart]);
+        b.cancel();
+        assert!(b.tick(0.9, Context::Chat).is_empty());
+        assert!(b.release(1.0, Context::Chat).is_empty());
     }
 
     #[test]

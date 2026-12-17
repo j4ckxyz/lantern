@@ -532,15 +532,36 @@ service (`lantern run --dev`).
 | Sleep | The tour put the screen off with an approval open (no backlight, so it drew black and stopped drawing), then held the button 1.5 s: the screen woke, nothing was answered, and the card was back on Deny |
 | Memory and frame times | Peak 20.9 MB at 320x240 and 37.3 MB at 1280x720; the worst frame 6.5 ms and 29.6 ms (laptop; docs/native-ui.md section 5) |
 | The desktop window | Ran under Xvfb at 640x360 against the service and drew the chat |
-| The build for the Pi | `cargo zigbuild` for aarch64 with glibc 2.36: 12.4 MB, needing only `libc` and `libm`. Not run on a Pi or under QEMU |
+| The build for the Pi | `cargo zigbuild` for aarch64 with glibc 2.36: 12.4 MB (12.8 MB with keys and voice), needing only `libc` and `libm`. Not run on a Pi or under QEMU |
 | Looked at by eye | Every tour screen at all four sizes, dark and light |
+
+## The native screen with keys and voice, on a development machine (17 December 2026, night)
+
+`screen/` again, on the laptop, headless at 320x240 in RGB565, against the stand-in Hermes and a
+stand-in OpenRouter through the real service. Keys were written into `--keys-from` (a named pipe,
+in the kernel's `input_event` format, through the same decoder as a keyboard, gb layout), and a
+stand-in `arecord` played a tone in bursts. Pictures from `--snapshot`, looked at by eye.
+
+| Check | Result |
+|---|---|
+| `make screen-test` | Clean; 66 tests, now with the key rules, the evdev decoder (US and GB, AltGr, held keys, a keyboard's and a button's capabilities from the desk's own K380 and USB microphone), recording and sending voice (with stand-in `arecord` scripts), the settings file reader, finding the framebuffer and the backlight |
+| Typing, Enter | "What is on today?" typed, sent on Enter, the reply drawn, the box empty again |
+| Hold Space to talk | 2.0 s held with nothing typed: "Listening 0:01, Let go to send. Esc to cancel", then "Transcribing", then the transcript as your message and the reply. The microphone opened 17 ms after the press; the stand-in OpenRouter got 2.00 s at -18 dBFS |
+| Esc while recording | The recording cancelled, nothing sent, the message box back |
+| An approval | The card began on Deny; Right moved to Allow once; Left and Enter answered deny, as the key was let go |
+| Esc | Cleared a typed draft; with nothing typed during a reply, stopped it (the service ended the turn as `cancelled`) |
+| Ctrl+N, then Left | A fresh chat with the earlier one as a card; Left went back to it |
+| Ctrl+O | The earlier chats as a sheet; Down and Esc worked; the stand-in has only one main chat, so opening another was not tried |
+| Ctrl+L | After a short answer, the longer one came |
+| Settings | `off_during_quiet` and `display_backlight` in `settings.toml`, checked, documented and tested (`make test`) |
 
 ## Not run yet
 
-- **The native screen on a Pi or on a panel.** Not run: the framebuffer output (written to map
-  `/dev/fb1` and copy only dirty rows), the backlight in `/sys/class/backlight` and `FBIOBLANK`,
-  touch, keyboards and the GPIO button through evdev (not written yet), voice, frame times and
-  memory on a Pi 4, and the aarch64 binary itself.
+- **The native screen on the Pi.** Not run yet: the desk went offline before the build reached
+  it. So not on the panel: the framebuffer (`/dev/fb0` there, found by its driver's name), the
+  backlight through `bl_power` and the udev rule, the K380 through evdev and its grab, the USB
+  microphone, `screen/device/install.sh` and `lantern-screen-use`, and frame times and memory on
+  a Pi 4. Touch and the GPIO button are not written yet.
 
 - **Hermes looking at the screen with a real Hermes.** Not run: a live Hermes calling
   `look_at_screen`, what its newer MCP client does with the picture, and its vision model reading

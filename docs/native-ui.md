@@ -38,7 +38,7 @@ the MCP server, settings. Security stays in one place.
 11. [Building for the Pi and releasing](#11-building-for-the-pi-and-releasing)
 12. [Moving over, and what goes](#12-moving-over-and-what-goes)
 13. [Testing against a real Hermes](#13-testing-against-a-real-hermes)
-14. [Open questions](#14-open-questions)
+14. [Questions, answered](#14-questions-answered)
 
 ## 1. Choosing the toolkit
 
@@ -88,9 +88,11 @@ the free route for Lantern is GPLv3. In practice:
   to swap the toolkit. The UI is kept behind the model and the platform layer (section 2) so a
   swap would replace `ui/*.slint` and `bind.rs`, not the rest.
 
-This is the first open question (section 14). If GPLv3 for the screen is not acceptable, the
-next choice is iced (MIT) with a dirty-region renderer of our own on tiny-skia, at roughly twice
-the work of everything below.
+**Decided (December 2026): GPLv3 for `screen/`, MIT for the rest.** `screen/LICENSE` is the
+licence's text, each source file starts with `SPDX-License-Identifier: GPL-3.0-only`, and the
+README and NOTICE say which part is which. The Slint layer stays thin (the `.slint` files,
+`bind.rs`, `platform.rs`), so moving to iced (MIT) with a dirty-region renderer of our own on
+tiny-skia, at roughly twice the work of everything below, stays possible.
 
 ## 2. Architecture
 
@@ -173,7 +175,7 @@ the panel.
 |---|---|---|
 | DRM, page flip | Touch Display 2 (`vc4-kms-v3d`) | Two XRGB8888 dumb buffers, flipped at vsync (60 Hz). The dirty region is copied into the back buffer before the flip. The panel is 720x1280 portrait, so the renderer turns the picture (`set_rendering_rotation`), which costs nothing |
 | DRM, damage | SPI panel on `mipi-dbi-spi` | One RGB565 dumb buffer, then `DRM_IOCTL_MODE_DIRTYFB` with the dirty rectangle. Only that rectangle crosses the SPI bus |
-| fbdev | SPI panel on `fbtft` (`/dev/fb1`, what `install.sh --small-display` sets up today) | `mmap`, and only the dirty rows are written. fbtft's deferred I/O sends the rows whose memory changed, full width. (A `write()` to an fbtft device marks the whole panel dirty, so writes are only the fallback) |
+| fbdev | SPI panel on `fbtft` (what `install.sh --small-display` sets up today; `/dev/fb0` on the desk's kernel 6.18, which has no other framebuffer, so the screen finds it by its driver's name) | `mmap`, and only the dirty rows are written. fbtft's deferred I/O sends the rows whose memory changed, full width. (A `write()` to an fbtft device marks the whole panel dirty, so writes are only the fallback) |
 | Window | A development machine | Slint's winit backend, same `.slint` |
 | PNG | Tests, screenshots, `look_at_screen` | The same renderer into memory, written as PNG; 16-bit output is quantised exactly as the panel would show it |
 
@@ -228,7 +230,7 @@ use tools, answers nothing on an approval, holds the button part way, puts the s
 and wakes it with a long press, then shows pictures, a long reply in Markdown, the lock screen
 with widgets and the light theme. On a Pi 4 these frame times would be roughly three to five
 times longer: comfortably inside 33 ms at 320x240, and inside 16 ms at 1280x720 except for
-whole-screen fades, which is open question 5.
+whole-screen fades (question 5: software first, then measure).
 
 ## 6. Pictures
 
@@ -296,8 +298,22 @@ become Slint pointer events, so scrolling and buttons work as they do on a deskt
 
 **Keyboard.** evdev with the gb or us keymap (from `/etc/default/keyboard` or `display_keymap`),
 grabbed so keys never reach the console, as in PR #5. The Logitech K380 is a Bluetooth HID
-device, so it is one more `/dev/input/event*`. Every action has a key, and the shortcuts match the
-web screen's (`?` lists them).
+device, so it is one more `/dev/input/event*`, found again when it reconnects. The keys, as the
+prototype has them (`screen/src/keys.rs`):
+
+| Key | In a chat |
+|---|---|
+| Typing, Enter | Into the message box, which keeps the focus; Enter sends |
+| Space or Enter with nothing typed | The one button: hold to talk, let go to send |
+| Esc | Clears what is typed; with nothing typed, stops Hermes. While recording, cancels |
+| Up, Down, Page Up, Page Down | Scroll the conversation a page |
+| Ctrl+O | Earlier chats: Up and Down move, Enter opens, Esc closes |
+| Ctrl+N | A new chat |
+| Ctrl+L | The longer answer, after a short one |
+| Ctrl+U | Clears what is typed |
+| Left, on a fresh chat with nothing typed | Back to the earlier chat |
+
+Any key wakes a sleeping screen or opens the lock screen and does nothing else.
 
 **One button** (a `gpio-key` on GPIO 26, or the `button` setting's key):
 
@@ -315,12 +331,13 @@ same rule holds for the other inputs:
 - **Touch**: Deny is a tap. **Allow once must be held** for 0.6 s while its fill runs; let go
   early and nothing is sent. Neither button listens for 0.3 s after the card appears or the
   screen wakes (the waking touch does nothing else).
-- **Keyboard**: focus starts on Deny; arrows or Tab move it, Enter answers the one in focus, Esc
-  denies.
+- **Keyboard**: focus starts on Deny; Left and Right choose, Tab and the other arrows move, Enter
+  or Space answers the one in focus as it is let go (only if it went down on this card once it
+  was listening), and Esc denies.
 
 PR #5 made the small display's button **tap = allow once** by default (`button_approval =
 "tap"`). That does not meet the rule above, so the native screen has only the hold behaviour,
-and PR #5's default should become `hold` (open question).
+and the stack's default is `hold` now (PR #14); `tap` stays for the Python display alone.
 
 ## 9. Sleep
 
@@ -345,11 +362,15 @@ screen; the native screen switches the backlight off.
   (`bl_power` 4 for off, 0 for on, and `brightness` scaled to `max_brightness`); fbtft makes one
   when the overlay names a backlight pin, and the Touch Display 2 has its own. Otherwise the
   framebuffer's own `FBIOBLANK`, when the driver supports it. Otherwise the screen draws black
-  (or a dark veil for dim) and stops drawing. The `--backlight` option, and a `display_backlight`
-  key in `[display]` later, choose a device when there are several; `none` turns this off. A udev
-  rule (`SUBSYSTEM=="backlight"`, giving the `video` group write access to `bl_power` and
-  `brightness`) lets the `kiosk` account switch it without root; it belongs in `device/system/`
-  with step 1.
+  (or a dark veil for dim) and stops drawing. The `--backlight` option, and `display_backlight`
+  in `[display]`, choose a device when there are several; `none` turns this off. A udev rule
+  (`SUBSYSTEM=="backlight"`, giving the `video` group write access to `bl_power` and
+  `brightness`) lets the `kiosk` account switch it without root: `screen/device/` installs it
+  for now, and it moves to `device/system/` with step 1.
+- **On the desk's ILI9341** (fbtft, kernel 6.18), as found on the Pi: the overlay's `led_pin`
+  makes `/sys/class/backlight/fb_ili9341`, with `max_brightness` 0, so it is on or off and
+  nothing between; dim is the veil. `bl_power` is root's until the rule above. `FBIOBLANK` fails
+  with `EINVAL`, so the Python display's "off" has only ever drawn black, with the backlight on.
 
 **Waking.** Any touch, key or button press wakes the screen, and **the waking input does
 nothing else**: while the screen is dim or off, a layer over everything takes the first touch,
@@ -363,7 +384,8 @@ scheduled off period, and a new message (`attention`) outside quiet hours.
 
 **A schedule.** Quiet hours already exist (`quiet_start`, `quiet_end`): in them the screen goes
 straight from on to off and messages do not wake it. The native screen adds one setting,
-proposed for `[sleep]` through the config work rather than here (open question 6):
+`off_during_quiet` in `[sleep]` (in `settings.toml`, `hello.settings` and `docs/configuration.md`
+since this PR):
 
 ```toml
 [sleep]
@@ -374,8 +396,8 @@ off_during_quiet = true   # off overnight: nothing from Hermes lights it, and a 
 
 With `off_during_quiet`, the screen stays off for the whole quiet period, even with a prompt
 waiting (the card is there in the morning; Hermes's own approval timeout still applies), and a
-touch, key or press lights it for 30 seconds at a time. Until the service sends the key, the
-screen treats it as false.
+touch, key or press lights it for 30 seconds at a time. An older service that does not send the
+key reads as false. The web screen and the Python display keep quiet hours as before.
 
 ## 10. Looks, colours and settings
 
@@ -395,8 +417,8 @@ So a look file written by hand or by Hermes changes the native screen within the
 seconds it changes the web screen, with nothing new in the config work. What retires:
 `display_font` (PSF fonts are for the character grid) and the named `accent` colours' special
 meaning (a look's accent covers it). What the native screen would add to the schema, through
-the config work rather than here: `motion` (`auto`, `full`, `light`, `off`), `screen_fps`,
-`off_during_quiet` (section 9) and `display_backlight`.
+the config work rather than here: `motion` (`auto`, `full`, `light`, `off`) and `screen_fps`.
+`off_during_quiet` (section 9) and `display_backlight` are in the schema already, from this PR.
 
 ## 11. Building for the Pi and releasing
 
@@ -496,15 +518,18 @@ The job runs only by hand (`workflow_dispatch`) and on `main`, never for pull re
 get no secrets anyway), joins the tailnet with `tailscale/github-action` as an ephemeral node,
 and does what the local target does.
 
-## 14. Open questions
+## 14. Questions, answered
 
-1. **GPLv3 for `screen/`** (section 1). Is that acceptable, or should the screen stay MIT
-   (iced and our own dirty-region renderer, or a Slint commercial licence)?
-2. **The button on approvals.** Native: tap moves, hold answers, starting on Deny. Should PR #5's
-   default `button_approval` become `hold` now, for the Python display too?
-3. **SPI driver.** Stay on fbtft, or move the small display to mipi-dbi-spi once tried?
-4. **The test Hermes.** Is a second Hermes on the VPS acceptable for the live tests?
-5. **The Touch Display 2's GPU.** Software first and measure, as proposed, or start on Slint's
-   GPU renderer there? Whole-screen fades are the frames that would miss 60 a second in software.
-6. **Sleep's schedule.** Add `off_during_quiet` (and `display_backlight`) to `[sleep]` and
-   `[display]` in the config work, as section 9 proposes?
+Jack's answers, December 2026:
+
+1. **GPLv3 for `screen/`**: yes. `screen/` is GPL-3.0-only and the rest of Lantern stays MIT
+   (section 1). The Slint layer stays thin, so a change of toolkit stays possible.
+2. **The button on approvals**: hold, everywhere. The stack's `button_approval` already defaults
+   to `hold` (PR #14). The native screen has only that behaviour; `tap` is not offered there.
+3. **SPI driver**: stay on fbtft for now. mipi-dbi-spi is a separate experiment, later.
+4. **The test Hermes**: yes, a separate, sandboxed Hermes for live tests, never the real one,
+   which has email. Until it exists, the tests on the desk use the stand-ins through
+   `screen/device/try.sh`.
+5. **The Touch Display 2's GPU**: software first, measure on the Pi, then decide.
+6. **Sleep's schedule**: yes. `off_during_quiet` (`[sleep]`) and `display_backlight`
+   (`[display]`, file only) are in the settings now.

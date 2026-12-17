@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Lantern's own Slint platform: the event loop, frame pacing and the framebuffer.
 //!
 //! Slint's software renderer redraws only the dirty part of the window into a buffer kept here
@@ -5,7 +6,7 @@
 //! to the panel. On an SPI panel this is what makes small changes cost small writes.
 //!
 //! Outputs: memory (screenshots, tests, Hermes's `look_at_screen`), and a Linux framebuffer
-//! (`/dev/fb1` from fbtft). DRM (mipi-dbi-spi, the Touch Display 2) is designed in
+//! (fbtft's, found by its driver's name). DRM (mipi-dbi-spi, the Touch Display 2) is designed in
 //! docs/native-ui.md and not written yet.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel};
@@ -70,6 +71,9 @@ pub struct Stats {
     /// Frames that touched no more than a tenth of the screen, and their time
     pub small_frames: u64,
     pub small_render_s: f64,
+    /// Copying frames to the panel's memory, and the longest copy
+    pub present_s: f64,
+    pub max_present_s: f64,
 }
 
 pub struct Frame {
@@ -211,7 +215,11 @@ impl DeskPlatform {
             let (o, s) = (region.bounding_box_origin(), region.bounding_box_size());
             st.last_dirty = (o.x.max(0) as u32, o.y.max(0) as u32, s.width, s.height);
             if let Sink::Fbdev(fb) = &mut frame.sink {
+                let t = Instant::now();
                 fb.present(&frame.pixels, frame.width, &rects);
+                let copy = t.elapsed().as_secs_f64();
+                frame.stats.present_s += copy;
+                frame.stats.max_present_s = frame.stats.max_present_s.max(copy);
             }
         })
     }
@@ -264,7 +272,34 @@ impl Platform for DeskPlatform {
     }
 }
 
-/// A Linux framebuffer (`/dev/fb1` from fbtft, or any other).
+/// Which framebuffer is the panel: `setting` (settings.toml's `display_fb`) as a device such as
+/// `/dev/fb1` or a driver's name such as `fb_ili9341`; with no setting, the first fbtft panel
+/// (its driver's name starts with `fb_`), else `/dev/fb0`. `root` is `/sys/class/graphics`.
+pub fn find_fb(setting: &str, root: &std::path::Path) -> Option<String> {
+    let setting = setting.trim();
+    if setting.starts_with('/') {
+        return Some(setting.to_string());
+    }
+    let mut fbs: Vec<(u32, String)> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            let number = n.strip_prefix("fb")?.parse::<u32>().ok()?;
+            let name = std::fs::read_to_string(e.path().join("name")).ok()?.trim().to_string();
+            Some((number, name))
+        })
+        .collect();
+    fbs.sort();
+    let pick = if setting.is_empty() || setting == "auto" {
+        fbs.iter().find(|(_, name)| name.starts_with("fb_")).or_else(|| fbs.first())
+    } else {
+        fbs.iter().find(|(_, name)| name == setting)
+    };
+    pick.map(|(n, _)| format!("/dev/fb{n}"))
+}
+
+/// A Linux framebuffer (fbtft's, or any other).
 ///
 /// Frames are written through a shared mapping: fbtft's deferred I/O then sends only the rows
 /// whose memory pages changed. (A `write()` to an fbtft device marks the whole panel dirty, so it
@@ -384,5 +419,32 @@ impl Fbdev {
         use std::os::unix::io::AsRawFd;
         // SAFETY: FBIOBLANK takes an integer argument.
         unsafe { libc::ioctl(self.file.as_raw_fd(), FBIOBLANK as _, if off { 4 as libc::c_ulong } else { 0 }) == 0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_by_its_driver() {
+        let root = std::env::temp_dir().join(format!("lantern-fb-{}", std::process::id()));
+        let fb = |n: u32, name: &str| {
+            std::fs::create_dir_all(root.join(format!("fb{n}"))).unwrap();
+            std::fs::write(root.join(format!("fb{n}/name")), format!("{name}\n")).unwrap();
+        };
+        // A Pi with only the SPI panel (as this desk has it): the panel is fb0.
+        fb(0, "fb_ili9341");
+        assert_eq!(find_fb("", &root).as_deref(), Some("/dev/fb0"));
+        // With HDMI as fb0, the SPI panel beside it.
+        fb(0, "vc4drmfb");
+        fb(1, "fb_ili9341");
+        assert_eq!(find_fb("", &root).as_deref(), Some("/dev/fb1"));
+        assert_eq!(find_fb("auto", &root).as_deref(), Some("/dev/fb1"));
+        assert_eq!(find_fb("vc4drmfb", &root).as_deref(), Some("/dev/fb0"));
+        assert_eq!(find_fb("/dev/fb7", &root).as_deref(), Some("/dev/fb7"));
+        assert_eq!(find_fb("fb_st7789v", &root), None);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(find_fb("", &root), None);
     }
 }

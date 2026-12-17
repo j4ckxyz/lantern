@@ -236,6 +236,7 @@ screen can change.
 | `brightness` | 0.05 to 1 | `0.8` |
 | `dim_after_s`, `off_after_s` | seconds; 0 never | `120`, `600` |
 | `quiet_start`, `quiet_end` | `"HH:MM"` | `"23:00"`, `"07:00"` |
+| `off_during_quiet` | bool: the screen stays off for the whole of quiet hours, even with a prompt waiting; nothing from Hermes lights it, and a touch, key or press lights it for 30 s. The native screen reads it | `false` |
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
 | `new_chat_after_s` | seconds of quiet before the desk shows a fresh chat, from 0 (never) to 604800 (a week) ([above](#a-new-chat-after-a-quiet-spell)) | `14400` |

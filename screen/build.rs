@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 fn main() {
     // Fonts are embedded as files and drawn at run time (parley), so any text Hermes sends is
     // covered, not only the glyphs known when building.

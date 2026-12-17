@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Ordered dithering onto the RGB565 grid, for 16-bit panels.
 //!
 //! A 4x4 Bayer threshold spreads the rounding error of each channel across neighbouring pixels,
@@ -24,7 +25,7 @@ pub fn to565(r: f32, g: f32, b: f32, x: u32, y: u32) -> (u8, u8, u8) {
 
 /// Dithers an RGBA picture in place (alpha is kept; colour is dithered as it is).
 pub fn rgba_in_place(pixels: &mut [u8], width: u32) {
-    for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+    for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (i as u32 % width, i as u32 / width);
         let (r, g, b) = to565(px[0] as f32, px[1] as f32, px[2] as f32, x, y);
         px[0] = r;
