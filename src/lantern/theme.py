@@ -21,19 +21,30 @@ from .errors import LanternError
 
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
-# Ready-made looks Hermes can name instead of picking colours.
-PRESETS: Dict[str, Dict[str, Any]] = {
-    "lantern": {},
-    "ember": {"accent": "#ff8a3d", "aura": {"idle": "#7a2e0b", "working": "#ff7a1a", "waiting": "#ffc04d"}},
-    "forest": {"accent": "#4fd18b", "aura": {"idle": "#0f4a2c", "working": "#36c47a", "waiting": "#e0b84a"}},
-    "ocean": {"accent": "#3fb6ff", "aura": {"idle": "#0b3550", "working": "#2aa0f0", "waiting": "#f5a640"}},
-    "rose": {"accent": "#ff6f9c", "aura": {"idle": "#4d1630", "working": "#ff5a8a", "waiting": "#ffb84d"}},
-    "mono": {"accent": "#d9dbe6", "aura": {"idle": "#2a2b33", "working": "#8a8d9e", "waiting": "#e0c070"}},
-}
-
-
 class ThemeError(LanternError):
     """A theme the desk will not use, and why."""
+
+
+# The looks that ship with Lantern, as files (src/lantern/looks/NAME.toml) an update replaces.
+# Yours in /etc/lantern/themes/ go over them: a file there with the same name wins.
+SHIPPED_DIR = Path(__file__).resolve().parent / "looks"
+SHIPPED_ORDER = ("lantern", "ember", "forest", "ocean", "rose", "mono")
+SCHEMA = 1  # the keys a look file takes; a later Lantern that changes them raises this
+
+
+def _shipped() -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    names = [n for n in SHIPPED_ORDER if (SHIPPED_DIR / f"{n}.toml").exists()]
+    names += sorted(p.stem for p in SHIPPED_DIR.glob("*.toml") if p.stem not in SHIPPED_ORDER)
+    for name in names:
+        out[name] = tomllib.loads((SHIPPED_DIR / f"{name}.toml").read_text(encoding="utf-8"))
+    return out
+
+
+# Ready-made looks Hermes can name instead of picking colours (set_theme's preset).
+PRESETS: Dict[str, Dict[str, Any]] = _shipped()
+
+
 
 
 def _rgb(text: Any, field: str) -> tuple:
@@ -133,23 +144,52 @@ def look_names(base: Optional[Path] = None) -> List[str]:
     return list(PRESETS) + files
 
 
+def look_file(name: str, base: Optional[Path] = None) -> Optional[Path]:
+    """The file a look comes from: yours in themes/, else the desk's own; None if neither."""
+    if not config.LOOK_RE.match(str(name or "")):
+        return None
+    for folder in (config.themes_dir(base), SHIPPED_DIR):
+        path = folder / f"{name}.toml"
+        if path.is_file():
+            return path
+    return None
+
+
+def look_source(name: str, base: Optional[Path] = None) -> str:
+    """Where a look comes from, in words: "yours", "yours, over the desk's own", "the desk's own"."""
+    path = look_file(name, base)
+    if path is None:
+        return ""
+    if path.parent == SHIPPED_DIR:
+        return "the desk's own"
+    return "yours, over the desk's own" if name in PRESETS else "yours"
+
+
 def load_look(name: str, base: Optional[Path] = None) -> Tuple[Dict[str, Any], str]:
     """The look called ``name``, checked, and "" or the reason it cannot be used (then the look
-    is the desk's own). A file wins over one of the desk's own with the same name."""
+    is the desk's own). Yours in themes/ wins over the desk's own with the same name."""
     name = str(name or "").strip() or "lantern"
     if not config.LOOK_RE.match(name):
         return {}, f"colours: {name!r} is not a look's name."
-    path = config.themes_dir(base) / f"{name}.toml"
+    path = look_file(name, base)
+    if path is None:
+        return {}, (f"colours: there is no look called {name} (no {config.themes_dir(base) / (name + '.toml')}, "
+                    "and the desk has none of its own by that name).")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        if name in PRESETS:
-            return clean_theme({"preset": name}) if name != "lantern" else {}, ""
-        return {}, f"colours: there is no look called {name} (no {path}, and the desk has none of its own by that name)."
     except (OSError, UnicodeDecodeError) as exc:
         return {}, f"can't read {path}: {exc}"
     except tomllib.TOMLDecodeError as exc:
         return {}, f"{path} is not TOML: {exc}"
+    schema = raw.pop("schema", SCHEMA)
+    if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
+        return {}, f"{path}: schema must be a whole number, such as {SCHEMA}."
+    if schema > SCHEMA:
+        return {}, f"{path} is written for a newer Lantern (schema {schema}; this one reads {SCHEMA})."
+    if path.parent == SHIPPED_DIR:
+        if name == "lantern":
+            return {}, ""  # the desk's own look: nothing over its defaults
+        raw = {"preset": name, **raw}
     try:
         return clean_theme(raw), ""
     except ThemeError as exc:

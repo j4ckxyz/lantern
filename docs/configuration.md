@@ -71,6 +71,59 @@ The first time this version starts, it carries over what the desk had before: `s
 display's `/etc/default/lantern-display`. That file still works, but `settings.toml` wins
 wherever it sets the same thing.
 
+## Your files, the desk's own, and updates
+
+The desk is set up like a Linux desktop's dotfiles: what ships with Lantern is a layer of
+defaults, your files go over it, and an update replaces only its own layer.
+
+| Layer | Where | Changed by | An update |
+|---|---|---|---|
+| **The desk's own** | Inside the release: every setting's default, the looks (`looks/*.toml`), Terminus | each update | replaces it |
+| **Yours** | `/etc/lantern/`: `settings.toml`, `themes/`, `fonts/` | you, an agent with a shell, `lantern config`, the screens (settings only) | never changes it ([below](#a-new-layout)) |
+| **Hermes's** | `/var/lib/lantern/theme.json`, `widgets.json` | Hermes, through the desk's tools, every value checked | keeps it |
+| **Secrets** | `/var/lib/lantern/credentials.json`, `openrouter-key` (mode 0600, folder 0700) | `lantern signin`, `lantern stt-key` | keeps it |
+
+A file of yours with the same name as one of the desk's own replaces it (`themes/ocean.toml`
+replaces the shipped ocean); `lantern config looks` says which is which.
+
+**What can change what.** Only you can change a setting: at the touch screen, or over SSH with
+`lantern config` or an editor. Hermes reaches the desk only through its tools, which set colours,
+lock-screen widgets and short notices, each checked; they cannot change a setting (when the lock
+screen comes on, whether Hermes may use the desk, who the desk talks to), read the chats or reach
+a secret. Nothing in `/etc/lantern` is secret, so a key pasted there by mistake is refused and
+`lantern config check` says so; the sign-in and the OpenRouter key are only ever in
+`/var/lib/lantern`, which only the service's account can read.
+
+**When a file is wrong**, the desk carries on with what it knows:
+
+| File | Wrong how | What happens |
+|---|---|---|
+| `settings.toml` | not TOML | nothing in it changes until it is fixed; a notice says so |
+| `settings.toml` | a value it cannot use, or a key or token | that setting keeps its default |
+| `themes/NAME.toml` | a colour that would not read, a key it does not know, not TOML | the desk's own look |
+| `fonts/` | a typeface fontconfig cannot find; a PSF font of no size the display uses | Lantern's own lettering |
+
+`lantern config check` lists every one, with the file and the line.
+
+### A new layout
+
+`settings.toml` says which layout it is written in (`schema = 1`). If a later Lantern renames or
+reshapes a setting, it raises that number and moves your file across the first time it starts:
+the old file is kept beside it as `settings.toml.schema-1`, and only the moved lines change, your
+comments kept. Until then it reads the old file as it is, in memory. A file from a newer Lantern
+(after going back a version) is read as far as this version understands it, and never rewritten.
+Look files may say `schema = 1` too; a look written for a newer Lantern is not used.
+
+### Keeping your dotfiles
+
+`lantern config export > desk.tar.gz` packs `settings.toml`, `themes/` and `fonts/` (nothing else,
+and never a secret); `lantern config import - < desk.tar.gz` puts them on this desk or another,
+after checking all of it: a pack with anything else in it, a look that would not read, or a key
+in `settings.toml` is refused whole. `settings.toml` is kept as `settings.toml.before-import`.
+
+Or keep `/etc/lantern` itself in git: it has no secret in it, and every file is plain text (fonts
+aside).
+
 ## `lantern config`
 
 ```sh
@@ -82,6 +135,10 @@ lantern config unset theme                      # back to the default (reset doe
 lantern config check                            # what is wrong in the file, if anything (exit 1 if so)
 lantern config path                             # where the file is
 lantern config --json                           # everything, for scripts and agents
+lantern config looks                            # every look, and whether it is the desk's own or yours
+lantern config look ocean                       # a look's file, to start one of your own from
+lantern config export > desk.tar.gz             # your settings, looks and fonts (never a secret)
+lantern config import - < desk.tar.gz           # the same back, on this desk or another, checked first
 ```
 
 Values are typed as they look: `true` or `false` (or `on` and `off`), numbers, text without

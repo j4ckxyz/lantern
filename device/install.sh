@@ -101,7 +101,17 @@ if [ "$SCREEN_GIVEN" = 0 ] && systemctl is-enabled --quiet lantern-display.servi
     SMALL=1
 fi
 ROTATE_GIVEN=0
-if [ -n "$ROTATE" ]; then ROTATE_GIVEN=1; elif [ "$SMALL" = 1 ]; then ROTATE=0; else ROTATE=90; fi
+if [ -n "$ROTATE" ]; then
+    ROTATE_GIVEN=1
+elif [ "$SMALL" = 1 ]; then
+    ROTATE=0
+else
+    # The touch screen's way round, as it was set last time; else landscape.
+    if [ -r /etc/lantern/display ]; then
+        ROTATE="$(sed -n 's/^ROTATE=\([0-9]*\)$/\1/p' /etc/lantern/display | head -n1)"
+    fi
+    ROTATE="${ROTATE:-90}"
+fi
 case "$ROTATE" in 0|90|180|270) ;; *) die "--rotate takes 0, 90, 180 or 270" ;; esac
 if [ "${#OVERLAYS[@]}" -gt 0 ]; then
     [ "$SMALL" = 1 ] || die "--overlay goes with --small-display"

@@ -1,0 +1,13 @@
+# Warm orange, with an ember-red light behind the panel.
+#
+# A look that ships with Lantern, replaced by each update. To change it, copy it to
+# /etc/lantern/themes/ (lantern config look ember > /etc/lantern/themes/mine.toml), edit the copy
+# and choose it: lantern config set colours=mine. A file there named ember.toml
+# replaces this one. docs/configuration.md has every key.
+
+accent = "#ff8a3d"
+
+[aura]
+idle = "#7a2e0b"
+working = "#ff7a1a"
+waiting = "#ffc04d"

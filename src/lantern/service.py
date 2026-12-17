@@ -182,6 +182,8 @@ class Service:
         log.info("local socket at %s", path)
         try:
             settings_file = config.ensure_settings_file(self.home)
+            for note in config.migrate_settings_file(self.home):  # a file from an older layout
+                log.info("%s (the old file is kept beside it)", note)
             self._settings_seen = _stamp(settings_file)
             self.settings = config.load_settings(self.home)  # what was carried over, the first time
         except (OSError, ValueError) as exc:

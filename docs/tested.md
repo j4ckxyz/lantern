@@ -456,6 +456,27 @@ Pi.
   buttons) tapped "too soon" by assuming it saw the buttons within 0.3 s, and on a busy machine
   it did not; it now widens that moment for itself.
 
+## Your files over the desk's own, on a development machine (17 December 2026, at the end)
+
+- **Looks as files:** the six that ship read from `looks/*.toml` and offered to Hermes the same;
+  a file of yours replacing one; a look for a newer Lantern not used; `lantern config looks` and
+  `look NAME`.
+- **The layout:** a file from a newer Lantern read as far as this one understands it; a made-up
+  layout 2 moving a renamed setting across once, keeping the old file and every comment; a key
+  or token pasted into the file refused.
+- **Export and import:** a round trip onto a fresh folder carrying only `settings.toml`, looks
+  and fonts (never `credentials.json`); a pack refused whole, with nothing written, for a path
+  outside, a link, a file of another kind, a look that would not read, a key in the settings, or
+  settings that are not TOML.
+- **What can change what:** Hermes's tools are the eight listed, refuse or drop anything else,
+  and leave `settings.toml` alone. The installer writes under `/etc/lantern` only to make its
+  folders, to turn `display_rotate` when told `--rotate`, and the touch screen's `display` file,
+  which now keeps its way round from last time instead of going back to 90 on a second run.
+- **Not run on a Pi:** an update with your files in place (the installer's tests above cover
+  what it may write).
+- The Python suite (275) and Vitest (31) pass. The keyboard's approval test had the same "too
+  soon" timing as the touch one, and now widens that moment for itself too.
+
 ## Not run yet
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk
