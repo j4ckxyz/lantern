@@ -524,17 +524,32 @@ contains:
 - a wheel of the service and its pure-Python dependencies;
 - the helper;
 - the device files;
-- `SHA256SUMS`, signed with minisign (the public key ships on the device).
+- `SHA256SUMS`, signed with minisign once the repository has a release key (the public key
+  ships on the device).
+
+The release carries the bundle, its `.sha256` and `install.sh` itself, so a fresh Pi starts with
+`curl -fsSLO .../releases/latest/download/install.sh && sudo bash install.sh --latest`. The tag
+must match `pyproject.toml`'s version; a version with a letter (`0.3.0rc1`) is a pre-release,
+which `--latest` passes over.
 
 **Install layout.** Each version goes to `/opt/lantern/releases/<version>/` with its own venv;
 `/opt/lantern/current` is a symlink.
 
-**Updating** (the helper does this):
+**Updating** (`sudo lantern update`, which runs `install.sh --update`; built):
 1. Download the bundle and check the signature and checksums.
 2. Unpack it beside the running version.
 3. Swap the symlink atomically and restart the units.
-4. If the new version is not `ready` (or at least showing the UI) within 90 s, swap back and
-   say so.
+4. If the service (and the small display) are not running steadily within a minute, swap back
+   and say so.
+
+**Signing, when wanted:** `minisign -G -W` makes a key pair; the secret goes in the repository's
+`MINISIGN_SECRET_KEY` secret and the public key in `device/minisign.pub`. A desk installed from a
+bundle with that key keeps it, and from then on refuses bundles not signed with it. Until then a
+download is checked only against the checksum published beside it, which catches a damaged
+download but not a release replaced by someone with access to the repository.
+
+**Settings survive.** An update never writes to `/etc/lantern` (settings, looks, fonts) or
+`/var/lib/lantern` (sign-in, keys, state), and a newer version reads what an older one wrote.
 
 The last two versions are kept. The device checks for updates daily and **never installs
 without you**; Settings shows "Version 0.3.1 is available".

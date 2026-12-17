@@ -6,6 +6,12 @@
 # sign-in or the key. LANTERN_PASSWORD (for a scripted sign-in) is passed through without ever
 # appearing in the process list.
 case "${1:-}" in
+    update)
+        # A new version from GitHub, checked, installed beside this one; settings are kept, and a
+        # version that does not start is undone (install.sh --update). --check only looks.
+        shift
+        exec sudo bash /opt/lantern/current/device/install.sh --update "$@"
+        ;;
     display|talk)
         LANTERN_DISPLAY_FB="" LANTERN_DISPLAY_ROTATE="" LANTERN_DISPLAY_THEME="" LANTERN_DISPLAY_TEXT_SIZE=""
         LANTERN_DISPLAY_TOUCH="" LANTERN_DISPLAY_MIC="" LANTERN_DISPLAY_KEYS="" LANTERN_DISPLAY_KEYMAP=""

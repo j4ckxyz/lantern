@@ -81,10 +81,12 @@ or your own https address behind a reverse proxy. You also need:
    on your tailnet. It also adds a short note so replies suit a small screen.
 2. **Flash the card** with Raspberry Pi OS Lite (64-bit) using Raspberry Pi Imager. Set your Wi-Fi,
    a user and your SSH key there.
-3. **Install.** Copy a release bundle to the Pi and run the installer:
+3. **Install.** On the Pi, fetch the installer from the newest release and run it. It downloads
+   that release and checks it against its published checksum:
 
    ```sh
-   sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst
+   curl -fsSLO https://github.com/j4ckxyz/lantern/releases/latest/download/install.sh
+   sudo bash install.sh --latest
    sudo tailscale up --ssh
    sudo reboot
    ```
@@ -105,7 +107,21 @@ out of Hermes.
 Without Tailscale, install with `--no-tailscale`. The desk warns you if an address would send
 your password across the internet unencrypted.
 
-To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+).
+To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+), then copy it over
+and install it with `--bundle lantern-<version>-arm64.tar.zst` instead of `--latest`.
+
+### Updating
+
+```sh
+lantern update --check     # what is installed, and what is newer
+sudo lantern update        # the newest release; or: sudo lantern update --release v0.3.0
+```
+
+The new version is checked, installed beside the running one and started; if it does not start
+within a minute, the desk goes back to the version it had and says so. Your settings, looks and
+fonts (`/etc/lantern`) and your sign-in (`/var/lib/lantern`) are never touched by an update.
+Releases are made by GitHub Actions from a version tag (`git tag v0.3.0 && git push origin
+v0.3.0`, matching `pyproject.toml`); [PLAN.md](PLAN.md#6-updates) has the details.
 
 ### On a small display
 
@@ -120,7 +136,8 @@ your message. Touch is optional: one push button on the Pi's header, a USB keybo
 does the same, with no soldering. `lantern chat` over SSH works too.
 
 ```sh
-sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
+curl -fsSLO https://github.com/j4ckxyz/lantern/releases/latest/download/install.sh
+sudo bash install.sh --latest --small-display \
     --overlay dtparam=spi=on \
     --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
     --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255

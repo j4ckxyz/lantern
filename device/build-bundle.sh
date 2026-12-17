@@ -3,7 +3,7 @@
 # it), its dependencies as arm64 wheels, and the device files. Runs on a Mac, Linux or CI; nothing
 # is compiled on the Pi.
 #
-#   bash device/build-bundle.sh            -> dist/lantern-<version>-arm64.tar.zst
+#   bash device/build-bundle.sh            -> dist/lantern-<version>-arm64.tar.zst, and its .sha256
 #
 # Needs Node 20+ and Python 3.11+. With MINISIGN_KEY set (a minisign secret key file), the
 # checksums are signed too, for the update flow.
@@ -38,6 +38,9 @@ echo "==> Fetching dependencies for 64-bit ARM (Python 3.13, Raspberry Pi OS Tri
 echo "==> Adding the device files"
 mkdir -p "$STAGE/device"
 cp -R device/kiosk.sh device/console.sh device/install.sh device/systemd device/plymouth device/system "$STAGE/device/"
+# The release key's public half, once there is one: a desk installed from this bundle then only
+# takes bundles signed with it (install.sh check_signature).
+if [ -f device/minisign.pub ]; then cp device/minisign.pub "$STAGE/device/"; fi
 echo "$VERSION" >"$STAGE/VERSION"
 SUMS="$WORK/SHA256SUMS"
 (cd "$STAGE" && find . -type f -print0 | sort -z | xargs -0 sha256sum >"$SUMS")
@@ -48,4 +51,6 @@ fi
 
 mkdir -p "$OUT"
 tar --zstd -cf "$OUT/$NAME.tar.zst" -C "$WORK" "$NAME"
+# What install.sh --latest checks the download against.
+(cd "$OUT" && sha256sum "$NAME.tar.zst" >"$NAME.tar.zst.sha256")
 echo "==> $OUT/$NAME.tar.zst ($(du -h "$OUT/$NAME.tar.zst" | cut -f1))"

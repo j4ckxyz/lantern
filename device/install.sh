@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # Turn a fresh Raspberry Pi OS Lite (64-bit, Trixie) into the Lantern desk.
 #
-#   sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst [--rotate 90] [--no-tailscale] [--lock-ssh] [--yes]
-#   sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display [--overlay LINE]... [--yes]
+#   sudo bash install.sh --latest [--rotate 90] [--no-tailscale] [--lock-ssh] [--yes]
+#   sudo bash install.sh --latest --small-display [--overlay LINE]... [--yes]
+#   sudo bash install.sh --update [--release TAG] [--check]      (what `sudo lantern update` runs)
+#
+# --latest downloads the newest release from GitHub and checks it against its published checksum
+# (and its signature, once the desk has a release key); --release v0.3.0 takes that one instead;
+# --bundle FILE installs a bundle you already have. --update installs a new version beside the
+# running one, keeps every setting (/etc/lantern and /var/lib/lantern are never touched), and goes
+# back to the old version by itself if the new one does not start. --check only says what is newer.
 #
 # --rotate turns the screen: 90 or 270 is landscape, one for each way up (the default is 90);
 # 0 keeps the panel's native portrait. Run again with the other value if the picture is upside down.
@@ -41,8 +48,15 @@
 # Build a bundle on your Mac or in CI with device/build-bundle.sh.
 
 set -euo pipefail
+shopt -s inherit_errexit  # a failure inside $(...) stops the installer too
 
 BUNDLE=""
+RELEASE=""
+UPDATE=0
+CHECK=0
+REPO="${LANTERN_REPO:-j4ckxyz/lantern}"
+API="${LANTERN_API:-https://api.github.com}"
+DOWNLOADS="${LANTERN_DOWNLOADS:-https://github.com}"
 LOCK_SSH=0
 ASSUME_YES=0
 BOOT_CONFIG=1
@@ -65,6 +79,10 @@ usage() {
 while [ $# -gt 0 ]; do
     case "$1" in
         --bundle) BUNDLE="${2:-}"; shift ;;
+        --latest) RELEASE=latest ;;
+        --release) RELEASE="${2:-}"; shift ;;
+        --update) UPDATE=1 ;;
+        --check) CHECK=1 ;;
         --rotate) ROTATE="${2:-}"; shift ;;
         --small-display) SMALL=1; SCREEN_GIVEN=1 ;;
         --touch-display) SMALL=0; SCREEN_GIVEN=1 ;;
@@ -102,9 +120,62 @@ confirm() {
     case "$answer" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 
+# -- releases -------------------------------------------------------------------------------------
+
+# The tag of the newest release (or of $1), from GitHub's API. Pre-releases only when asked by tag.
+release_tag() {
+    if [ "${1:-latest}" != latest ]; then
+        printf '%s\n' "$1"
+        return
+    fi
+    curl -fsSL --proto '=https,http' --max-time 30 -H 'Accept: application/vnd.github+json' \
+        "$API/repos/$REPO/releases/latest" |
+        python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])' ||
+        die "Could not ask GitHub for the newest release of $REPO."
+}
+
+# Download release $1 (a tag, or latest) into $2 and check it against its published checksum.
+# Prints the bundle's path.
+fetch_release() {
+    local tag dir name
+    tag="$(release_tag "$1")"
+    dir="$2"
+    [[ "$tag" =~ ^v[0-9A-Za-z.+-]+$ ]] || die "That is not a release tag: $tag"
+    name="lantern-${tag#v}-arm64.tar.zst"
+    say "Downloading $name from $REPO" >&2
+    curl -fsSL --proto '=https,http' --max-time 600 -o "$dir/$name" "$DOWNLOADS/$REPO/releases/download/$tag/$name" ||
+        die "Could not download $name. Is there a release $tag?"
+    curl -fsSL --proto '=https,http' --max-time 30 -o "$dir/$name.sha256" "$DOWNLOADS/$REPO/releases/download/$tag/$name.sha256" ||
+        die "Release $tag has no checksum ($name.sha256), so it is not installed."
+    (cd "$dir" && sha256sum --quiet -c "$name.sha256") >&2 ||
+        die "$name does not match its published checksum; it is not installed."
+    printf '%s\n' "$dir/$name"
+}
+
+installed_version() {
+    cat "$PREFIX/current/VERSION" 2>/dev/null || echo none
+}
+
+check_only() {
+    local tag
+    tag="$(release_tag "${RELEASE:-latest}")"
+    if [ "v$(installed_version)" = "$tag" ]; then
+        say "Version $(installed_version) is installed, and is the newest."
+    else
+        say "Version $(installed_version) is installed; $tag is available. Install it with: sudo lantern update"
+    fi
+}
+
+# -- installing -------------------------------------------------------------------------------------
+
 preflight() {
     [ "$(id -u)" -eq 0 ] || die "Run this with sudo."
-    [ -n "$BUNDLE" ] && [ -f "$BUNDLE" ] || die "Give the release bundle: --bundle lantern-<version>-arm64.tar.zst"
+    if [ -n "$RELEASE" ] && [ -z "$BUNDLE" ]; then
+        command -v curl >/dev/null || die "Downloading a release needs curl: sudo apt install curl"
+        DOWNLOAD_DIR="$(mktemp -d)"
+        BUNDLE="$(fetch_release "$RELEASE" "$DOWNLOAD_DIR")"
+    fi
+    [ -n "$BUNDLE" ] && [ -f "$BUNDLE" ] || die "Give a release: --latest, --release TAG, or --bundle lantern-<version>-arm64.tar.zst"
     [ "$(uname -m)" = aarch64 ] || warn "This is $(uname -m), not 64-bit ARM; the desk is built for a Raspberry Pi 4 or 5."
     # shellcheck disable=SC1091
     . /etc/os-release
@@ -168,6 +239,7 @@ install_release() {
     root="$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -n1)"
     [ -f "$root/VERSION" ] || die "That bundle has no VERSION file."
     (cd "$root" && sha256sum --quiet -c SHA256SUMS) || die "The bundle's checksums do not match; it may be damaged."
+    check_signature "$root"
     version="$(cat "$root/VERSION")"
     local target="$PREFIX/releases/$version"
     say "Installing release $version into $target"
@@ -184,6 +256,26 @@ install_release() {
     # Keep the two newest releases for rollback.
     find "$PREFIX/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn |
         tail -n +3 | cut -d' ' -f2- | xargs -r -d '\n' rm -rf
+}
+
+# With a release key on the desk ($PREFIX/minisign.pub), a bundle must be signed by it. The first
+# install takes the key from its bundle, if the bundle has one; later bundles never replace it.
+check_signature() {
+    local root="$1"
+    if [ ! -f "$PREFIX/minisign.pub" ]; then
+        if [ -f "$root/device/minisign.pub" ]; then
+            install -d "$PREFIX"
+            install -m 0644 "$root/device/minisign.pub" "$PREFIX/minisign.pub"
+            say "Keeping this release's signing key: later versions must be signed with it"
+        else
+            return 0
+        fi
+    fi
+    command -v minisign >/dev/null || apt-get install -y -qq minisign >/dev/null ||
+        die "This desk checks signatures, and minisign could not be installed."
+    [ -f "$root/SHA256SUMS.minisig" ] || die "This bundle is not signed, and this desk only installs signed ones."
+    minisign -Vq -p "$PREFIX/minisign.pub" -m "$root/SHA256SUMS" >/dev/null ||
+        die "This bundle's signature is not from the desk's release key; it is not installed."
 }
 
 configure_boot() {
@@ -345,7 +437,57 @@ lock_ssh() {
     fi
 }
 
+# The service (and the small display) running steadily for 15 s within a minute of starting.
+healthy() {
+    local units=(lantern.service) steady=0 _
+    systemctl is-enabled --quiet lantern-display.service 2>/dev/null && units+=(lantern-display.service)
+    for _ in $(seq 60); do
+        if systemctl is-active --quiet "${units[@]}"; then
+            steady=$((steady + 1))
+            [ "$steady" -ge 15 ] && return 0
+        else
+            steady=0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+update() {
+    [ -n "$BUNDLE" ] || RELEASE="${RELEASE:-latest}"
+    preflight
+    local before
+    before="$(readlink -f "$PREFIX/current" 2>/dev/null || true)"
+    [ -n "$before" ] || die "Lantern is not installed here yet: run the installer without --update."
+    local version
+    version="$(tar --zstd -xOf "$BUNDLE" --wildcards '*/VERSION' 2>/dev/null | head -n1)"
+    if [ "$version" = "$(installed_version)" ]; then
+        say "Version $version is installed already. Nothing to do."
+        return
+    fi
+    install_release
+    install_units
+    if healthy; then
+        say "Done. Version $(installed_version) is running. Your settings are as they were."
+        return
+    fi
+    warn "Version $(installed_version) did not start; going back to $(cat "$before/VERSION")."
+    ln -sfn "$before" "$PREFIX/current.new"
+    mv -T "$PREFIX/current.new" "$PREFIX/current"
+    install -m 0755 "$before/device/system/lantern-admin" /usr/local/bin/lantern
+    install_units
+    die "The update was undone. journalctl -u lantern -b says why the new version stopped."
+}
+
 main() {
+    if [ "$CHECK" = 1 ]; then
+        check_only
+        return
+    fi
+    if [ "$UPDATE" = 1 ]; then
+        update
+        return
+    fi
     preflight
     install_packages
     make_accounts
@@ -385,4 +527,5 @@ NEXT
 EOF
 }
 
-main
+# Tests source this file to try its functions; run, it installs.
+[ "${LANTERN_INSTALL_SOURCED:-0}" = 1 ] || main

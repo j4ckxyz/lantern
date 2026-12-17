@@ -387,11 +387,12 @@ Lantern reading keys at all, set `LANTERN_DISPLAY_KEYS=off`.
 2. Wire the panel as above, with the Pi off, and make the three touch links, or wire a button
    instead ([Without touch](#without-touch)).
 3. Plug the USB microphone into one of the Pi's USB ports.
-4. Copy a release bundle to the Pi and install with `--small-display`, giving the three driver
-   lines with `--overlay`, one each:
+4. Fetch the installer from the newest release and install with `--small-display`, giving the
+   three driver lines with `--overlay`, one each:
 
    ```sh
-   sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
+   curl -fsSLO https://github.com/j4ckxyz/lantern/releases/latest/download/install.sh
+   sudo bash install.sh --latest --small-display \
        --overlay dtparam=spi=on \
        --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
        --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
@@ -403,7 +404,7 @@ Lantern reading keys at all, set `LANTERN_DISPLAY_KEYS=off`.
    line instead:
 
    ```sh
-   sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
+   sudo bash install.sh --latest --small-display \
        --overlay dtparam=spi=on \
        --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
        --overlay dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern
