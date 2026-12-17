@@ -7,7 +7,8 @@ nothing more is installed for it.
 
 The ``display_font`` setting names a folder of other PSF fonts to draw with instead
 (``use_folder``): each one whose glyphs are one of the bundled sizes stands in for it, so the
-layout, and the check that no text is cut off, stay as they are.
+layout, and the check that no text is cut off, stay as they are. A letter such a font lacks is
+drawn in Terminus of the same size, so a smaller font loses no bullets, quotes or arrows.
 """
 
 from __future__ import annotations
@@ -61,15 +62,18 @@ class Font:
         self._glyphs = glyphs
         self._row_bytes = (self.width + 7) // 8
         self._rows: Dict[str, Tuple[int, ...]] = {}
+        self.fallback: Optional["Font"] = None  # a font of the same size for letters this one lacks
 
     def __contains__(self, ch: str) -> bool:
-        return ch in self._map
+        return ch in self._map or (self.fallback is not None and ch in self.fallback)
 
     def rows(self, ch: str) -> Tuple[int, ...]:
         """The glyph as one integer per pixel row; the highest of ``width`` bits is the left pixel."""
         found = self._rows.get(ch)
         if found is not None:
             return found
+        if ch not in self._map and self.fallback is not None and ch in self.fallback:
+            return self.fallback.rows(ch)
         index = self._map.get(ch, self._map.get("?", 0))
         start = index * self._size
         raw = self._glyphs[start:start + self._size]
@@ -157,7 +161,10 @@ def bundled(step: int, bold: bool = False) -> Font:
     one, else Terminus. Bold falls back to the same folder's regular, then to Terminus."""
     step = max(0, min(step, len(LADDER) - 1))
     chosen = _CHOSEN.get((step, bold)) or (_CHOSEN.get((step, False)) if bold else None)
-    if chosen is not None:
-        return load(chosen)
     _, _, regular, heavy = LADDER[step]
-    return load(FONT_DIR / (heavy if bold and heavy else regular))
+    terminus = load(FONT_DIR / (heavy if bold and heavy else regular))
+    if chosen is None:
+        return terminus
+    font = load(chosen)
+    font.fallback = terminus
+    return font

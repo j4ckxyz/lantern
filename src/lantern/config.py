@@ -93,6 +93,9 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # a hold answers with the one shown).
     "button": "",
     "button_approval": "hold",
+    # The small display's lettering: a folder in fonts/ ("" for Terminus, built in). A screen
+    # setting, unlike the other display_ ones, because the display follows it while it runs.
+    "display_font": "",
 }
 
 def home() -> Path:
@@ -199,7 +202,6 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "display_touch": "",
     "display_keys": "",
     "display_keymap": "",
-    "display_font": "",
     # The native screen switches this off when it sleeps (bl_power): "" for the panel's own.
     "display_backlight": "",
     # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
@@ -209,6 +211,37 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "hermes_screenshots": False,
 }
 ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
+
+# What Hermes may change through the desk's tools (deskhost.py): how the desk looks, sounds and
+# rests, and how it shows chats. Everything else is the owner's alone, for the reason given, which
+# is what Hermes is told if it tries (docs/configuration.md, "What Hermes may change").
+HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "sounds", "sound_volume", "speech_volume",
+                   "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
+                   "off_during_quiet", "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
+                   "short_reply_words", "display_font")
+_HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
+OWNER_ONLY: Dict[str, str] = {
+    "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
+    "hermes_tools": "Which tools Hermes has is the owner's to decide.",
+    "hermes_screenshots": "Whether Hermes may see the screen is the owner's to decide, in settings.toml only.",
+    "button": "It decides how approvals are answered, which is the owner's alone.",
+    "button_approval": "It decides how approvals are answered, which is the owner's alone.",
+    "stt_model": "Where voice messages are sent is the owner's to decide.",
+    "stt_providers": "Where voice messages are sent is the owner's to decide.",
+    "stt_language": "Where voice messages are sent is the owner's to decide.",
+    "mic": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE, "display_rotate": _HARDWARE,
+    "display_theme": _HARDWARE, "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
+    "display_backlight": _HARDWARE,
+}
+
+
+def hermes_may_not(key: str) -> str:
+    """Why Hermes may not change ``key``, or "" when it may."""
+    if key in HERMES_SETTINGS:
+        return ""
+    if key not in ALL_DEFAULTS:
+        return f"There is no setting called {key}."
+    return OWNER_ONLY.get(key, "It is the owner's to change.")
 # Each display_* setting, and the variable in /etc/default/lantern-display it stands for.
 DISPLAY_ENV = {"display_fb": "LANTERN_DISPLAY_FB", "display_rotate": "LANTERN_DISPLAY_ROTATE",
                "display_theme": "LANTERN_DISPLAY_THEME", "display_touch": "LANTERN_DISPLAY_TOUCH",
@@ -251,10 +284,12 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                "chat itself, shared with the phone and computer, is not changed"),
     "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen that "
                                    "sent the message shows at once (about 55 on the 2.8 inch panel)"),
-    "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its clock. 0: never"),
+    "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its lock screen (the "
+                             "clock and widgets), if lock_after_s is not sooner. 0: never"),
     "off_after_s": ("sleep", "Seconds with nothing new before the small display switches off. 0: never"),
-    "lock_after_s": ("sleep", "Seconds without use before the touch screen shows its lock screen (the clock "
-                              "and widgets). 0: never"),
+    "lock_after_s": ("sleep", "Seconds without use before the screen shows its lock screen (the clock and "
+                              "widgets); the small display rests at this or dim_after_s, whichever is sooner. "
+                              "0: never"),
     "quiet_start": ("sleep", "When quiet hours begin: the small display goes off at dim_after_s, and a "
                              "message in a chat it is not showing does not wake it"),
     "quiet_end": ("sleep", "When quiet hours end. They may run past midnight"),
@@ -853,11 +888,19 @@ def load_settings(base: Optional[Path] = None) -> Dict[str, Any]:
     return settings
 
 
+def screen_base() -> Optional[Path]:
+    """For the screen's own account (which has no desk files of its own): the desk's, so its
+    settings.toml and fonts/ are found wherever they are."""
+    if not os.environ.get("LANTERN_CONFIG") and not os.environ.get("LANTERN_HOME"):
+        return SYSTEM_HOME
+    return None
+
+
 def apply_display_settings(environ: Any = os.environ, base: Optional[Path] = None) -> Dict[str, str]:
     """Put settings.toml's display_* settings into the variables the small display reads, over what
     /etc/default/lantern-display gave it. Returns the ones it set."""
-    if base is None and not os.environ.get("LANTERN_CONFIG") and not os.environ.get("LANTERN_HOME"):
-        base = SYSTEM_HOME  # the screen's own account: the desk's settings, wherever they are
+    if base is None:
+        base = screen_base()
     values, _ = read_settings_file(settings_path(base))
     out = {DISPLAY_ENV[k]: str(v) for k, v in values.items() if k in DISPLAY_ENV}
     if values.get("display_font"):  # a folder's name, in fonts/ beside the file

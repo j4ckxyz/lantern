@@ -29,6 +29,9 @@ from .widgets import WidgetError, Widgets
 log = logging.getLogger("lantern.deskhost")
 
 SERVER_NAME = "lantern-desk"
+# Tools that act through the service (service.py's desk_control): the screen, chats, settings.
+CONTROL_TOOLS = ("lock_screen", "change_settings", "restore_defaults", "new_chat", "list_chats", "open_chat",
+                 "list_fonts", "install_font")
 
 
 def tailnet_name() -> str:
@@ -79,6 +82,9 @@ class DeskHost:
         self.screen = "chat"          # what the screen is showing: chat or lock
         # look_at_screen: the service's picture of the screen, with its own checks (None: no screen)
         self.screen_picture: Optional[Callable[[], Awaitable[Any]]] = None
+        # CONTROL_TOOLS, done by the service with its own checks; and what desk_status adds from it
+        self.control: Optional[Callable[[str, Dict[str, Any]], Awaitable[Any]]] = None
+        self.details: Optional[Callable[[], Dict[str, Any]]] = None
 
     def _save(self) -> None:
         config.write_private(self.home / "mcp.json",
@@ -166,7 +172,14 @@ class DeskHost:
                 if self.screen_picture is None:
                     return "This desk cannot show Hermes its screen.", True
                 return await self.screen_picture(), False
-            return self._call(name, args), False
+            if name in CONTROL_TOOLS:
+                if self.control is None:
+                    return "This desk cannot do that.", True
+                return await self.control(name, args), False
+            result = self._call(name, args)
+            if name == "desk_status" and self.details is not None:
+                result.update(self.details())
+            return result, False
         except LanternError as exc:  # WidgetError and ThemeError are ones too
             return str(exc), True
 

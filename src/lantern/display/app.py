@@ -69,8 +69,12 @@ class Capture:
 class Display:
     def __init__(self, output: Output, rotate: int = 0, theme: str = "", text_size: str = "",
                  socket_path: Optional[str] = None, url_file: Optional[str] = None, mic_device: str = "",
-                 keymap: str = ""):
+                 keymap: str = "", font: Optional[str] = None):
         self.output = output
+        # The lettering: a folder given with --font stays; otherwise the display_font setting, as it
+        # changes (None until the service has said which, so nothing flickers at start).
+        self.font_fixed = bool(font)
+        self._font_name: Optional[str] = None
         self.rotate = rotate % 360
         width, height = (output.height, output.width) if self.rotate in (90, 270) else (output.width, output.height)
         self.width, self.height = width, height
@@ -81,6 +85,7 @@ class Display:
         self.mic_device = mic_device  # LANTERN_DISPLAY_MIC: overrides the setting
         self.link: Optional[Link] = None
         self._told_page: Optional[Tuple[int, int]] = None  # the size of a page last told to this link
+        self._told_view = ""  # "lock" or "chat", last told to this link
         self.wake = asyncio.Event()
         self._off = False
         # Touch: the panel's file, its reader, and how raw readings become pixels.
@@ -105,7 +110,7 @@ class Display:
         while True:
             try:
                 async with Link(self.socket_path, self.url_file) as link:
-                    self.link, self._told_page = link, None
+                    self.link, self._told_page, self._told_view = link, None, ""
                     await link.send("capture.able")  # Hermes may ask to see the screen, if allowed
                     async for msg in link.events():
                         if not self.model.service:
@@ -176,8 +181,10 @@ class Display:
             self.button = button
             for _, reader, _ in self._keyboards.values():
                 reader.button = button
+        self._follow_font()
         wait = self.painter.paint(self.model, now, wall)
         self._tell_page()
+        self._tell_view()
         off = self.painter.mode == "off"
         if not off and self._off:
             self.output.sleep(False)
@@ -196,6 +203,35 @@ class Display:
             return
         self._told_page = page
         self._spawn(link.send("screen.size", cols=page[0], rows=page[1]))
+
+    def _follow_font(self) -> None:
+        """Draw with the display_font setting's folder as soon as it changes (Hermes may change it)."""
+        if self.font_fixed or not self.model.service:
+            return
+        name = str(self.model.settings.get("display_font") or "")
+        if name == self._font_name:
+            return
+        first, self._font_name = self._font_name is None, name
+        if first and name == os.path.basename(os.environ.get("LANTERN_DISPLAY_FONT", "").rstrip("/")):
+            return  # already drawing with it, from start-up
+        from .. import config
+
+        try:
+            used = fonts.use_folder(config.fonts_dir(config.screen_base()) / name if name else None)
+        except LanternError as exc:  # Terminus, rather than nothing
+            log.warning("%s", exc)
+            used = fonts.use_folder(None)
+        log.info("lettering now %s: %s", name or "Terminus", ", ".join(used) if used else "Terminus")
+        self.painter.fonts_changed()
+
+    def _tell_view(self) -> None:
+        """Tell the service when the screen rests on its lock screen (or is off) and when it is
+        back, so Hermes's desk_status says which, and it never sees the lock screen."""
+        view = "lock" if self.painter.mode in ("rest", "off") else "chat"
+        if self.link is None or view == self._told_view:
+            return
+        self._told_view = view
+        self._spawn(self.link.send("screen", view=view))
 
     def _look_for_mic(self, now: float) -> None:
         if now - self._mic_checked < MIC_CHECK_S:
@@ -353,6 +389,7 @@ class Display:
             if name in ("hold", "drop", "send", "cancel") and self.painter.pressed == "talk":
                 self.painter.pressed = ""  # the dock's pill was lit while the hold began
             if name == "wake":
+                self.model.locked = self.model.locked_off = False  # a person, so Hermes's lock is over
                 self.model.activity_at = now
                 self.painter.armed_at = now + ARM_S  # the touch that woke it answers nothing
             elif name == "press":
@@ -935,7 +972,7 @@ def main(args: argparse.Namespace) -> int:
              output.width, output.height, output.fmt.name, f", turned {rotate} degrees" if rotate else "")
     display = Display(output, rotate, theme, text_size, socket_path=args.socket,
                       url_file=os.environ.get("LANTERN_URL_FILE"), mic_device=os.environ.get("LANTERN_DISPLAY_MIC", ""),
-                      keymap=os.environ.get("LANTERN_DISPLAY_KEYMAP", ""))
+                      keymap=os.environ.get("LANTERN_DISPLAY_KEYMAP", ""), font=getattr(args, "font", None))
     display.painter.accent_override = accent
     try:
         if args.demo:

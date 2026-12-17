@@ -792,6 +792,8 @@ class FakeHermes:
             name = {"h": "help"}.get(name.lower(), name.lower())
             if name == "plan":
                 raise _RpcFail(4018, "skill command: use command.dispatch for /plan")
+            if name == "browser":  # as Hermes answers a command only its own apps can run
+                raise _RpcFail(4004, "unsupported_command")
             if name == "help":
                 return {"output": "\n".join(f"{n}  {d}" for n, d in CATALOG["pairs"])}
             if name == "usage":

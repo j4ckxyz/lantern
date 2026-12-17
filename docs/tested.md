@@ -507,6 +507,50 @@ Pi.
   `MEDIA:` path, which its `vision_analyze` tool can open; the cache is cleared after 24 hours.
 - The Python suite (280), Vitest (31) and Playwright (171) pass.
 
+## Typefaces from Hermes, on a development machine (17 December 2026, night)
+
+- Run here: `install_font` and `list_fonts` through the desk's MCP server; a small display font
+  checked against its SHA-256 and written whole (and refused when a byte differs, leaving the old
+  folder), never over a folder the owner made; `terminus-heavy` and `vga` from the desk itself;
+  a Google Fonts family checked file by file against its listing's git checksum, and refused for
+  a wrong checksum, a file that is not TrueType, or a file outside Google's repository; fetches
+  refused for any host but GitHub's; a running small display switching to the new lettering and
+  back within seconds; a letter a font lacks drawn in Terminus.
+- Tamzen and Spleen were fetched once from their fixed addresses to take their checksums, and
+  drawn on the sample screens (Tamzen draws the 2.8 inch panel's 10x20 text; Spleen has no 10x20,
+  so that size stays Terminus). The tests use stand-ins, not the network.
+- Not run against Google's live listing from the desk, and not yet on the Pi. The touch screen
+  needs a restart to see a new family; the native screen is to read the folder itself.
+
+## Hermes doing what the keyboard can, on a development machine (17 December 2026, night)
+
+- Run here, against the fake Hermes through the desk's real MCP server: `lock_screen` (the event
+  reaches the screen; on the small display it rests through Hermes's own reply, goes dark when
+  asked, still shows an approval, and only a person's wake ends it), `change_settings` (written
+  to `settings.toml`, applied, shown on the screen, the value before given back), every owner-only
+  setting refused with nothing in the same call changed, a look by name, `restore_defaults` for
+  one setting and for all (lines commented out, Hermes's colours dropped), `new_chat` waiting
+  for a reply being written, `list_chats` and `open_chat`, and `desk_status` describing the small
+  display with no secret in it.
+- The touch screen locks on the `lock` event through the lock it already had (`lantern:lock`),
+  and a Playwright flow checks it in the browser against the mock: Hermes locks it, its reply
+  arriving underneath does not wake it, a touch does.
+- Not yet run against a real Hermes: whether Hermes picks these tools when asked by voice.
+
+## Widgets on the small display's lock screen, on a development machine (17 December 2026, night)
+
+- Found on the Pi: Hermes's widgets never showed on the 2.8 inch panel, because the small display
+  did not draw widgets at all; its resting screen was a clock alone. It now rests on a lock screen
+  with Hermes's widgets below a smaller clock, and tells the service (`screen`, `lock`) while it
+  rests or is off, so `desk_status` says so and `look_at_screen` refuses.
+- Also from the Pi's log: a slash command Hermes refuses (`unsupported_command`) crashed the
+  `command` op with an AttributeError. It now answers "/name is not available from the desk".
+- Run here: the Python suite, with new tests for the lock screen (every widget type, turns when
+  they do not fit, the sooner of `lock_after_s` and `dim_after_s`) and end to end: a widget set
+  through the desk's MCP tool reaches a running display, which then rests, shows it and tells the
+  service. The overflow test covers the new `lock` scene at every size, theme and text size.
+- Not yet seen on the panel itself.
+
 ## Short answers sized to the screen, on a development machine (17 December 2026, late)
 
 - **Against the stand-in Hermes:** a screen that says `screen.size` 30 by 8 sends the note "Its

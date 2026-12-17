@@ -161,6 +161,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `prompt.close` | `id` | That prompt was answered or withdrawn |
 | `attention` | `profile`, `session_id`, `preview` | A new message arrived in a main chat the screen is not showing (a routine, your phone). Wakes the screen outside quiet hours |
 | `notice` | `text`, `level` (`info`, `warning`, `error`), `ttl_s` | A short message to show for a while |
+| `lock` | `off` | Hermes asked for the lock screen (`lock_screen`): show it now, or with `off` switch the screen off (a screen that cannot shows its lock screen). Only a person's touch or key ends it, not anything that arrives meanwhile, though a question or an approval for them still shows |
 | `settings` | `settings` | Settings changed |
 | `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM |
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
@@ -197,7 +198,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `speak` | `message_id` | `id` | Read a message aloud; `speech.*` events follow |
 | `speak.stop` | | | Stop speaking |
 | `settings.set` | `changes` | `settings` | Change settings (keys below) |
-| `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say |
+| `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. The small display says `lock` while it rests or is off |
 | `widgets.clear` | | Remove every lock-screen widget |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
 | `mcp.retry` | | `mcp` | Offer the desk to Hermes again (after it could not reach it) |
@@ -251,6 +252,7 @@ screen can change.
 | `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
 | `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
 | `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies) | `hold` |
+| `display_font` | the small display's lettering: a folder of PSF fonts in `/etc/lantern/fonts/`, or `""` for Terminus. The display follows it as it changes | `""` |
 
 ## Voice messages
 

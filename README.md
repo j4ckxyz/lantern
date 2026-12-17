@@ -31,7 +31,7 @@ version is still in the history.
 | **Read aloud** | Any reply can be spoken through Hermes's own text-to-speech, or every reply by choice |
 | **Asks before risky things** | When Hermes wants approval for a command, the desk shows exactly what will run. From the desk you can allow it once or deny it, nothing broader |
 | **Keyboard, mouse or touch** | Type anywhere to talk to Hermes. Every action has a shortcut (press `?` for the list), a mouse gets hover states, and the pointer hides itself when you are not using it |
-| **A lock screen Hermes fills in** | After a while the desk shows a large clock and widgets: the weather, the time somewhere else, your inbox, anything. The desk is one of Hermes's MCP servers as soon as you sign in, so you just ask Hermes for them; widgets can fetch their own data, or Hermes keeps them up to date. Hermes can also change the desk's colours |
+| **A lock screen Hermes fills in** | After a while the desk shows a large clock and widgets: the weather, the time somewhere else, your inbox, anything. The desk is one of Hermes's MCP servers as soon as you sign in, so you just ask Hermes for them; widgets can fetch their own data, or Hermes keeps them up to date. Hermes can also change the desk's colours, lock it, open chats and change its settings for you, and put them back |
 | **Set up from your phone** | Scan a QR code on the desk and type your Hermes address and sign-in on your phone, the way you would sign in a games console. Or type them on the desk: a bare name is enough |
 | **Built like an appliance** | A quiet boot splash and no console. Logs and swap stay in RAM to spare the SD card. It reconnects by itself and says plainly why when it cannot |
 
@@ -100,10 +100,13 @@ or your own https address behind a reverse proxy. You also need:
    **Use your phone instead**, scan the QR code and type the details on your phone. That's all.
 
 For Hermes to fill in the lock screen it has to reach the desk (port 8771): over Tailscale, or on
-your home network. What it can do there is limited to widgets, colours and short notices on the
-screen; it cannot read anything from the desk, unless you let it see a picture of the screen
-(`hermes_screenshots`, off unless you turn it on in the file, and never of the lock screen). Turn
-it off in Settings and the desk takes itself out of Hermes.
+your home network. There it can do what you could on the desk's keyboard: widgets, colours,
+notices, locking the screen, a new chat or an earlier one, and settings such as text size, theme
+and sleep, and putting them back. It cannot unlock the desk, answer an approval, change the lock's
+timing or its own reach, or read anything from the desk, unless you let it see a picture of the
+screen (`hermes_screenshots`, off unless you turn it on in the file, and never of the lock
+screen). [What Hermes may change](docs/configuration.md#what-hermes-may-change) has the full
+list. Turn it off in Settings and the desk takes itself out of Hermes.
 
 Without Tailscale, install with `--no-tailscale`. The desk warns you if an address would send
 your password across the internet unencrypted.

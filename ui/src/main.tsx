@@ -19,7 +19,8 @@ const client = new Client({
   url: socketUrl(),
   onAudio: (pcm) => speech.push(pcm),
   onEvent: (e) => {
-    if (e.type === 'speech.start') speech.start(e.sample_rate)
+    if (e.type === 'lock') window.dispatchEvent(new Event('lantern:lock')) // Hermes locked the desk
+    else if (e.type === 'speech.start') speech.start(e.sample_rate)
     else if (e.type === 'speech.clip') speech.playClip(e.url)
     else if (e.type === 'speech.end') {
       if (e.reason === 'done') speech.end()

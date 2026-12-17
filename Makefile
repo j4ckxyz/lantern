@@ -40,7 +40,7 @@ dev:              ## the service in development mode; open the Vite dev server (
 display-shots:    ## the small display's sample screens at 320x240 (and a few light and portrait), into docs/images/small-display
 	mkdir -p docs/images/small-display
 	for scene in reply long page thinking working media approval pressed approval-long holding listening sliding \
-			transcribing voice-error offline setup pairing rest empty uncalibrated calibrate check \
+			transcribing voice-error offline setup pairing rest lock empty uncalibrated calibrate check \
 			button button-empty button-approval button-choosing keyboard keyboard-approval keyboard-listening \
 			typing question keyboard-empty fresh fresh-button chats \
 			watch watch-empty elsewhere; do \
