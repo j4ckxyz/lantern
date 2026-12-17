@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from conftest import until
+
 
 def _submits(fake):
     return [p for m, p in fake.rpc_log if m == "prompt.submit"]
@@ -108,7 +110,11 @@ def test_reactions_go_to_hermes_and_come_back(run, short_tmp, desk_ctx):
 def test_hermes_seeing_reactions_is_a_setting_the_desk_can_turn_on(run, short_tmp, desk_ctx):
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):
-            seen = await screen.wait("hermes", where=lambda e: e["hermes"]["reactions_seen"] is not None)
+            def known(e):
+                return e["type"] in ("hello", "hermes") and (e.get("hermes") or {}).get("reactions_seen") is not None
+
+            # In the snapshot if the service already knew when the screen connected; else an event.
+            seen = await until(lambda: next((e for e in screen.events if known(e)), None), what="the reactions setting")
             assert seen["hermes"]["reactions_seen"] is False
             assert (await screen.op("reactions.enable"))["ok"]
             assert fake.config["display"]["message_reactions"] is True
