@@ -693,7 +693,8 @@ def read_settings_strict(path: Path) -> Tuple[Dict[str, Any], List[str]]:
 
 
 def _key_line(key: str, commented: bool) -> re.Pattern:
-    return re.compile(rf"^\s*{'#+[ \t]*' if commented else ''}{re.escape(key)}\s*=")
+    lead = r"#+[ \t]*" if commented else ""  # no backslash inside an f-string's braces before Python 3.12
+    return re.compile(rf"^\s*{lead}{re.escape(key)}\s*=")
 
 
 def edit_settings_text(text: str, changes: Dict[str, Any]) -> str:
