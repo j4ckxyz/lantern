@@ -231,6 +231,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     from .bridge import ui_dir
 
     check(ui_dir() is not None, f"screen UI built: {ui_dir() or '(missing)'}", "Build it: cd ui && npm install && npm run build")
+    path, _, problems, _ = _settings_now()
+    check(not problems, f"settings: {path}", "lantern config check says what to fix")
     voice_key = bool(config.read_key())
     check(voice_key, "OpenRouter key for voice messages" if voice_key else "no OpenRouter key: voice messages are off",
           "Optional. To turn them on: lantern stt-key")
@@ -284,19 +286,185 @@ def _voice_check() -> None:
 
 
 def cmd_stt_model(args: argparse.Namespace) -> int:
+    """The speech-to-text choices, kept in settings.toml's [voice]."""
+    changes = {}
+    try:
+        if args.model:
+            changes["stt_model"] = config.parse_setting("stt_model", args.model)
+        if args.providers is not None:
+            changes["stt_providers"] = config.parse_setting("stt_providers", args.providers)
+        if args.language is not None:
+            changes["stt_language"] = config.parse_setting("stt_language", args.language)
+        if changes:
+            config.write_settings(changes)
+    except (ValueError, OSError) as exc:
+        return fail(str(exc))
     cfg = config.load()
-    if args.model:
-        cfg["stt_model"] = args.model
-    if args.providers is not None:
-        cfg["stt_providers"] = [p.strip() for p in args.providers.split(",") if p.strip()]
-    if args.language is not None:
-        cfg["stt_language"] = args.language.strip()
-    if args.model or args.providers is not None or args.language is not None:
-        config.save(cfg)
     providers = ", ".join(cfg["stt_providers"]) or "(OpenRouter's choice)"
     say(f"model:     {cfg['stt_model']}")
     say(f"providers: {providers}, then any other")
     say(f"language:  {cfg['stt_language'] or '(detected)'}")
+    return 0
+
+
+def _settings_now() -> tuple:
+    """settings.toml's path, what it sets, its problems, and whether it can be used at all."""
+    path = config.settings_path()
+    with contextlib.suppress(OSError):
+        path = config.ensure_settings_file()
+    try:
+        values, problems = config.read_settings_strict(path)
+        return path, values, problems, True
+    except config.SettingsFileError as exc:
+        return path, {}, [str(exc)], False
+
+
+def _after_change(keys: List[str]) -> None:
+    say("The desk picks this up within a few seconds.")
+    if any(k in config.DISPLAY_ENV for k in keys):
+        say("The small display reads display_* as it starts: sudo systemctl restart lantern-display")
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    """Read and change the desk's settings, in settings.toml (docs/configuration.md)."""
+    items = [i for i in args.items if i != "--json"]
+    as_json = args.json or len(items) != len(args.items)  # --json may come after the keys too
+    action = args.action
+    path, values, problems, usable = _settings_now()
+    current = {**config.ALL_DEFAULTS, **values}
+
+    if action == "path":
+        say(str(path))
+        return 0
+    if action == "check":
+        if as_json:
+            say(json.dumps({"path": str(path), "usable": usable, "problems": problems, "set": values}, indent=2))
+        elif not problems:
+            say(f"{path} is fine: {len(values)} of {len(config.ALL_DEFAULTS)} settings set, the rest at their defaults.")
+        elif not usable:  # the one problem already names the file
+            say(problems[0])
+        else:
+            say(f"{path}:")
+            for problem in problems:
+                say(f"  {problem}")
+        return 1 if problems else 0
+    for key in items if action in ("get", "unset", "reset") else []:
+        if key not in config.ALL_DEFAULTS:
+            return fail(f"there is no setting called {key}. lantern config lists them.")
+    if action == "list":
+        rows = {key: {"value": current[key], "default": default, "set": key in values,
+                      "section": config.SETTINGS_INFO[key][0], "takes": config.allowed(key),
+                      "about": config.SETTINGS_INFO[key][1], "screens": key in config.SETTINGS_DEFAULTS}
+                for key, default in config.ALL_DEFAULTS.items()}
+        if as_json:
+            say(json.dumps(rows, indent=2))
+            return 0
+        say(f"{path}" + ("" if usable else "  (has a mistake: lantern config check)"))
+        for section in config.SECTIONS:
+            say(f"\n[{section}]")
+            for key, row in rows.items():
+                if row["section"] != section:
+                    continue
+                shown = json.dumps(row["value"], ensure_ascii=False)
+                say(f"  {key} = {shown}" + ("" if row["set"] else "   (default)"))
+                say(f"      {row['about']}. Takes {row['takes']}.")
+        say("\nChange one with: lantern config set KEY=VALUE. docs/configuration.md has more.")
+        return 0
+    if action == "get":
+        keys = items or list(config.ALL_DEFAULTS)
+        if as_json:
+            say(json.dumps({k: current[k] for k in keys}, indent=2, ensure_ascii=False))
+        else:
+            for key in keys:
+                shown = json.dumps(current[key], ensure_ascii=False)
+                say(shown if len(keys) == 1 else f"{key} = {shown}")
+        return 0
+
+    if not items:
+        return fail(f"say what to {action}: lantern config {action} " + ("KEY=VALUE ..." if action == "set" else "KEY ..."))
+    if action == "set" and len(items) == 2 and "=" not in items[0]:
+        items = [f"{items[0]}={items[1]}"]  # lantern config set theme light
+    changes = {}
+    for item in items:
+        if action == "set":
+            key, sep, text = item.partition("=")
+            if not sep:
+                return fail(f"set takes KEY=VALUE, like dim_after_s=300 (not {item!r}).")
+            try:
+                changes[key.strip()] = config.parse_setting(key.strip(), text)
+            except ValueError as exc:
+                return fail(str(exc))
+        else:
+            changes[item] = None
+    if "default_profile" in changes:
+        problem = _unknown_bot(str(changes["default_profile"]))
+        if problem:
+            return fail(problem)
+    try:
+        config.write_settings(changes)
+    except (ValueError, OSError) as exc:
+        return fail(str(exc))
+    values, _ = config.read_settings_file(path)
+    for key in changes:
+        say(f"{key} = {json.dumps(values.get(key, config.ALL_DEFAULTS[key]), ensure_ascii=False)}"
+            + ("" if key in values else "   (default)"))
+    _after_change(list(changes))
+    return 0
+
+
+def _bots() -> tuple:
+    """The bots (Hermes profiles) the running service knows, and its state."""
+    with connect() as h:
+        status = h.request("status")["status"]
+    return status.get("profiles") or [], status.get("state")
+
+
+def _unknown_bot(name: str) -> str:
+    """Why ``name`` cannot be the default bot, or "" when it can (or the desk cannot tell yet)."""
+    try:
+        bots, state = _bots()
+    except LanternError:
+        return ""
+    names = [b["name"] for b in bots]
+    if state != "ready" or not names or name in names:
+        return ""
+    return f"Hermes has no bot called {name}. It has: {', '.join(names)}."
+
+
+def cmd_bot(args: argparse.Namespace) -> int:
+    """List the bots (Hermes profiles), or choose the one the desk talks to."""
+    try:
+        bots, state = _bots()
+    except LanternError as exc:
+        return fail(f"{exc} The bots come from Hermes, through the running service.")
+    if state != "ready" or not bots:
+        return fail(f"the desk isn't connected to Hermes ({state}), so it can't list the bots. lantern status says why.")
+    _, values, _, _ = _settings_now()
+    current = values.get("default_profile", config.SETTINGS_DEFAULTS["default_profile"])
+    if not args.name:
+        if args.json:
+            say(json.dumps([{**{k: b.get(k) for k in ("name", "display_name", "is_default")},
+                             "chosen": b["name"] == current} for b in bots], indent=2))
+            return 0
+        for b in bots:
+            mark = "*" if b["name"] == current else " "
+            extra = "  (Hermes's default)" if b.get("is_default") else ""
+            say(f" {mark} {b['name']:<20} {b['display_name']}{extra}")
+        if current not in [b["name"] for b in bots]:
+            say(f"\nThe desk is set to {current}, which Hermes doesn't have, so it talks to Hermes's default.")
+        say("\nChoose one with: lantern bot NAME")
+        return 0
+    wanted = args.name.strip()
+    match = next((b for b in bots if b["name"] == wanted), None) or next(
+        (b for b in bots if wanted.lower() in (b["name"].lower(), str(b["display_name"]).lower())), None)
+    if match is None:
+        return fail(f"Hermes has no bot called {wanted}. It has: {', '.join(b['name'] for b in bots)}.")
+    try:
+        config.write_settings({"default_profile": match["name"]})
+    except (ValueError, OSError) as exc:
+        return fail(str(exc))
+    say(f"The desk talks to {match['display_name']} ({match['name']}) now.")
+    _after_change(["default_profile"])
     return 0
 
 
@@ -405,6 +573,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--providers", metavar="A,B", help="providers to try first, in order (empty: OpenRouter's choice)")
     p.add_argument("--language", metavar="CODE", help="what you speak, like en (empty: detected, a little slower)")
     p.set_defaults(fn=cmd_stt_model)
+
+    p = sub.add_parser("config", help="read and change the desk's settings, in settings.toml (docs/configuration.md)",
+                       description="Every setting the desk keeps in settings.toml: what it does, what it takes, and its "
+                                   "value. The desk picks up a change within a few seconds. No secret is ever here: "
+                                   "see lantern signin and lantern stt-key.")
+    p.add_argument("action", nargs="?", choices=("list", "get", "set", "unset", "reset", "check", "path"), default="list",
+                   help="list (the default): every setting; get KEY...; set KEY=VALUE...; unset KEY... (back to the "
+                        "default; reset is the same); check: what is wrong in the file; path: where it is")
+    p.add_argument("--json", action="store_true", help="as JSON, for scripts and agents")
+    p.add_argument("items", nargs=argparse.REMAINDER, metavar="KEY[=VALUE]")
+    p.set_defaults(fn=cmd_config)
+
+    p = sub.add_parser("bot", help="list the bots (Hermes profiles), or choose the one the desk talks to")
+    p.add_argument("name", nargs="?", help="the bot to talk to")
+    p.add_argument("--json", action="store_true", help="as JSON, for scripts and agents")
+    p.set_defaults(fn=cmd_bot)
 
     p = sub.add_parser("talk", help="send a voice message from the desk's microphone (or a WAV file), "
                        "and print the words, the timings and the answer")

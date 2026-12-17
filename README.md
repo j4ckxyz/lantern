@@ -57,6 +57,9 @@ version is still in the history.
   restart, no new port.
 - **One small service holds the connection and the sign-in.** The screen talks only to it, over
   127.0.0.1, and never sees a credential. `docs/local-api.md` is the contract between them.
+- **Every setting is in one plain file**, `/etc/lantern/settings.toml`, that you or a coding agent
+  can edit (or change with `lantern config`); the desk follows within seconds.
+  [docs/configuration.md](docs/configuration.md) is the reference, written for an agent to follow.
 - **Agent output is treated as untrusted.** Markdown is sanitised, and nothing navigates away from
   the chat. Link previews refuse private and tailnet addresses.
 

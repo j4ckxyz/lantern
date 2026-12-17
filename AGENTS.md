@@ -1,7 +1,8 @@
 # AGENTS.md
 
 How to work on Lantern. `README.md` is the overview for people; `PLAN.md` is the plan and its
-milestones; `docs/local-api.md` is the contract between the screen and the service.
+milestones; `docs/local-api.md` is the contract between the screen and the service;
+`docs/configuration.md` is every setting, for a person or an agent setting a desk up.
 
 ## What this is
 
@@ -31,6 +32,7 @@ hardware.
 | Path | What it is |
 |---|---|
 | `src/lantern/dashboard.py` | **The only file that speaks Hermes's dashboard API**. It covers the WebSocket (mode detection, refused-key retry, heartbeat), the per-mode request shapes, history, speech |
+| `src/lantern/config.py` | Where things are kept; every setting (`SETTINGS_INFO`), how each is checked, and `settings.toml`: written with comments, edited line by line, read again when it changes. `docs/configuration.md` is the reference, and a test keeps it in step |
 | `src/lantern/auth.py` | Native sign-in (PKCE, bearer tokens), refresh, the saved password, a tiny HTTP client |
 | `src/lantern/conversation.py` | Profiles, main chats, the open chat, turn assembly from Hermes's events, prompts |
 | `src/lantern/media.py` | `MEDIA:` tags (Hermes's own rules), media ids, fetching and caching the bytes |

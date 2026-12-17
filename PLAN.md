@@ -455,7 +455,8 @@ remembers the choice.
 | Security | Settings PIN: set, change or remove |
 | System | Version, check for updates, install, roll back, restart the app, reboot, power off, and a support bundle (redacted logs, saved where Tailscale SSH can collect them) |
 
-Changes take effect at once and are saved in `/var/lib/lantern/settings.json`. The PIN is
+Changes take effect at once and are saved in `/etc/lantern/settings.toml`, a commented file people
+and agents can edit too (`docs/configuration.md`). The PIN is
 stored as a scrypt hash.
 
 ## 5. The device image and boot

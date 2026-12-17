@@ -753,6 +753,9 @@ def _open_touch(found: Dict[str, str]) -> Tuple[int, Optional[Tuple[int, int]], 
 
 
 def main(args: argparse.Namespace) -> int:
+    from .. import config
+
+    config.apply_display_settings()  # settings.toml's display_* win over /etc/default/lantern-display
     if args.list:
         found = framebuffers()
         if not found:

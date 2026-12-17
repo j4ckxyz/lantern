@@ -354,6 +354,36 @@ Linux (x86_64), Python 3.12. Still no Pi, panel, keyboard on the display, button
   this account cannot open input devices.
 - ShellCheck clean on the device scripts. The Python suite and Vitest pass.
 
+## Settings in a file, on a development machine (17 December 2026, later still)
+
+Linux (x86_64), Python 3.12, against the stand-in Hermes. Not run on a Pi or under systemd.
+
+- **The file** (`settings.toml`): written with every setting under its section, commented
+  out at its default and described; a value set by hand, or by the screen, changes only its own
+  line, and every comment and blank line stays; a value over several lines is rewritten rather
+  than broken; a setting set twice, one that does not exist, a wrong type or a value out of range
+  each said plainly, and a file that is not TOML left alone (nothing in it used, the screen's
+  changes refused) until it is fixed.
+- **Carrying a desk over**: `settings.json` (renamed `settings.json.old`), the speech-to-text
+  choices in `config.json` (taken out of it), and the small display's
+  `/etc/default/lantern-display` all carried into a new `settings.toml` once; deleting the file
+  later gives the defaults, not the old values again. `/etc/lantern` used only once the file is
+  there or the folder may be written, so a desk that has not run the new installer keeps working.
+- **The service**: a line changed in the file reaches the screen within the 2 s it polls; a change
+  from the screen lands in the file; a broken file sends the screen a notice and changes nothing;
+  `default_profile` changed in the file or with `lantern bot` moves the desk to that bot's main
+  chat when it has one chat.
+- **`lantern config`** by hand: `list`, `get`, `set` (several at once, refusing a value it cannot
+  use, with what it takes), `unset`, `check` and `path`, and `--json`; `lantern bot` listing and
+  choosing by name or display name; `lantern stt-model` writing the file.
+- **The small display** takes its `[display]` settings from the file before
+  `/etc/default/lantern-display` (`lantern display` and `lantern talk`), so the file wins.
+- `docs/configuration.md` describes every setting and section (a test keeps it so).
+- `install.sh`: ShellCheck clean, but not run. It now makes `/etc/lantern` the service's own folder,
+  the unit may write it (`ReadWritePaths`), and `--rotate` on a small display also changes
+  `display_rotate` in the file. None of this was tried under systemd.
+- The Python suite (238), Vitest (31) and Playwright (154) pass.
+
 ## Not run yet
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk

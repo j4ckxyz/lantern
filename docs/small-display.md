@@ -91,7 +91,7 @@ the panel's size (`make display-shots` draws them).
   keys are ignored for 0.3 seconds after waking, so a tap on a dark screen can never answer an
   approval. These are
   the desk's own settings (`dim_after_s`, `off_after_s`, `quiet_start`, `quiet_end` in
-  `/var/lib/lantern/settings.json`).
+  `/etc/lantern/settings.toml`; [configuration.md](configuration.md)).
 - **Colour:** true black with cards a step lighter, neutral greys and one accent, amber by
   default. The desk's `accent` setting changes it (`amber`, `green`, `blue` or `white`); warnings
   stay coral and errors red. `light` is a light grey screen with white cards; `mono`, for a
@@ -311,22 +311,23 @@ allows once and a hold denies** (Deny fills as you hold it, and answers when ful
 that to answer nothing). The button on the header, a mouse's left button and a small pad's keys
 are the button already.
 
-Two of the desk's settings, in `/var/lib/lantern/settings.json`:
+Two of the desk's settings, in `/etc/lantern/settings.toml` ([configuration.md](configuration.md)):
 
 | Setting | Values | What it does |
 |---|---|---|
 | `button` | `""` (the usual buttons), a name (`f13` to `f24`, `f1` to `f12`, `pause`, `scrolllock`, `insert`, `menu`, `home`, `end`, `printscreen`, `compose`, `playpause`, `mute`, `ok`, `select`, `voice`), or a key's number from `linux/input-event-codes.h` | Which key is the button. A key that types (letters, Space, Enter) cannot be |
 | `button_approval` | `tap` (the default), `hold` | What the button does on an approval. `tap`: a tap allows once and a hold denies. `hold`: a tap moves between Deny and Allow once, and holding for a second answers with the one shown |
 
-To change them, stop the service, edit the file as its account, and start it again:
+Change them with `lantern config`, or by editing the file; the display follows within a few
+seconds:
 
 ```sh
-sudo systemctl stop lantern
-sudo -u lantern nano /var/lib/lantern/settings.json   # add "button": "f13",
-sudo systemctl start lantern
+lantern config set button=f13
+lantern config set button_approval=hold
 ```
 
-A value the desk does not recognise is dropped, and the usual buttons are used.
+A value the desk cannot use is refused (or, in the file, left at its default, and
+`lantern config check` says why), and the usual buttons are used.
 
 ### Nothing at all
 
@@ -418,9 +419,29 @@ What `--small-display` changes from the Touch Display 2 install:
 
 ## Settings
 
-`/etc/default/lantern-display`, then `sudo systemctl restart lantern-display`:
+The display's own settings are the `[display]` section of `/etc/lantern/settings.toml`
+([configuration.md](configuration.md#display)), read as it starts:
 
-| Setting | What it does |
+```sh
+lantern config set display_fb=fb_ili9341 display_keymap=gb
+sudo systemctl restart lantern-display
+```
+
+| In settings.toml | What it does |
+|---|---|
+| `display_fb` | Which framebuffer: a driver's name such as `fb_ili9341` (steady across boots, where `/dev/fb` numbers can swap), or a device such as `/dev/fb1`. Empty: found by itself, a small panel's own before the HDMI output's |
+| `display_rotate` | Turns the picture clockwise in software: 0, 90, 180 or 270. Prefer the driver's `rotate=`, which turns touch too |
+| `display_theme` | `dark` (true black, for the panel's black glass), `light`, or `mono` for a one-colour panel. Empty: the desk's `theme` |
+| `display_touch` | The touch panel: a device such as `/dev/input/event0`, a name such as `ADS7846 Touchscreen`, or `off`. Empty: found by itself |
+| `display_keys` | `off` to read no keyboards, mice or buttons. Empty: every one plugged in ([Without touch](#without-touch)) |
+| `display_keymap` | The keyboard's layout for typing: `gb` or `us`. Empty: the Pi's own (`XKBLAYOUT` in `/etc/default/keyboard`), else American ([Typing](#typing)) |
+
+The display shares the desk's `text_size`, `theme`, `accent` and `mic`. Earlier versions kept these
+settings in `/etc/default/lantern-display`, as environment variables; that still works, and the
+first start of this version carries them into `settings.toml`, which wins wherever it sets the same
+thing. The variables, for scripts and development:
+
+| Variable | What it does |
 |---|---|
 | `LANTERN_DISPLAY_FB` | Which framebuffer: a driver's name such as `fb_ili9341` (steady across boots, where `/dev/fb` numbers can swap), or a device such as `/dev/fb1`. Empty: found by itself, a small panel's own before the HDMI output's |
 | `LANTERN_DISPLAY_ROTATE` | Turns the picture clockwise in software: 0, 90, 180 or 270. Prefer the driver's `rotate=`, which turns touch too. `install.sh --small-display --rotate 90` sets it |

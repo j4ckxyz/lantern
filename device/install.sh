@@ -142,6 +142,9 @@ make_accounts() {
     # The screen needs the display, input and sound; and the start URL, which group lantern can read.
     usermod -a -G video,render,input,audio,lantern kiosk
     install -d -m 0700 -o lantern -g lantern /var/lib/lantern
+    # settings.toml lives here, for people and agents to edit (docs/configuration.md). The service
+    # writes the screens' changes back into it, so the folder is its own. No secret is ever here.
+    install -d -m 0755 -o lantern -g lantern /etc/lantern
 }
 
 install_release() {
@@ -234,13 +237,17 @@ configure_small_display() {
     else
         echo "LANTERN_DISPLAY_ROTATE=$ROTATE" >>"$settings"
     fi
+    # Once the desk has made settings.toml, its [display] section wins over the line above.
+    local toml=/etc/lantern/settings.toml
+    if [ -f "$toml" ] && grep -Eq '^#? *display_rotate *=' "$toml"; then
+        sed -Ei "s/^#? *display_rotate *=.*/display_rotate = $ROTATE/" "$toml"
+    fi
 }
 
 configure_display() {
     [ "$SMALL" = 1 ] && { configure_small_display; return; }
     say "Turning the screen to $ROTATE degrees ($( [ "$ROTATE" = 0 ] || [ "$ROTATE" = 180 ] && echo portrait || echo landscape))"
     # The kiosk reads this at start and turns the output inside cage (kiosk.sh).
-    install -d /etc/lantern
     printf '%s\n' "# The desk's screen orientation, read by the kiosk at start. 90 and 270 are landscape" \
         "# (one for each way up), 0 is the panel's native portrait. Set by install.sh --rotate." \
         "ROTATE=$ROTATE" >/etc/lantern/display

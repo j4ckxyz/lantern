@@ -185,7 +185,12 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 
 ### Settings
 
-Kept by the service in `$LANTERN_HOME/settings.json`, so they survive restarts and updates.
+Kept in `settings.toml` ([configuration.md](configuration.md)), so they survive restarts and updates.
+People and agents edit that file too: a change there reaches every screen as a `settings` event
+within a few seconds, and a value the service cannot use is left at its default (with a `notice`).
+While the file has a mistake that stops it being read, `settings.set` is refused with an error
+saying so. The file holds a few more settings (speech to text, the small display's panel) that no
+screen can change.
 
 | Key | Values | Default |
 |---|---|---|

@@ -94,6 +94,18 @@ class _Voice:
         self.pcm = bytearray()
 
 
+SETTINGS_POLL_S = 2.0  # how often settings.toml is looked at for changes
+
+
+def _stamp(path: Path) -> Optional[Tuple[int, int, int]]:
+    """Enough to tell that a file changed (or was replaced) without reading it."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
 class Service:
     def __init__(self, home: Optional[Path] = None, port: int = 8765, dev: bool = False, token: str = ""):
         from . import net
@@ -126,6 +138,8 @@ class Service:
         self._voice_available = False  # as the last hello said
         self.desk = DeskHost(self.home, self.broadcast)
         self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
+        self._settings_seen: Optional[Tuple[int, int, int]] = None  # settings.toml as last read
+        self._settings_task: Optional[asyncio.Task] = None
         self._setup_auth()
 
     def _setup_auth(self) -> None:
@@ -152,12 +166,21 @@ class Service:
         self._unix = await asyncio.start_unix_server(self._serve_unix, path=str(path), limit=SOCKET_LIMIT)
         os.chmod(path, 0o600)
         log.info("local socket at %s", path)
+        try:
+            settings_file = config.ensure_settings_file(self.home)
+            self._settings_seen = _stamp(settings_file)
+            self.settings = config.load_settings(self.home)  # what was carried over, the first time
+        except (OSError, ValueError) as exc:
+            log.warning("can't make %s: %s", config.settings_path(self.home), exc)
+        self._settings_task = asyncio.ensure_future(self._watch_settings())
         if self.settings.get("hermes_tools"):
             await self.desk.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
+        if self._settings_task is not None:
+            self._settings_task.cancel()
         if self.pairing is not None:
             await self.pairing.stop()
         await self.desk.stop()
@@ -303,6 +326,67 @@ class Service:
         if state == READY and self.pairing is not None and self.pairing.state in ("waiting", "working"):
             await self.pairing.stop("done")  # signed in (here or from the phone): the page closes
 
+    # -- settings -------------------------------------------------------------------------
+
+    async def _watch_settings(self) -> None:
+        """Follow settings.toml: what a person or an agent changes in it reaches every screen within
+        a few seconds, with no restart."""
+        path = config.settings_path(self.home)
+        while not self._stopping:
+            await asyncio.sleep(SETTINGS_POLL_S)
+            stamp = _stamp(path)
+            if stamp != self._settings_seen:
+                self._settings_seen = stamp
+                with contextlib.suppress(Exception):
+                    await self.reload_settings()
+
+    async def reload_settings(self) -> Dict[str, Any]:
+        """Read settings.toml again and apply what changed. A file that is not TOML changes nothing
+        until it is fixed; a value it cannot use is left at its default. Returns the changes."""
+        path = config.settings_path(self.home)
+        if not path.exists():  # removed: back to the defaults, in a fresh file to edit
+            with contextlib.suppress(OSError):
+                config.write_file(path, config.template(), 0o644)
+                self._settings_seen = _stamp(path)
+        try:
+            values, problems = config.read_settings_strict(path)
+        except config.SettingsFileError as exc:
+            log.warning("%s", exc)
+            self.broadcast({"type": "notice", "level": "warning", "ttl_s": 12,
+                            "text": "settings.toml has a mistake, so nothing in it changed. lantern config check says where."})
+            return {}
+        for problem in problems:
+            log.warning("%s", problem)
+        wanted = dict(config.SETTINGS_DEFAULTS)
+        wanted.update({k: v for k, v in values.items() if k in config.SETTINGS_DEFAULTS})
+        changes = {k: v for k, v in wanted.items() if self.settings.get(k) != v}
+        if changes:
+            log.info("settings.toml changed %s", ", ".join(sorted(changes)))
+            await self._apply_settings(changes)
+        if problems:
+            self.broadcast({"type": "notice", "level": "warning", "ttl_s": 12, "text":
+                            f"settings.toml has {len(problems)} {'value' if len(problems) == 1 else 'values'} the desk "
+                            "can't use. lantern config check says which."})
+        return changes
+
+    async def _apply_settings(self, changes: Dict[str, Any]) -> None:
+        """Settings changed (from a screen, or settings.toml): tell every screen, and do what follows."""
+        self.settings.update(changes)
+        self.broadcast({"type": "settings", "settings": dict(self.settings)})
+        if "hermes_tools" in changes:
+            asyncio.ensure_future(self._desk_tools(bool(changes["hermes_tools"])))
+        if self.settings.get("conversations") or self.hermes is None or self.state != READY:
+            return
+        view = self.conversation.view
+        profile = self.settings.get("default_profile") or "default"
+        names = [p["name"] for p in self.conversation.profiles]
+        profile = profile if profile in names else view["profile"]
+        if (changes.get("conversations") is False and view.get("kind") != "main") or (
+                "default_profile" in changes and profile != view.get("profile")):
+            # The simple desk's one conversation is the default bot's main chat.
+            with contextlib.suppress(Exception):
+                await self.conversation.open(profile, None)
+
     # -- what clients see -----------------------------------------------------------------
 
     def snapshot(self) -> Dict[str, Any]:
@@ -427,17 +511,13 @@ class Service:
             changes = config.clean_settings(msg.get("changes"))
             if not changes:
                 raise LanternError("Nothing to change.")
-            self.settings.update(changes)
-            config.save_settings(self.settings, self.home)
-            self.broadcast({"type": "settings", "settings": dict(self.settings)})
-            if "hermes_tools" in changes:
-                asyncio.ensure_future(self._desk_tools(bool(changes["hermes_tools"])))
-            if changes.get("conversations") is False and self.conversation.view.get("kind") != "main":
-                # Back to the simple desk: its one conversation is the main chat.
-                with contextlib.suppress(Exception):
-                    profile = self.settings.get("default_profile") or "default"
-                    names = [p["name"] for p in self.conversation.profiles]
-                    await self.conversation.open(profile if profile in names else self.conversation.view["profile"], None)
+            try:
+                self._settings_seen = _stamp(config.write_settings(changes, self.home))
+            except ValueError as exc:  # settings.toml has a mistake a person must fix first
+                raise LanternError(str(exc)) from None
+            except OSError as exc:
+                log.warning("can't save the settings in %s: %s", config.settings_path(self.home), exc)
+            await self._apply_settings(changes)
             return {"settings": dict(self.settings)}
         if op == "setup":
             await self.configure(str(msg.get("url") or ""))
