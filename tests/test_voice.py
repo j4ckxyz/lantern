@@ -946,6 +946,8 @@ def test_esc_throws_a_recording_away(run, short_tmp, desk_ctx, openrouter, monke
 def test_the_one_button_allows_with_a_tap_and_denies_with_a_hold(run, short_tmp, desk_ctx, monkeypatch):
     async def main():
         async with pressed(short_tmp, desk_ctx, monkeypatch, kind="button") as (fake, service, screen, display, board):
+            await screen.op("settings.set", changes={"button_approval": "tap"})  # not the default: chosen
+            await until(lambda: display.model.settings.get("button_approval") == "tap", what="the setting")
             start = len(screen.events)
             await screen.op("send", text="please approve this")
             await until(lambda: "once" in display.painter.buttons, what="the buttons")
@@ -972,8 +974,7 @@ def test_the_one_button_allows_with_a_tap_and_denies_with_a_hold(run, short_tmp,
 def test_the_one_button_can_switch_and_hold_to_answer(run, short_tmp, desk_ctx, monkeypatch):
     async def main():
         async with pressed(short_tmp, desk_ctx, monkeypatch, kind="button") as (fake, service, screen, display, board):
-            await screen.op("settings.set", changes={"button_approval": "hold"})
-            await until(lambda: display.model.settings.get("button_approval") == "hold", what="the setting")
+            # The default: no single tap allows anything.
             start = len(screen.events)
             await screen.op("send", text="please approve this")
             await until(lambda: "once" in display.painter.buttons, what="the buttons")

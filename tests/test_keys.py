@@ -200,9 +200,15 @@ def test_approval_buttons_with_keys_are_slimmer_and_show_the_choice():
     assert painter.hint == "← → to choose, Enter to answer"
 
 
-def test_with_the_button_alone_a_tap_allows_and_a_hold_denies_by_default():
+def test_with_the_button_alone_a_press_switches_by_default_and_tap_allows_if_chosen():
+    model, now, wall = demo.scene("button-approval")
+    model.settings.pop("button_approval", None)
+    painter = Painter(320, 240, canvas.RGB24)
+    painter.paint(model, now, wall)
+    assert painter.hint == "Press to switch, hold to answer" and painter.focus == "deny"  # no single tap allows
     for size in [(320, 240), (240, 320)]:
         model, now, wall = demo.scene("button-approval")
+        model.settings["button_approval"] = "tap"
         painter = Painter(*size, canvas.RGB24)
         painter.paint(model, now, wall)
         assert painter.hint in ("Tap to allow once, hold to deny", "Tap: allow once. Hold: deny", "Tap: allow. Hold: deny")
@@ -478,6 +484,9 @@ def test_the_typing_screens_fit_and_say_what_to_do():
     model, now, wall = demo.scene("keyboard-approval")
     model.settings.update(button="f13")
     painter.paint(model, now, wall)
+    assert painter.hint == "← → to choose, Enter to answer"  # the default: no single tap allows
+    model.settings.update(button_approval="tap")
+    painter.paint(model, now, wall)
     assert painter.hint == "← → and Enter, or tap F13 to allow"
 
 
@@ -554,8 +563,9 @@ def test_a_key_of_its_own_on_a_keyboard_allows_with_a_tap(run, short_tmp, desk_c
 
     async def main():
         async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen_, display, board):
-            await screen_.op("settings.set", changes={"button": "f13"})
-            await until(lambda: display.button == 183, what="the button setting")
+            await screen_.op("settings.set", changes={"button": "f13", "button_approval": "tap"})
+            await until(lambda: display.button == 183 and display.model.settings.get("button_approval") == "tap",
+                        what="the button settings")
             start = len(screen_.events)
             await screen_.op("send", text="please approve this")
             await until(lambda: "deny" in display.painter.buttons, what="the buttons")

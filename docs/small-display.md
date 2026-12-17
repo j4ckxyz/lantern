@@ -89,7 +89,7 @@ the panel's size (`make display-shots` draws them).
   answers, and the service enforces that, whatever a screen sends. Without touch, the buttons
   are slimmer and sit above the dock: the choice a press would give is filled and the other
   outlined, and the dock says how to answer ([What the keys do](#what-the-keys-do)). With a
-  keyboard that is Deny to begin with; with the one button, a tap allows once and a hold denies. With nothing to press, there are no buttons, the
+  keyboard that is Deny to begin with, and so it is with the one button, where a press switches and a hold answers (`button_approval` `tap` makes a tap allow once). With nothing to press, there are no buttons, the
   question's pages go round by themselves, and the dock says "Answer this on another device".
 - **Not calibrated yet:** until `lantern display --calibrate` has run, a note above the
   conversation says so, with the command.
@@ -330,14 +330,14 @@ Two of the desk's settings, in `/etc/lantern/settings.toml` ([configuration.md](
 | Setting | Values | What it does |
 |---|---|---|
 | `button` | `""` (the usual buttons), a name (`f13` to `f24`, `f1` to `f12`, `pause`, `scrolllock`, `insert`, `menu`, `home`, `end`, `printscreen`, `compose`, `playpause`, `mute`, `ok`, `select`, `voice`), or a key's number from `linux/input-event-codes.h` | Which key is the button. A key that types (letters, Space, Enter) cannot be |
-| `button_approval` | `tap` (the default), `hold` | What the button does on an approval. `tap`: a tap allows once and a hold denies. `hold`: a tap moves between Deny and Allow once, and holding for a second answers with the one shown |
+| `button_approval` | `hold` (the default), `tap` | What the button does on an approval. `hold`: a tap moves between Deny and Allow once, beginning on Deny, and holding for a second answers with the one shown, so no single tap allows anything. `tap`: a tap allows once and a hold denies |
 
 Change them with `lantern config`, or by editing the file; the display follows within a few
 seconds:
 
 ```sh
 lantern config set button=f13
-lantern config set button_approval=hold
+lantern config set button_approval=tap
 ```
 
 A value the desk cannot use is refused (or, in the file, left at its default, and
@@ -360,7 +360,7 @@ empty screen says to plug in a keyboard or a button to talk.
 | Talk | Hold; let go to send | With nothing typed, hold Space; let go to send |
 | Throw a recording away | Press while it is transcribing | Esc (while holding, or while transcribing) |
 | Stop Hermes answering | | Esc, with nothing typed |
-| Approval: allow once | Tap (with `button_approval` `hold`: press to show Allow once, then hold) | → to Allow once, then Enter or Space |
+| Approval: allow once | Press to show Allow once, then hold (with `button_approval` `tap`: a tap) | → to Allow once, then Enter or Space |
 | Approval: deny | Hold: Deny fills, and answers when full | Enter or Space (it starts on Deny) |
 | Approval: the question's pages | They go round by themselves | ↑ ↓ Page Up, Page Down |
 | Hermes's question | | Type an answer, or a choice's number |
