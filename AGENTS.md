@@ -70,7 +70,7 @@ cd ui && npm run dev         # open the Vite address at 640x360, device scale fa
 
 ```sh
 make test                    # pyflakes, the em dash check, pytest (35 to 55 s), Vitest
-cd ui && npm run e2e         # Playwright screenshots and flows: landscape 640x360 and portrait 360x640, scale 2
+cd ui && npm run e2e         # Playwright screenshots and flows: 640x360 and 360x640 at scale 2; 320x240 and 240x320 at scale 1
 ```
 
 Unix socket paths are limited to about 100 characters, so tests that start the service use the
@@ -102,7 +102,8 @@ it with `-o faulthandler_timeout=20`.
 
 1. `make test` passes, and `cd ui && npm run build && npm run e2e` pass.
 2. If you touched the UI, look at the screenshots in both themes and at comfortable and large text,
-   in landscape (the desk's normal way round) and portrait. If you touched the small display,
+   in landscape (the desk's normal way round) and portrait, and at 320x240 and 240x320 at scale 1
+   (the web screen's small layout, `styles/mini.css`). If you touched the small display,
    look at its screens: `lantern display --demo <scene> --png x.png --size 320x240` (and
    240x320, and `--theme light`), or `make display-shots`.
 3. If you touched `device/`, ShellCheck is clean, and you said plainly what has not been run on a

@@ -88,7 +88,8 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
     missing thing only once. "Future" sends unknown events and fields and lists refused keys the
     session-authority way: the desk still works.
 - The screen, at scale 2 in Playwright's Chromium, in landscape (640x360 CSS pixels, the panel's
-  1280x720 turned, as the desk stands) and portrait (360x640):
+  1280x720 turned, as the desk stands) and portrait (360x640), and at scale 1 at 320x240 and
+  240x320 (the web screen's small layout, for a kiosk on a small panel):
   - 31 unit tests: Markdown and sanitising, including XSS payloads; the typing pace; protocol state;
   - portrait screenshot and flow tests against the UI's own mock, in both themes and three text
     sizes, including the keyboard (shortcuts, bringing back your last message, focus staying in
@@ -99,12 +100,18 @@ Linux (x86_64), Python 3.12, Node 22, against `lantern fakehermes`:
     panel lists the tools once, that an approval replaces the message box and moves Stop to the
     panel, that sign-in fits without scrolling, and that turning the screen swaps the panel for
     the top bar;
+  - the small `mini` layout: every main screen in both themes and three text sizes, four in
+    portrait, plus checks that the header names the activity and the running tool and returns to
+    the name afterwards, that an approval's buttons and a question's answer box fit on screen with
+    Stop in the header, and that a 5-inch screen keeps its own layouts. Also looked at with every
+    colour cut to 16 bits, as the panel's driver does: the state light shows faint steps at its
+    edge, nothing else changes;
   - screenshots compare colours tightly (`threshold: 0.05`), so a change between navy and true
     black is caught;
   - 7 tests of the built UI against the real service and the stand-in Hermes. They cover the main
     chat with its avatar, streaming with tool chips, pictures, audio and files from `MEDIA:` tags,
     an approval, a new chat getting its title, slash commands, and reading aloud.
-  - 119 Playwright tests against the mock in all, stable over repeated runs.
+  - 154 Playwright tests against the mock in all.
 - A release bundle built with `device/build-bundle.sh` (580 KB). Its checksums verify, and the wheel
   installs into a clean virtualenv. The UI packaged inside it is served with the token check.
 - `device/install.sh`'s edits to `config.txt` and `cmdline.txt`, run twice on copies of Raspberry Pi
@@ -274,3 +281,7 @@ OpenRouter a stand-in HTTP server on 127.0.0.1 (`tests/test_voice.py`).
   arm's length, `lantern talk`, and **any call to the real OpenRouter**: no key was used, so the
   default model and provider order are unmeasured, and the request has only been checked
   against OpenRouter's documentation and a stand-in.
+- **The web screen's small layout on a real panel.** Only run in Playwright's Chromium at
+  320x240 and 240x320. The installer's small-display mode runs `lantern display`, not Chromium,
+  so the kiosk has not been run on the SPI panel at all: not under cage, not at scale 1, and not
+  with its touch.

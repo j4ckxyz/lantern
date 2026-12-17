@@ -84,6 +84,18 @@ Asked for on 19 November 2026, after the first build:
   reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
   only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply
   (a quote in the message), Edit and send again, Read aloud and Copy text.
+- **The web screen on a small panel** (17 December 2026). Apart from `lantern display` (section
+  12), the browser screen now lays out on a small screen too, for a kiosk that runs Chromium on
+  one, such as the 2.8-inch panel at scale 1, where a CSS pixel is about the size of one on the
+  5-inch panel at scale 2. Type keeps its size and the layout gives way: any screen of 480x480 or
+  less gets the `mini` layout (`ui/src/styles/mini.css`). One column; a 40 px header whose avatar
+  carries the state light, with what Hermes is doing and the tool it is running in place of its
+  name and chat title, and the time at the right; sheets as drawers from the right; an approval
+  or question in the message box's place with Stop in the header; the lock screen's clock beside
+  its widgets (stacked at 240x320). Body text is 16/22 px (14 and 18 for compact and large), and
+  the state light is kept small because wide, dark gradients band in 16-bit colour. The
+  installer's `--small-display` mode still runs `lantern display` and no browser; running the
+  kiosk on the SPI panel has not been set up or tried.
 
 ## 1. Decisions
 

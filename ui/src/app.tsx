@@ -10,7 +10,7 @@ import { StatusLine } from './components/StatusLine'
 import { Toasts } from './components/Toasts'
 import { LockScreen } from './components/LockScreen'
 import { TopBar } from './components/TopBar'
-import { Presence } from './components/Presence'
+import { MiniBar, Presence } from './components/Presence'
 import type { AppState } from './protocol/state'
 import type { Settings } from './protocol/types'
 import { client, overlays, run, useApp, useLayout, useOverlays, type Overlay } from './ui'
@@ -219,6 +219,7 @@ export function App() {
   const lock = useLock(s, stack.length > 0)
   const layout = useLayout()
   const side = layout === 'landscape'
+  const mini = layout === 'mini'
   useLook(s)
   useEffect(() => {
     const root = document.documentElement
@@ -250,7 +251,7 @@ export function App() {
 
   return (
     <div class="app">
-      {side ? <Presence s={s} /> : <TopBar s={s} />}
+      {side ? <Presence s={s} /> : mini ? <MiniBar s={s} /> : <TopBar s={s} />}
       <div class="main">
         {side ? null : <StatusLine s={s} />}
         <ChatView s={s} />

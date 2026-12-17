@@ -6,7 +6,8 @@ import { Avatar } from './Avatar'
 import { WidgetCard } from './Widgets'
 
 const timeFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
-const dateFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
+const dayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'long' })
+const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' })
 
 export function LockScreen({ s, onWake }: { s: AppState; onWake: () => void }) {
   const [now, setNow] = useState(() => new Date())
@@ -27,7 +28,9 @@ export function LockScreen({ s, onWake }: { s: AppState; onWake: () => void }) {
     >
       <div class="lock-face">
         <div class="lock-time">{timeFmt.format(now)}</div>
-        <div class="lock-date">{dateFmt.format(now)}</div>
+        <div class="lock-date">
+          <span>{dayFmt.format(now)}</span> <span>{dateFmt.format(now)}</span>
+        </div>
         <div class="lock-who">
           {profile ? <Avatar profile={profile} size={26} /> : null}
           <span>{s.prompt ? `${profile?.display_name || 'Hermes'} needs you` : working ? `${profile?.display_name || 'Hermes'} is working` : `Touch or type to talk to ${profile?.display_name || 'Hermes'}`}</span>

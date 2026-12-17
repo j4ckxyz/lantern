@@ -100,23 +100,33 @@ export async function run(op: string, fields: Record<string, unknown> = {}): Pro
   }
 }
 
-/** Which way round the screen is. The desk is normally landscape (1280x720 at scale 2). */
-export type Layout = 'portrait' | 'landscape'
+/**
+ * Which layout the screen gets. A 5-inch desk is landscape (1280x720 at scale 2) or portrait; a
+ * small panel, such as a 2.8-inch 320x240 SPI display at scale 1, is "mini" either way round: one
+ * column, a slim header that carries Hermes's state, and drawers instead of sheets.
+ */
+export type Layout = 'portrait' | 'landscape' | 'mini'
 
 const landscapeQuery = typeof window !== 'undefined' ? window.matchMedia('(orientation: landscape)') : null
+const miniQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 480px) and (max-height: 480px)') : null
 
 export function currentLayout(): Layout {
+  if (miniQuery?.matches) return 'mini'
   return landscapeQuery?.matches ? 'landscape' : 'portrait'
 }
 
 export function useLayout(): Layout {
   const [layout, setLayout] = useState<Layout>(currentLayout)
   useLayoutEffect(() => {
-    if (!landscapeQuery) return
+    if (!landscapeQuery || !miniQuery) return
     const on = () => setLayout(currentLayout())
     landscapeQuery.addEventListener('change', on)
+    miniQuery.addEventListener('change', on)
     on()
-    return () => landscapeQuery.removeEventListener('change', on)
+    return () => {
+      landscapeQuery.removeEventListener('change', on)
+      miniQuery.removeEventListener('change', on)
+    }
   }, [])
   return layout
 }

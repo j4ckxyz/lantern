@@ -86,6 +86,76 @@ export function Presence({ s }: { s: AppState }) {
   )
 }
 
+/**
+ * The small screen's header (a 2.8-inch panel): the panel's job in one line. The avatar is the
+ * lantern, and its light spills across the top of the screen in the colour of Hermes's state.
+ * While Hermes works, what it is doing takes the place of its name, and the tool it is running
+ * takes the place of the chat's title. The time sits at the right; Stop takes its place while a
+ * question or an approval has taken the message box's.
+ */
+export function MiniBar({ s }: { s: AppState }) {
+  const view = s.view
+  const profile = s.profiles.find((p) => p.name === view?.profile) || s.profiles.find((p) => p.is_default)
+  const name = profile?.display_name || profile?.name || 'Hermes'
+  const title = view ? (view.kind === 'main' ? 'Main chat' : view.title || 'New chat') : ''
+  const m = mood(s)
+  const full = s.settings.conversations
+  const now = useNow(15_000)
+  const turn = m === 'away' ? null : s.turn
+  const running = turn ? turn.tools.filter((t) => t.state === 'running') : []
+  const tool = running[running.length - 1]
+  const line1 = turn ? (s.prompt ? 'Waiting for you' : turn.status || (tool ? 'Working' : turn.text ? 'Writing' : 'Thinking')) : name
+  const line2 = turn ? (tool && !s.prompt ? toolLabel(tool) : '') : full ? title : ''
+  const progress = tool?.progress != null ? Math.round(tool.progress * 100) : null
+  const label = turn ? `${line1}${line2 ? `: ${line2}` : ''}` : `${name}${full && title ? `, ${title}` : ''}`
+  const who = (
+    <>
+      <span class="mb-avatar">{profile ? <Avatar profile={profile} size={26} /> : null}</span>
+      <span class="mb-text" key={turn ? 'work' : 'rest'}>
+        <span class="mb-line1">
+          <span>{line1}</span>
+          {!turn && full ? <Chevron size={13} /> : null}
+        </span>
+        {line2 ? <span class="mb-line2">{line2}</span> : null}
+      </span>
+    </>
+  )
+  return (
+    <>
+      <div class={`mini-light ${m}`} aria-hidden="true">
+        <i class="ml-idle" />
+        <i class="ml-work" />
+        <i class="ml-wait" />
+        <i class="ml-away" />
+      </div>
+      <header class={`minibar ${m}`}>
+        {full && !turn ? (
+          <button class="mb-who" onClick={() => overlays.open({ kind: 'profiles' })} aria-label={`${label}. Switch profile or conversation`}>
+            {who}
+          </button>
+        ) : (
+          <div class="mb-who" role={turn ? 'status' : undefined} aria-live={turn ? 'polite' : undefined} aria-label={label}>
+            {who}
+          </div>
+        )}
+        {s.prompt && s.turn ? (
+          // The message box (and its Stop) gives way to the question, so Stop comes up here.
+          <button class="mb-stop" onClick={() => client().fire('stop')} aria-label="Stop">
+            <Stop size={13} />
+            <span>Stop</span>
+          </button>
+        ) : (
+          <time class="mb-time">{timeFmt.format(new Date(now))}</time>
+        )}
+        <button class="mb-menu" onClick={() => overlays.open({ kind: 'menu' })} aria-label="More" title="More">
+          <More size={18} />
+        </button>
+        {progress != null ? <i class="mb-progress" style={{ width: `${progress}%` }} /> : null}
+      </header>
+    </>
+  )
+}
+
 function State({ s, m }: { s: AppState; m: Mood }) {
   const now = useNow(m === 'away' && s.retryAt ? 500 : 15_000)
   if (s.socket !== 'open') {

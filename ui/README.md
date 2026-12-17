@@ -21,6 +21,11 @@ toolbar at 640x360 (landscape, the desk's normal way round) with a device pixel 
 chromium --app='http://127.0.0.1:5173/?t=dev' --window-size=640,360 --force-device-scale-factor=2
 ```
 
+For a small panel, such as the 2.8-inch one if the kiosk runs on it, use 320x240 at a device pixel
+ratio of 1. Any screen of 480x480 or less gets the small layout (`src/styles/mini.css`): one
+column, a slim header with Hermes's state, and drawers in place of sheets. (The installer's
+small-display mode draws with `lantern display` instead and does not use this page.)
+
 `npm run build` writes `dist/`, which the service serves. The JavaScript and CSS come to about
 115 KB gzipped; the fonts (Inter and JetBrains Mono, self-hosted) are extra.
 
@@ -57,10 +62,10 @@ Anything else is echoed. Wrong address: type one containing `bad`. Wrong passwor
 
 ```sh
 npm test       # Vitest: Markdown and sanitising, the typing pace, links, the event model, copy rules
-npm run e2e    # builds, then Playwright against the mock: landscape 640x360 and portrait 360x640, scale 2
+npm run e2e    # builds, then Playwright against the mock: 640x360 and 360x640 at scale 2, 320x240 and 240x320 at scale 1
 ```
 
-The Playwright suite has two parts:
+The Playwright suite has these parts:
 
 - `tests/e2e/flows.spec.ts` drives the screen: sending, Stop and Esc, approvals, questions, the QR
   sheet, profiles, past conversations, new chat, compacting, older history, reading aloud, media,
@@ -70,6 +75,8 @@ The Playwright suite has two parts:
   large text), with the approved pictures in `tests/e2e/screens.spec.ts-snapshots/`. After a
   deliberate change to the design, run `npx playwright test --update-snapshots=all` and look at
   every new picture before keeping it.
+- `tests/e2e/landscape.spec.ts` and `tests/e2e/mini.spec.ts` do the same for landscape and for
+  small screens (320x240 and 240x320 at scale 1), with a few checks of their own.
 
 The tests move the page's clock to 19 November 2026, 10:30 (London), so dates and times in the
 pictures do not depend on when they run.
