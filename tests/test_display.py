@@ -370,6 +370,12 @@ def test_the_screen_rests_at_the_sooner_of_lock_after_and_dim_after():
     model.activity_at = demo.NOW - 61
     painter.paint(model, demo.NOW, demo.WALL)
     assert painter.mode == "rest"
+    # Just after the machine starts the monotonic clock is small; no page has turned, so it rests
+    # all the same (a fresh CI runner showed this).
+    painter, model = paint("reply")
+    model.activity_at = -100.0
+    painter.paint(model, 100.0, demo.WALL)
+    assert painter.mode == "rest"
 
 
 def test_widget_values_read_as_a_person_writes_them():

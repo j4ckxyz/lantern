@@ -300,7 +300,9 @@ class FakeHermes:
         app.router.add_get("/api/sessions/{sid}", self._session)
         app.router.add_get("/api/sessions/{sid}/messages", self._messages)
         app.router.add_get("/api/files/download", self._download)
-        self._runner = web.AppRunner(app, access_log=None)
+        # A request still running when it stops (an MCP check the desk never answered) is cut off
+        # after a moment rather than aiohttp's minute, longer than a test may take.
+        self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
         await self._runner.setup()
         site = web.TCPSite(self._runner, self.host, self.port)
         await site.start()
@@ -587,7 +589,7 @@ class FakeHermes:
         server = self.mcp_servers[profile][name]
         headers = {"Authorization": f"Bearer {server['token']}", "Accept": "application/json, text/event-stream",
                    "Content-Type": "application/json", "MCP-Protocol-Version": "2025-06-18"}
-        async with aiohttp.ClientSession() as http:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
             body = {"jsonrpc": "2.0", "id": uuid.uuid4().hex[:8], "method": method, "params": params or {}}
             async with http.post(server["url"], json=body, headers=headers) as response:
                 if response.status >= 400:
