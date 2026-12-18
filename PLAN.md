@@ -112,6 +112,14 @@ Asked for on 19 November 2026, after the first build:
   set-up, and never sees a secret (`config.OWNER_ONLY`, each with its reason). Every setting is
   in one list or the other, which a test checks, so a new one has to be placed. A chat Hermes
   asks for waits for the reply it is writing, and every change shows on the screen.
+- **Typefaces from a short list of trusted places** (17 December 2026). Hermes may add a font when
+  asked, never from an address it is given: for the small display, a few bitmap families at a
+  fixed GitHub address with their SHA-256 in the code (Tamzen, Spleen) or on the desk already;
+  for the touch screen and the native screen, any Google Fonts family, from Google's repository,
+  each file checked against its listing's git checksum. Only font files and a licence are written,
+  into a folder of their own, through `links.py`. The small display follows `display_font` while
+  it runs (now a screen setting), and draws any letter a font lacks in Terminus. No dependency:
+  TrueType is not drawn on the small display, which stays bitmap until the native screen.
 - **A message's menu** (19 November 2026). Hold a message (480 ms) or right-click it: six emoji
   reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
   only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply

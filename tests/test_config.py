@@ -25,7 +25,10 @@ def test_every_setting_is_described_and_checked():
         assert section in config.SECTIONS and about and not about.endswith("."), key
         assert config.allowed(key), key
         assert config.check_setting(key, default) == default, key  # every default is a valid value
-    assert set(config.DISPLAY_ENV) <= set(config.FILE_DEFAULTS)
+    # The display's start-up variables come from the file; display_font is a screen setting too,
+    # because the display follows it while it runs.
+    assert set(config.DISPLAY_ENV) - {"display_font"} <= set(config.FILE_DEFAULTS)
+    assert "display_font" in config.SETTINGS_DEFAULTS
 
 
 def test_typed_values_are_read_and_refusals_say_why():

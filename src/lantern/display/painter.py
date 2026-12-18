@@ -249,6 +249,10 @@ class Painter:
         self._moving = False
         self._now = 0.0
 
+    def fonts_changed(self) -> None:
+        """The lettering changed (fonts.use_folder): lay every size out again with it."""
+        self._layouts.clear()
+
     def layout(self, text_size: str) -> Layout:
         if text_size not in self._layouts:
             self._layouts[text_size] = Layout(self.width, self.height, text_size)

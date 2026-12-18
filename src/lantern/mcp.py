@@ -144,6 +144,21 @@ TOOLS: List[Dict[str, Any]] = [
                     "new_chat, it happens once the reply you are writing is finished.",
      "inputSchema": {"type": "object", "properties": {"session_id": {"type": "string"}}, "required": ["session_id"],
                      "additionalProperties": False}},
+    {"name": "list_fonts",
+     "description": "The desk's typefaces: for the small display (bitmap fonts: the one in use, those installed, "
+                    "and those you may install), and for the touch screen (TrueType families installed). Use it "
+                    "before install_font.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "install_font",
+     "description": "Add a typeface and, unless use is false, switch to it. screen \"small_display\": name is one "
+                    "of list_fonts' small display fonts (some are on the desk already, some are fetched from a "
+                    "fixed address and checked against a known checksum). screen \"touch_screen\": name is any "
+                    "Google Fonts family, such as \"Atkinson Hyperlegible\", fetched from Google's own repository "
+                    "and checked file by file; the touch screen uses it once it restarts. Nothing else can be "
+                    "fetched. To go back, change_settings or restore_defaults with display_font or font.",
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string"}, "screen": {"type": "string", "enum": ["small_display", "touch_screen"]},
+         "use": {"type": "boolean"}}, "required": ["name", "screen"], "additionalProperties": False}},
     {"name": "show_notice",
      "description": "Show a short message on the desk's screen for a while (for example a reminder).",
      "inputSchema": {"type": "object", "properties": {

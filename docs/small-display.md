@@ -116,7 +116,8 @@ the panel's size (`make display-shots` draws them).
   and errors red. `light` is a light grey screen with white cards; `mono`, for a
   one-colour panel, draws outlines instead of fills.
 - Text uses Terminus, a bitmap font made for screens like this (`display_font` swaps in other
-  console fonts of the same sizes): 10x20 for replies (30 columns,
+  console fonts of the same sizes, within a few seconds; ask Hermes for Tamzen or Spleen and it
+  adds them, [from a fixed list](configuration.md#looks-colours-and-typefaces)): 10x20 for replies (30 columns,
   9 lines on a full page at 320x240), 8x16 for your message, the bars and the dock. Compact
   text is 8x16 throughout (38 columns by 11 lines); large is 12x24. Emoji are left out; other
   characters the font lacks become their plain letter (é stays é, but a letter with an unusual
