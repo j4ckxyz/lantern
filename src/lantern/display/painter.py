@@ -36,6 +36,7 @@ from . import icons
 from .keys import button_code, button_label
 from .canvas import Canvas, Colour, Icon, PixelFormat, blend
 from .fonts import LADDER, Font, bundled
+from ..theme import ThemeError, contrast, rgb
 from .model import Model, quiet_hours
 from .text import GAP, Line, markdown, plain, shorten
 
@@ -109,11 +110,30 @@ def theme_name(setting: str, wall: float) -> str:
     return "light" if setting == "auto" and 7 <= hour < 19 else "dark"
 
 
-def themed(name: str, accent: str) -> Theme:
+def accent_colour(setting: str, look: str = "", light: bool = False) -> Rgb:
+    """The highlight colour: the look's accent if it has one, else the accent setting (one of
+    ``ACCENTS``, or a colour like #3fb6ff). Both are chosen to read on black; on the light theme a
+    colour is darkened until it reads there too."""
+    code = look or (setting if setting.startswith("#") else "")
+    try:
+        colour = tuple(rgb(code)) if code else None
+    except ThemeError:
+        colour = None
+    if colour is None:
+        return ACCENTS.get(setting, ACCENTS["amber"])[1 if light else 0]
+    if light:
+        for _ in range(20):
+            if contrast(colour, THEMES["light"].surface) >= 4.5:
+                break
+            colour = blend(colour, (0, 0, 0), 0.12)
+    return colour  # type: ignore[return-value]
+
+
+def themed(name: str, accent: str, look: str = "") -> Theme:
     theme = THEMES[name]
     if name == "mono":
         return theme
-    colour = ACCENTS.get(accent, ACCENTS["amber"])[1 if name == "light" else 0]
+    colour = accent_colour(accent, look, name == "light")
     luminance = 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]
     return theme._replace(accent=colour, accent_dim=blend(theme.bg, colour, 0.45),
                           accent_soft=blend(theme.surface, colour, 0.14 if name == "light" else 0.2),
@@ -199,6 +219,7 @@ class Painter:
         self.canvas = Canvas(width, height, fmt)
         self.width, self.height = width, height
         self.theme_override, self.size_override = theme, text_size
+        self.accent_override = ""  # lantern display --accent: to see a colour before choosing it
         self._layouts: Dict[str, Layout] = {}
         self.mode = ""
         self.shown: List[str] = []  # the text drawn in the last frame, for tests and `--once`
@@ -257,7 +278,9 @@ class Painter:
         wall = time.time() if wall is None else wall
         settings = model.settings
         name = theme_name(self.theme_override or str(settings.get("theme") or "dark"), wall)
-        self.t = themed(name, str(settings.get("accent") or "amber"))
+        accent = self.accent_override or str(settings.get("accent") or "amber")
+        look = "" if self.accent_override else str(model.theme.get("accent") or "")
+        self.t = themed(name, accent, look)
         size = self.size_override or str(settings.get("text_size") or "comfortable")
         self.lay = self.layout(size if size in TEXT_SIZES else "comfortable")
         self.shown, self.buttons, self.overflow = [], {}, []

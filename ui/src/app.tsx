@@ -34,7 +34,7 @@ function useLook(s: AppState) {
     root.dataset.theme = effectiveTheme(s.settings.theme)
     root.dataset.textSize = s.settings.text_size
   }, [s.settings.theme, s.settings.text_size, tick])
-  // Colours Hermes chose (already checked by the service): the accent everywhere, the background
+  // The desk's colours (its look, or Hermes's over it; already checked by the service): the accent everywhere, the background
   // and the state light only in the dark theme, so the screen still meets the black glass.
   useEffect(() => {
     const style = document.documentElement.style
@@ -50,6 +50,17 @@ function useLook(s: AppState) {
     set('--aura-work', dark ? rgb(t.aura?.working) : undefined)
     set('--aura-wait', dark ? rgb(t.aura?.waiting) : undefined)
   }, [s.theme, s.settings.theme, tick])
+  // The font setting: a typeface installed on the desk. The service checked the name; it goes
+  // into CSS, so it is checked again here. Lantern's own follow, for any letter it lacks.
+  useEffect(() => {
+    const font = s.settings.font
+    const style = document.documentElement.style
+    if (typeof font === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(font)) {
+      style.setProperty('--font', `"${font}", 'Inter', system-ui, sans-serif`)
+    } else {
+      style.removeProperty('--font')
+    }
+  }, [s.settings.font])
   useEffect(() => speech.setVolume(s.settings.speech_volume), [s.settings.speech_volume])
 }
 

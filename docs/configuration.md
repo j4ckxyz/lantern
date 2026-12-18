@@ -11,6 +11,8 @@ should read [The settings file](#the-settings-file) and then
 |---|---|
 | Anything in [every setting](#every-setting): text size, theme, sleep, quiet hours, the bot, the button, voice, the small display's panel | Edit `/etc/lantern/settings.toml`, or `lantern config set KEY=VALUE` |
 | Which bot (Hermes profile) the desk talks to | `lantern bot NAME` (`lantern bot` lists them; `lantern setup` asks when there is more than one) |
+| The desk's colours | `lantern config set colours=ocean`, or [a look of your own](#looks-colours-and-typefaces) in `/etc/lantern/themes/` |
+| The typeface | `font` (touch screen) and `display_font` (small display), with the fonts in `/etc/lantern/fonts/` |
 | How long before the desk starts a new chat by itself | `lantern config set new_chat_after_s=14400` (seconds; 0 never) |
 | Which chat is open: an earlier one, or a new one | `lantern chats`, then `lantern chats open N` or `lantern chats new` |
 | The Hermes address, and the desk's name | `lantern setup <address> [--name Desk]` |
@@ -133,6 +135,70 @@ lantern chats --json     # for scripts: {"fresh", "open", "chats": [{"id", "prev
 Start a new chat yourself with **New chat** in the menu, `Ctrl`+`N`, `/new`, or `lantern chats new`. A setting of `0`
 keeps one chat going for ever, as before.
 
+## Looks, colours and typefaces
+
+A **look** is the desk's colours: the accent (buttons, links, the light while Hermes works), the
+background (the touch screen's dark theme) and the aura (the soft light behind the touch screen's
+panel: idle, working, waiting). The desk has six of its own, `lantern` (its usual amber),
+`ember`, `forest`, `ocean`, `rose` and `mono`; `colours` chooses one:
+
+```sh
+lantern config set colours=ocean
+```
+
+**A look of your own** is a file in `/etc/lantern/themes/`, named for it. `harbour.toml`:
+
+```toml
+# lantern config set colours=harbour
+preset = "ocean"          # optional: start from one of the desk's own looks
+accent = "#5cc8ff"        # must read on the background (contrast 4.5 or more)
+background = "#05070d"    # the dark theme's background: near black, to meet the panel's glass
+
+[aura]                    # any of the three; the rest come from the preset, or the desk's own
+idle = "#0b3550"
+working = "#2aa0f0"
+waiting = "#f5a640"
+```
+
+Colours are `#rrggbb`. The desk works out text colours itself, and checks every look as it checks
+Hermes's: a file it cannot use leaves the desk's own look, and `lantern config check` says why.
+Edits show within a few seconds. A file named like one of the desk's own looks replaces it.
+
+**Hermes can choose colours too**, through the desk's tools (`hermes_tools`). They go over the
+look, and the last one chosen wins: Hermes's colours stay until you choose or edit a look, and
+**Reset colours** in Settings (or Hermes's own `reset_theme`) puts the look back.
+
+**On the small display** the look gives the highlight colour. With no look (`lantern`), `accent`
+does: `amber`, `green`, `blue`, `white`, or any `#rrggbb` that reads on black. On the light
+theme the colour is darkened until it reads there too. To see one before choosing it:
+`lantern display --demo reply --png look.png --accent "#5cc8ff"` (and `--theme light`).
+
+**Typefaces.** Put font files in `/etc/lantern/fonts/` (the installer tells fontconfig about the
+folder; `fc-list : family` lists what is there), then name the family:
+
+```sh
+sudo cp AtkinsonHyperlegible-*.ttf /etc/lantern/fonts/
+lantern config set font="Atkinson Hyperlegible"
+```
+
+The touch screen switches within a few seconds, with its own font for any letter the new one
+lacks; `""` is its own again. A font file added while the screen is running is seen once it
+restarts: `sudo fc-cache && sudo systemctl restart lantern-kiosk`. The small display draws with PSF console fonts, in a folder of their own:
+
+```sh
+sudo mkdir /etc/lantern/fonts/vga
+sudo cp /usr/share/consolefonts/Uni2-VGA16.psf.gz /usr/share/consolefonts/Uni2-VGA32x16.psf.gz /etc/lantern/fonts/vga/
+lantern config set display_font=vga
+sudo systemctl restart lantern-display
+```
+
+Each font whose letters are one of the display's sizes (6x12, 8x16, 10x20, 12x24 or 16x32 pixels)
+takes that size's place, and a file with "bold" in its name is the bold one; Terminus, built in,
+draws the sizes the folder lacks, so nothing is ever cut off. `lantern display --demo reply --png
+x.png --font /etc/lantern/fonts/vga` shows it first.
+
+Plugins are not built yet; [plugins.md](plugins.md) is a proposal for them.
+
 ## Every setting
 
 The ones marked "file only" are not settings any screen can change: no screen can move your voice
@@ -147,7 +213,9 @@ How the desk looks.
 |---|---|---|---|
 | `text_size` | "compact", "comfortable" or "large" | `"comfortable"` | How big the text is |
 | `theme` | "dark", "light" or "auto" | `"dark"` | Colours. auto is light from 07:00 to 19:00 |
-| `accent` | "amber", "green", "blue" or "white" | `"amber"` | The small display's highlight colour |
+| `colours` (file only) | a look: "lantern", "ember", "forest", "ocean", "rose", "mono", or a file's name in themes/ | `"lantern"` | The desk's look: lantern, ember, forest, ocean, rose, mono, or the name of a file in themes/ beside this one. Hermes may put its own colours over it until it, or this, changes again |
+| `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The small display's highlight colour, when the look does not set one |
+| `font` | a font family's name, such as "Atkinson Hyperlegible", or "" | `""` | The touch screen's typeface: a font family installed on the desk, or one in fonts/ beside this file. Empty: Lantern's own |
 | `brightness` | a number from 0.05 to 1 | `0.8` | The backlight. Not used yet |
 | `touch_keyboard` | "auto" or "always" | `"auto"` | When the touch screen offers its own keyboard. Not used yet |
 
@@ -218,6 +286,7 @@ The small display's panel. Read as it starts: sudo systemctl restart lantern-dis
 | `display_touch` (file only) | a device, a device's name, "off", or "" | `""` | The touch panel: a device such as /dev/input/event0, its name, or off. Empty: found by itself |
 | `display_keys` (file only) | "" or "off" | `""` | off: read no keyboards, mice or buttons. Empty: every one plugged in |
 | `display_keymap` (file only) | "", "gb" or "us" | `""` | The keyboard's layout for typing. Empty: the Pi's own, else us |
+| `display_font` (file only) | the name of a folder in fonts/, or "" | `""` | The small display's lettering: a folder in fonts/ beside this file holding PSF console fonts. Empty: Terminus, built in |
 
 ### `[hermes]`
 
@@ -273,14 +342,16 @@ at the directory below.
 |---|---|---|
 | `/etc/lantern/settings.toml` | [Every setting](#every-setting). Mode 0644 | you, an agent, `lantern config`, `lantern bot`, `lantern stt-model`, the screens |
 | `/etc/lantern/display` | The touch screen's orientation, for the kiosk | `install.sh --rotate` |
+| `/etc/lantern/themes/` | [Looks](#looks-colours-and-typefaces), one `NAME.toml` each | you, an agent |
+| `/etc/lantern/fonts/` | Typefaces for the touch screen, and folders of PSF fonts for the small display | you, an agent |
 | `config.json` | The Hermes address and the desk's name | `lantern setup` |
 | `credentials.json` | The signed-in session and, if you chose to keep it, the password. Mode 0600 | `lantern setup`, `lantern signin`, `lantern signout`, the screen's sign-in |
 | `openrouter-key` | The key for voice messages. Mode 0600; only the service reads it | `lantern stt-key` |
 | `state.json` | Which chat was open, so a restart comes back to it | the service |
-| `theme.json`, `widgets.json` | The colours and lock-screen widgets Hermes chose through its tools | Hermes, the screen's Reset |
+| `theme.json`, `widgets.json` | The colours (over the look) and lock-screen widgets Hermes chose through its tools | Hermes, the screen's Reset, choosing or editing a look |
 | `lantern.sock` | The local socket the `lantern` command talks to. Mode 0600 | the service |
 
-All but the first two are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
+All but the first four are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
 `$LANTERN_HOME` when that is set, else `~/.config/lantern`. Every file is written whole and then
 swapped in, so a power cut never leaves half a file.
 
@@ -327,6 +398,8 @@ command printed, and ask rather than guess.
    - After how long a quiet spell should it start a new chat (`new_chat_after_s`, 4 hours now),
      or never?
    - How big should the text be, and dark, light or following the time of day?
+   - Which colours: one of the desk's looks, or their own (write it in `/etc/lantern/themes/`)?
+     A typeface they prefer?
    - (Small display) Which highlight colour? How long before it rests on the clock, and before
      it switches off? When are their quiet hours? Is there a key they want as the one button?
    - (Touch screen) Should replies be read aloud, and how loud? Do they want the other bots and

@@ -321,9 +321,24 @@ def _settings_now() -> tuple:
         path = config.ensure_settings_file()
     try:
         values, problems = config.read_settings_strict(path)
-        return path, values, problems, True
+        return path, values, problems + _beside_problems(values), True
     except config.SettingsFileError as exc:
         return path, {}, [str(exc)], False
+
+
+def _beside_problems(values: Dict[str, Any]) -> List[str]:
+    """What is wrong with the files settings.toml names: the look in themes/, the small display's
+    font folder in fonts/."""
+    from . import theme
+
+    out = []
+    _, problem = theme.load_look(str(values.get("colours") or "lantern"))
+    if problem:
+        out.append(problem)
+    folder = values.get("display_font")
+    if folder and not (config.fonts_dir() / str(folder)).is_dir():
+        out.append(f"display_font: there is no folder {config.fonts_dir() / str(folder)}.")
+    return out
 
 
 def _after_change(keys: List[str]) -> None:
@@ -407,6 +422,8 @@ def cmd_config(args: argparse.Namespace) -> int:
         problem = _unknown_bot(str(changes["default_profile"]))
         if problem:
             return fail(problem)
+    for problem in _beside_problems({k: v for k, v in changes.items() if k in ("colours", "display_font") and v}):
+        return fail(problem)
     try:
         config.write_settings(changes)
     except (ValueError, OSError) as exc:
@@ -653,6 +670,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--theme", choices=("dark", "light", "mono"), help="default: the desk's theme setting; "
                    "mono for a one-colour OLED")
     p.add_argument("--text-size", choices=("compact", "comfortable", "large"), help="default: the desk's setting")
+    p.add_argument("--accent", metavar="COLOUR", help="the highlight colour, such as amber or #3fb6ff, to see a look "
+                   "(default: the desk's look, then its accent setting)")
+    p.add_argument("--font", metavar="FOLDER", help="draw with the PSF fonts in this folder (default: display_font)")
     p.add_argument("--socket", metavar="PATH", help="use the service's Unix socket (default: its WebSocket, "
                    "with this boot's token, as the touch screen does)")
     p.add_argument("--demo", choices=SCENES, help="draw a sample screen without the service, then stop")

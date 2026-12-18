@@ -70,7 +70,8 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # Off by default: the desk is one conversation with your agent, like talking to an assistant.
     # On, it shows profiles, side chats, New chat and compaction.
     "conversations": False,
-    "accent": "amber",  # the small display's highlight colour
+    "accent": "amber",  # the small display's highlight colour, when the look has none
+    "font": "",  # the touch screen's typeface; empty: Lantern's own
     "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
     "touch_calibration": None,  # six numbers from `lantern display --calibrate`
     # The desk offers itself to Hermes as an MCP server, so Hermes can set lock-screen widgets and
@@ -148,7 +149,6 @@ _CHOICES = {
     "text_size": ("compact", "comfortable", "large"),
     "theme": ("dark", "light", "auto"),
     "touch_keyboard": ("auto", "always"),
-    "accent": ("amber", "green", "blue", "white"),
     "button_approval": ("tap", "hold"),
     "display_theme": ("", "dark", "light", "mono"),
     "display_keys": ("", "off"),
@@ -166,6 +166,16 @@ _PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 _LANGUAGE_RE = re.compile(r"^(|[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?)$")
 _FB_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_/.-]{0,63})$")
 _TOUCH_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_ /.:()-]{0,79})$")
+ACCENTS = ("amber", "green", "blue", "white")  # the small display's own highlight colours
+ACCENT_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+# A look's name: a file in themes/ (without .toml), or one of the desk's own (theme.PRESETS).
+LOOK_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+# A typeface by its family name, as fontconfig knows it: never quotes, brackets or semicolons,
+# since the screen puts it in its CSS.
+FONT_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9 ._-]{0,63})$")
+FONT_DIR_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$")  # a folder in fonts/
+THEMES_DIR = "themes"
+FONTS_DIR = "fonts"
 
 # Settings only settings.toml (and `lantern config`) can change: no screen can, through the local
 # API, so none can move voice recordings to another model or provider, or turn the panel off. The
@@ -180,12 +190,16 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "display_touch": "",
     "display_keys": "",
     "display_keymap": "",
+    "display_font": "",
+    # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
+    "colours": "lantern",
 }
 ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
 # Each display_* setting, and the variable in /etc/default/lantern-display it stands for.
 DISPLAY_ENV = {"display_fb": "LANTERN_DISPLAY_FB", "display_rotate": "LANTERN_DISPLAY_ROTATE",
                "display_theme": "LANTERN_DISPLAY_THEME", "display_touch": "LANTERN_DISPLAY_TOUCH",
-               "display_keys": "LANTERN_DISPLAY_KEYS", "display_keymap": "LANTERN_DISPLAY_KEYMAP"}
+               "display_keys": "LANTERN_DISPLAY_KEYS", "display_keymap": "LANTERN_DISPLAY_KEYMAP",
+               "display_font": "LANTERN_DISPLAY_FONT"}
 
 # The file's sections, in order, and what each is for. A setting may be written in any section (or
 # none): they are there for reading.
@@ -205,7 +219,12 @@ SECTIONS: Dict[str, str] = {
 SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "text_size": ("screen", "How big the text is"),
     "theme": ("screen", "Colours. auto is light from 07:00 to 19:00"),
-    "accent": ("screen", "The small display's highlight colour"),
+    "colours": ("screen", "The desk's look: lantern, ember, forest, ocean, rose, mono, or the name of a file "
+                          "in themes/ beside this one. Hermes may put its own colours over it until it, or "
+                          "this, changes again"),
+    "accent": ("screen", "The small display's highlight colour, when the look does not set one"),
+    "font": ("screen", "The touch screen's typeface: a font family installed on the desk, or one in fonts/ "
+                       "beside this file. Empty: Lantern's own"),
     "brightness": ("screen", "The backlight. Not used yet"),
     "touch_keyboard": ("screen", "When the touch screen offers its own keyboard. Not used yet"),
     "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
@@ -248,6 +267,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                  "Empty: found by itself"),
     "display_keys": ("display", "off: read no keyboards, mice or buttons. Empty: every one plugged in"),
     "display_keymap": ("display", "The keyboard's layout for typing. Empty: the Pi's own, else us"),
+    "display_font": ("display", "The small display's lettering: a folder in fonts/ beside this file holding "
+                                "PSF console fonts. Empty: Terminus, built in"),
     "hermes_tools": ("hermes", "Offer the desk to Hermes as an MCP server, so Hermes can set the lock "
                                "screen's widgets and the desk's colours"),
 }
@@ -287,6 +308,8 @@ def allowed(key: str) -> str:
         return f"seconds, from 0 (never) to {WEEK_S} (a week)"
     if key in _TIMES:
         return 'a time, "HH:MM"'
+    if key == "accent":
+        return _either(ACCENTS) + ', or a colour like "#3fb6ff" that reads on black'
     return {
         "default_profile": "a bot's name (lantern bot lists them)",
         "mic": 'an ALSA device such as "plughw:CARD=Device,DEV=0", or ""',
@@ -300,6 +323,9 @@ def allowed(key: str) -> str:
         "display_fb": 'a framebuffer\'s driver name or device, or ""',
         "display_rotate": "0, 90, 180 or 270",
         "display_touch": 'a device, a device\'s name, "off", or ""',
+        "colours": 'a look: "lantern", "ember", "forest", "ocean", "rose", "mono", or a file\'s name in themes/',
+        "font": 'a font family\'s name, such as "Atkinson Hyperlegible", or ""',
+        "display_font": 'the name of a folder in fonts/, or ""',
     }.get(key, "")
 
 
@@ -361,8 +387,21 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
         if not button_ok(value):
             raise bad
         return value.strip().lower()
+    if key == "accent":
+        if value in ACCENTS:
+            return value
+        if not ACCENT_HEX_RE.match(value):
+            raise bad
+        from .theme import contrast, rgb  # the module reads this one, so not at the top
+
+        if contrast(rgb(value), (0, 0, 0)) < 4.5:
+            raise ValueError(f"accent {value} is too dark to read on the black screen; pick a brighter colour.")
+        return value.lower()
+    if key == "font":
+        value = " ".join(value.split())
     pattern = {"mic": _MIC_RE, "stt_model": _MODEL_RE, "stt_language": _LANGUAGE_RE, "display_fb": _FB_RE,
-               "display_touch": _TOUCH_RE}.get(key)
+               "display_touch": _TOUCH_RE, "colours": LOOK_RE, "font": FONT_RE,
+               "display_font": FONT_DIR_RE}.get(key)
     if pattern is None or not pattern.match(value):
         raise bad
     return value
@@ -424,6 +463,16 @@ def config_dir(base: Optional[Path] = None) -> Path:
 
 def settings_path(base: Optional[Path] = None) -> Path:
     return config_dir(base) / SETTINGS_FILE
+
+
+def themes_dir(base: Optional[Path] = None) -> Path:
+    """Where the looks are kept as files, beside settings.toml: /etc/lantern/themes."""
+    return config_dir(base) / THEMES_DIR
+
+
+def fonts_dir(base: Optional[Path] = None) -> Path:
+    """Where typefaces are dropped in, beside settings.toml: /etc/lantern/fonts."""
+    return config_dir(base) / FONTS_DIR
 
 
 def toml_value(value: Any) -> str:
@@ -692,6 +741,8 @@ def apply_display_settings(environ: Any = os.environ, base: Optional[Path] = Non
         base = SYSTEM_HOME  # the screen's own account: the desk's settings, wherever they are
     values, _ = read_settings_file(settings_path(base))
     out = {DISPLAY_ENV[k]: str(v) for k, v in values.items() if k in DISPLAY_ENV}
+    if values.get("display_font"):  # a folder's name, in fonts/ beside the file
+        out["LANTERN_DISPLAY_FONT"] = str(fonts_dir(base) / str(values["display_font"]))
     environ.update(out)
     return out
 

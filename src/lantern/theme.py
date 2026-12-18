@@ -1,16 +1,20 @@
-"""The desk's look, which Hermes may change through the MCP tools (and the person can reset).
+"""The desk's look: one of its own, or a file in /etc/lantern/themes chosen by the ``colours``
+setting, with the colours Hermes sets through the MCP tools over it (until the person resets them
+or chooses another look).
 
 Only colours, and only ones that keep the desk readable: the accent must stand out from the
 background, and the background stays dark enough to meet the display's black glass (the edges
-of the screen stay true black whatever it is). Text colours are worked out here, never set.
+of the screen stay true black whatever it is). Text colours are worked out here, never set. A
+file is checked exactly as Hermes's colours are.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import tomllib
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import config
 from .errors import LanternError
@@ -38,6 +42,11 @@ def _rgb(text: Any, field: str) -> tuple:
         raise ThemeError(f"{field} must be a colour like #3fb6ff.")
     h = m.group(1)
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def rgb(text: str) -> tuple:
+    """``#rrggbb`` as three numbers."""
+    return _rgb(text, "colour")
 
 
 def _hex(rgb: tuple) -> str:
@@ -111,6 +120,40 @@ def load(home: Path) -> Dict[str, Any]:
         return clean_theme(saved)
     except ThemeError:
         return {}
+
+
+def look_names(base: Optional[Path] = None) -> List[str]:
+    """Every look the ``colours`` setting can name: the desk's own, then the files in themes/."""
+    files: List[str] = []
+    try:
+        files = sorted(p.stem for p in config.themes_dir(base).glob("*.toml")
+                       if config.LOOK_RE.match(p.stem) and p.stem not in PRESETS)
+    except OSError:
+        pass
+    return list(PRESETS) + files
+
+
+def load_look(name: str, base: Optional[Path] = None) -> Tuple[Dict[str, Any], str]:
+    """The look called ``name``, checked, and "" or the reason it cannot be used (then the look
+    is the desk's own). A file wins over one of the desk's own with the same name."""
+    name = str(name or "").strip() or "lantern"
+    if not config.LOOK_RE.match(name):
+        return {}, f"colours: {name!r} is not a look's name."
+    path = config.themes_dir(base) / f"{name}.toml"
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if name in PRESETS:
+            return clean_theme({"preset": name}) if name != "lantern" else {}, ""
+        return {}, f"colours: there is no look called {name} (no {path}, and the desk has none of its own by that name)."
+    except (OSError, UnicodeDecodeError) as exc:
+        return {}, f"can't read {path}: {exc}"
+    except tomllib.TOMLDecodeError as exc:
+        return {}, f"{path} is not TOML: {exc}"
+    try:
+        return clean_theme(raw), ""
+    except ThemeError as exc:
+        return {}, f"{path}: {exc}"
 
 
 def save(home: Path, theme: Optional[Dict[str, Any]]) -> None:

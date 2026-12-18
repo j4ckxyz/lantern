@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional, Set, Tuple
 
 from . import __version__, config
 from . import address
+from . import theme as theme_mod
 from .auth import Auth
 from .bridge import Bridge
 from .conversation import Conversation
@@ -150,6 +151,7 @@ class Service:
         self.desk = DeskHost(self.home, self.broadcast)
         self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
         self._settings_seen: Optional[Tuple[int, int, int]] = None  # settings.toml as last read
+        self._look_seen: Optional[Tuple[str, Any]] = None  # the look's name and its file, as last read
         self._settings_task: Optional[asyncio.Task] = None
         self._quiet_task: Optional[asyncio.Task] = None
         self._setup_auth()
@@ -184,6 +186,7 @@ class Service:
             self.settings = config.load_settings(self.home)  # what was carried over, the first time
         except (OSError, ValueError) as exc:
             log.warning("can't make %s: %s", config.settings_path(self.home), exc)
+        self._refresh_look(self._look_name())
         self._settings_task = asyncio.ensure_future(self._watch_settings())
         self._quiet_task = asyncio.ensure_future(self._watch_quiet())
         if self.settings.get("hermes_tools"):
@@ -354,6 +357,31 @@ class Service:
                 self._settings_seen = stamp
                 with contextlib.suppress(Exception):
                     await self.reload_settings()
+            elif self._look_seen is not None:
+                self._refresh_look(self._look_seen[0])  # its file edited
+
+    def _look_name(self, values: Optional[Dict[str, Any]] = None) -> str:
+        """The look settings.toml names (its colours setting)."""
+        if values is None:
+            values, _ = config.read_settings_file(config.settings_path(self.home))
+        return str(values.get("colours") or config.FILE_DEFAULTS["colours"])
+
+    def _refresh_look(self, name: str) -> None:
+        """Show the look called ``name``, if it or its file changed. A look chosen or edited after
+        the desk started goes over Hermes's colours."""
+        seen = (name, _stamp(config.themes_dir(self.home) / f"{name}.toml"))
+        if seen == self._look_seen:
+            return
+        chosen, self._look_seen = self._look_seen is not None, seen
+        look, problem = theme_mod.load_look(name, self.home)
+        if problem:
+            log.warning("%s", problem)
+            if chosen:
+                self.broadcast({"type": "notice", "level": "warning", "ttl_s": 12, "text":
+                                f"The look {name} can't be used, so the desk shows its own. lantern config check says why."})
+        elif chosen:
+            log.info("the look is %s now", name)
+        self.desk.set_look(look, chosen=chosen)
 
     async def _watch_quiet(self) -> None:
         """After new_chat_after_s with nothing new in the open chat, show a fresh one."""
@@ -393,6 +421,7 @@ class Service:
             return {}
         for problem in problems:
             log.warning("%s", problem)
+        self._refresh_look(self._look_name(values))
         wanted = dict(config.SETTINGS_DEFAULTS)
         wanted.update({k: v for k, v in values.items() if k in config.SETTINGS_DEFAULTS})
         changes = {k: v for k, v in wanted.items() if self.settings.get(k) != v}

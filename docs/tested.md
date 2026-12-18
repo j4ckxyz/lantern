@@ -420,6 +420,29 @@ Pi.
   and the stand-in does it), and so that the phone's app follows it.
 - The Python suite (252), Vitest (31) and Playwright (167) pass.
 
+## Looks, colours and typefaces as files, on a development machine (17 December 2026, at the end)
+
+- **Looks:** `colours` naming one of the desk's own or a file in `themes/`; a file starting from a
+  preset, and one replacing a look of the desk's own; files that would not read (a dark accent, a
+  bright background), are not TOML, or have unknown keys, refused with the file and the reason,
+  leaving the desk's own look; `lantern config set` refusing a look that is not there, and
+  `lantern config check` finding one that broke.
+- **Against the service and the stand-in Hermes:** the look in the first `hello` (`from:
+  "settings"`); Hermes's colours over it (`from: "hermes"`), `theme.reset` putting the look back;
+  an edit to the look's file going over Hermes's colours (and clearing `theme.json`); another look
+  chosen in the file; one that can't be used showing a notice.
+- **The small display:** the look's accent over `accent`, a `#rrggbb` accent, and either darkened
+  until it reads on the light theme; `--accent` to preview one; a dark one refused. A folder of
+  PSF fonts (`display_font`, `--font`) standing in for the sizes it has, bold by name, Terminus for
+  the rest; drawn with two of Debian's VGA console fonts and looked at by eye.
+- **The touch screen**, against its mock: the `font` setting changing the typeface, and a name
+  that is not one changing nothing; a look from the file colouring the screen with Reset colours
+  disabled, and Hermes's colours still resettable.
+- **Not run on a Pi:** the installer's `/etc/lantern/themes`, `/etc/lantern/fonts` and the
+  fontconfig file for it (ShellCheck is clean); a typeface dropped into `/etc/lantern/fonts`
+  reaching Chromium; `display_font` under the `lantern-display` unit.
+- The Python suite (257), Vitest (31) and Playwright (169) pass.
+
 ## Not run yet
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk

@@ -2,7 +2,7 @@
 
 How to work on Lantern. `README.md` is the overview for people; `PLAN.md` is the plan and its
 milestones; `docs/local-api.md` is the contract between the screen and the service;
-`docs/configuration.md` is every setting, for a person or an agent setting a desk up.
+`docs/configuration.md` is every setting, for a person or an agent setting a desk up; `docs/plugins.md` is a proposal for plugins, not built.
 
 ## What this is
 
@@ -41,7 +41,7 @@ hardware.
 | `src/lantern/mcp.py` | The desk as an MCP server for Hermes (Streamable HTTP, tools only, bearer token) |
 | `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, and what the tools do |
 | `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, and fetching the ones that get their own data |
-| `src/lantern/theme.py` | Colours Hermes may choose, checked for contrast and for black edges |
+| `src/lantern/theme.py` | Looks (the desk's own, and files in `/etc/lantern/themes/`) and the colours Hermes may choose over them, all checked for contrast and for black edges |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
 | `src/lantern/stt.py` | Voice messages to text through OpenRouter: silence trimmed, WAV, one kept-alive HTTPS connection. Only the service calls it, with the key in `openrouter-key` (0600); nothing here logs the key, the audio or the words |
 | `src/lantern/bridge.py` | HTTP and WebSocket on 127.0.0.1 for the screen, token-gated |

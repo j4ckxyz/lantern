@@ -144,8 +144,11 @@ export interface Settings {
   /** Seconds of quiet before the desk shows a fresh chat; 0 never. */
   new_chat_after_s: number
   conversations: boolean
-  /** The highlight colour. The small display uses it; this screen does not yet. */
-  accent: 'amber' | 'green' | 'blue' | 'white'
+  /** The small display's highlight colour when the look has none: a name, or "#rrggbb". This screen
+   *  takes its colours from the theme. */
+  accent: 'amber' | 'green' | 'blue' | 'white' | string
+  /** A typeface installed on the desk, by its family name; "" for Lantern's own. */
+  font: string
   /** The small display's microphone (an ALSA device), "" for the first USB one. */
   mic: string
   /** The small display's touch panel calibration, saved by `lantern display --calibrate`. */
@@ -183,6 +186,8 @@ export interface Widget {
 }
 
 export interface Theme {
+  /** Who chose these colours: the look in settings.toml, or Hermes (a reset puts the look back). */
+  from?: 'settings' | 'hermes'
   preset?: string
   accent?: string
   on_accent?: string
@@ -215,6 +220,7 @@ export const DEFAULT_SETTINGS: Settings = {
   new_chat_after_s: 14400,
   conversations: false,
   accent: 'amber',
+  font: '',
   mic: '',
   touch_calibration: null,
   hermes_tools: true,

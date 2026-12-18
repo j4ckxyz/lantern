@@ -101,10 +101,13 @@ the panel's size (`make display-shots` draws them).
   the desk's own settings (`dim_after_s`, `off_after_s`, `quiet_start`, `quiet_end` in
   `/etc/lantern/settings.toml`; [configuration.md](configuration.md)).
 - **Colour:** true black with cards a step lighter, neutral greys and one accent, amber by
-  default. The desk's `accent` setting changes it (`amber`, `green`, `blue` or `white`); warnings
-  stay coral and errors red. `light` is a light grey screen with white cards; `mono`, for a
+  default. The desk's look gives the accent (`colours`, or colours Hermes chose); with none,
+  the `accent` setting does (`amber`, `green`, `blue`, `white` or any `#rrggbb` that reads on
+  black; [configuration.md](configuration.md#looks-colours-and-typefaces)). Warnings stay coral
+  and errors red. `light` is a light grey screen with white cards; `mono`, for a
   one-colour panel, draws outlines instead of fills.
-- Text uses Terminus, a bitmap font made for screens like this: 10x20 for replies (30 columns,
+- Text uses Terminus, a bitmap font made for screens like this (`display_font` swaps in other
+  console fonts of the same sizes): 10x20 for replies (30 columns,
   9 lines on a full page at 320x240), 8x16 for your message, the bars and the dock. Compact
   text is 8x16 throughout (38 columns by 11 lines); large is 12x24. Emoji are left out; other
   characters the font lacks become their plain letter (é stays é, but a letter with an unusual
@@ -449,8 +452,9 @@ sudo systemctl restart lantern-display
 | `display_touch` | The touch panel: a device such as `/dev/input/event0`, a name such as `ADS7846 Touchscreen`, or `off`. Empty: found by itself |
 | `display_keys` | `off` to read no keyboards, mice or buttons. Empty: every one plugged in ([Without touch](#without-touch)) |
 | `display_keymap` | The keyboard's layout for typing: `gb` or `us`. Empty: the Pi's own (`XKBLAYOUT` in `/etc/default/keyboard`), else American ([Typing](#typing)) |
+| `display_font` | A folder in `/etc/lantern/fonts/` of PSF console fonts to draw with, each standing in for the size it is ([Typefaces](configuration.md#looks-colours-and-typefaces)). Empty: Terminus |
 
-The display shares the desk's `text_size`, `theme`, `accent` and `mic`. Earlier versions kept these
+The display shares the desk's `text_size`, `theme`, look, `accent` and `mic`. Earlier versions kept these
 settings in `/etc/default/lantern-display`, as environment variables; that still works, and the
 first start of this version carries them into `settings.toml`, which wins wherever it sets the same
 thing. The variables, for scripts and development:
@@ -464,6 +468,7 @@ thing. The variables, for scripts and development:
 | `LANTERN_DISPLAY_TOUCH` | The touch panel: a device such as `/dev/input/event0`, a name such as `ADS7846 Touchscreen`, or `off`. Empty: found by itself |
 | `LANTERN_DISPLAY_KEYS` | `off` to read no keyboards, mice or buttons. Empty: every one plugged in ([Without touch](#without-touch)) |
 | `LANTERN_DISPLAY_KEYMAP` | The keyboard's layout for typing: `gb` or `us`. Empty: the Pi's own (`XKBLAYOUT` in `/etc/default/keyboard`), else American ([Typing](#typing)) |
+| `LANTERN_DISPLAY_FONT` | A folder of PSF fonts to draw with (`display_font` sets it to its folder in `/etc/lantern/fonts/`) |
 | `LANTERN_DISPLAY_MIC` | The microphone, as an ALSA device such as `plughw:CARD=Device,DEV=0` (`arecord -L` lists them). Empty: the desk's `mic` setting, else the first USB microphone |
 
 ## Checking it

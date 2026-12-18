@@ -392,6 +392,11 @@ U+2014 in `ui/` and `docs/`.
 - **Avatar:** the profile's own avatar, from `profiles.get_asset` (initials on a colour when
   there is none).
 - **Themes:** dark by default, with a light theme and "follow the time of day" in Settings.
+- **Looks and typefaces as files:** `colours` names one of the desk's looks or a file in
+  `/etc/lantern/themes/` (accent, background, aura), checked as Hermes's colours are; Hermes's
+  colours go over it and the last one chosen wins. `font` and `display_font` take typefaces
+  dropped into `/etc/lantern/fonts/` (any family for the touch screen; PSF console fonts of the
+  small display's own sizes, so its layout never changes). No new dependency.
 - **Colour tokens:** defined once and checked for WCAG AA contrast in the Playwright tests.
 
 ### 4.6 Memory budget (estimates, to be measured in milestone 0)

@@ -83,7 +83,7 @@ TOOLS: List[Dict[str, Any]] = [
          "aura": {"type": "object", "properties": {"idle": {"type": "string"}, "working": {"type": "string"},
                                                    "waiting": {"type": "string"}}}}}},
     {"name": "reset_theme",
-     "description": "Put the desk's colours back to its own look.",
+     "description": "Put the desk's colours back to the look its owner chose in its settings.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "show_notice",
      "description": "Show a short message on the desk's screen for a while (for example a reminder).",

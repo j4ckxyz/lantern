@@ -445,7 +445,7 @@ export function SettingsSheet({ s }: { s: AppState }) {
             <button class="btn" disabled={!s.widgets.length} onClick={() => void run('widgets.clear')}>
               Clear widgets
             </button>
-            <button class="btn" disabled={!Object.keys(s.theme || {}).length} onClick={() => void run('theme.reset')}>
+            <button class="btn" disabled={!Object.keys(s.theme || {}).length || s.theme?.from === 'settings'} onClick={() => void run('theme.reset')}>
               Reset colours
             </button>
           </div>

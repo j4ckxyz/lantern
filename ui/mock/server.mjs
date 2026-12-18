@@ -5,7 +5,7 @@
 //   open http://127.0.0.1:8766/?t=dev
 //
 // Start states, from the page address: ?mock=setup | signin | offline | connecting | empty
-// Theme and text size: &theme=light&size=large
+// Theme and text size: &theme=light&size=large. Hermes's colours: &look=ocean. The font setting: &font=Name
 // Trigger words in a message: slow, media, links, approve, ask, error, long, "lock screen", "colours" (Hermes using the desk's MCP tools), wait (holds until
 // stopped). Anything else gets a short echo.
 import { createReadStream, existsSync, statSync } from 'node:fs'
@@ -62,10 +62,12 @@ const DEMO_WIDGETS = [
   { id: 'steps', type: 'progress', title: 'Steps today', size: 'wide', data: { value: 0.62, caption: '6,200 of 10,000' } },
 ]
 const THEMES = {
-  forest: { preset: 'forest', accent: '#4fd18b', on_accent: '#05050a', aura: { idle: '#0f4a2c', working: '#36c47a', waiting: '#e0b84a' } },
-  rose: { preset: 'rose', accent: '#ff6f9c', on_accent: '#05050a', aura: { idle: '#4d1630', working: '#ff5a8a', waiting: '#ffb84d' } },
-  ocean: { preset: 'ocean', accent: '#3fb6ff', on_accent: '#05050a', aura: { idle: '#0b3550', working: '#2aa0f0', waiting: '#f5a640' } },
-  ember: { preset: 'ember', accent: '#ff8a3d', on_accent: '#05050a', aura: { idle: '#7a2e0b', working: '#ff7a1a', waiting: '#ffc04d' } },
+  forest: { from: 'hermes', preset: 'forest', accent: '#4fd18b', on_accent: '#05050a', aura: { idle: '#0f4a2c', working: '#36c47a', waiting: '#e0b84a' } },
+  rose: { from: 'hermes', preset: 'rose', accent: '#ff6f9c', on_accent: '#05050a', aura: { idle: '#4d1630', working: '#ff5a8a', waiting: '#ffb84d' } },
+  ocean: { from: 'hermes', preset: 'ocean', accent: '#3fb6ff', on_accent: '#05050a', aura: { idle: '#0b3550', working: '#2aa0f0', waiting: '#f5a640' } },
+  ember: { from: 'hermes', preset: 'ember', accent: '#ff8a3d', on_accent: '#05050a', aura: { idle: '#7a2e0b', working: '#ff7a1a', waiting: '#ffc04d' } },
+  // A look from settings.toml's colours, not Hermes's: Reset colours has nothing to take away.
+  harbour: { from: 'settings', preset: 'ocean', accent: '#5cc8ff', on_accent: '#05050a', background: '#05070d', aura: { idle: '#0b3550', working: '#2aa0f0', waiting: '#f5a640' } },
 }
 
 const msg = (id, role, text, ts, extra = {}) => ({ id, role, text, ts, media: [], ...extra })
@@ -161,7 +163,7 @@ const SETTINGS = {
   brightness: 0.8, dim_after_s: 120, off_after_s: 600, quiet_start: '23:00', quiet_end: '07:00', touch_keyboard: 'auto',
   default_profile: 'default',
   conversations: false,
-  accent: 'amber', mic: '', touch_calibration: null,
+  accent: 'amber', font: '', mic: '', touch_calibration: null,
 }
 
 const LONG = `## Setting up the desk display
@@ -271,7 +273,7 @@ wss.on('connection', (ws, req) => {
 
   const world = {
     state: q.get('mock') === 'setup' ? 'setup' : q.get('mock') === 'signin' ? 'signin' : q.get('mock') === 'offline' ? 'offline' : q.get('mock') === 'connecting' ? 'connecting' : 'ready',
-    settings: { ...SETTINGS, ...(q.get('theme') ? { theme: q.get('theme') } : {}), ...(q.get('size') ? { text_size: q.get('size') } : {}), ...(q.get('conversations') ? { conversations: true } : {}), ...(q.get('lock') ? { lock_after_s: Number(q.get('lock')) } : {}) },
+    settings: { ...SETTINGS, ...(q.get('theme') ? { theme: q.get('theme') } : {}), ...(q.get('size') ? { text_size: q.get('size') } : {}), ...(q.get('conversations') ? { conversations: true } : {}), ...(q.get('lock') ? { lock_after_s: Number(q.get('lock')) } : {}), ...(q.get('font') ? { font: q.get('font') } : {}) },
     widgets: q.get('widgets') === 'demo' ? DEMO_WIDGETS : [],
     reactionsSeen: false,
     style: 'brief',

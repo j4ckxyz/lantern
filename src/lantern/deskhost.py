@@ -70,7 +70,8 @@ class DeskHost:
         if not state.get("token"):
             self._save()
         self.widgets = Widgets(home, emit)
-        self.theme = theme_mod.load(home)
+        self.hermes_theme = theme_mod.load(home)  # the colours Hermes chose, over the look
+        self.look: Dict[str, Any] = {}             # the look settings.toml's colours names
         self.server: Optional[McpServer] = None
         self.status: Dict[str, Any] = {"state": "off", "url": "", "error": "", "calls": 0}
         self.last_used = 0.0          # when someone last did something on the desk
@@ -187,7 +188,7 @@ class DeskHost:
             return {"theme": self.theme}
         if name == "reset_theme":
             self.set_theme({})
-            return {"theme": {"preset": "lantern"}}
+            return {"theme": self.theme or {"preset": "lantern"}}
         if name == "show_notice":
             text = str(args.get("text") or "").strip()[:200]
             if not text:
@@ -198,7 +199,27 @@ class DeskHost:
             return {"shown": text}
         raise WidgetError(f"Unknown tool {name}.")
 
+    @property
+    def theme(self) -> Dict[str, Any]:
+        """The colours the desk shows, and who chose them: Hermes, if it chose some, else the
+        look in settings.toml. {} is the desk's own look."""
+        if self.hermes_theme:
+            return {**self.hermes_theme, "from": "hermes"}
+        return {**self.look, "from": "settings"} if self.look else {}
+
     def set_theme(self, value: Dict[str, Any]) -> None:
-        self.theme = value
+        """Hermes's colours; {} puts the look back."""
+        self.hermes_theme = value
         theme_mod.save(self.home, value)
-        self.emit({"type": "theme", "theme": value})
+        self.emit({"type": "theme", "theme": self.theme})
+
+    def set_look(self, look: Dict[str, Any], chosen: bool = False) -> None:
+        """The look from settings.toml. ``chosen``: the person has just picked it, so it goes over
+        Hermes's colours, which are dropped (the last one to choose wins)."""
+        before = self.theme
+        self.look = look
+        if chosen and self.hermes_theme:
+            self.hermes_theme = {}
+            theme_mod.save(self.home, {})
+        if self.theme != before:
+            self.emit({"type": "theme", "theme": self.theme})
