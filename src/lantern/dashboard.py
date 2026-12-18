@@ -595,7 +595,7 @@ class Hermes:
                                                      arg=arg.strip() or None, session_id=sid, profile=profile)
                 except Unsupported:
                     raise LanternError("This Hermes does not run commands from the desk. A newer Hermes does.") from None
-            elif "unsupported_command" in f"{exc.message} {exc.data}":
+            elif "unsupported_command" in f"{exc} {exc.data}":
                 detail = exc.data.get("detail") if isinstance(exc.data, dict) else ""
                 raise LanternError(f"/{name} is not available from the desk." + (f" {detail}" if detail else "")) from None
             else:

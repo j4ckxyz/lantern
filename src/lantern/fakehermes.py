@@ -300,7 +300,9 @@ class FakeHermes:
         app.router.add_get("/api/sessions/{sid}", self._session)
         app.router.add_get("/api/sessions/{sid}/messages", self._messages)
         app.router.add_get("/api/files/download", self._download)
-        self._runner = web.AppRunner(app, access_log=None)
+        # A request still running when it stops (an MCP check the desk never answered) is cut off
+        # after a moment rather than aiohttp's minute, longer than a test may take.
+        self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
         await self._runner.setup()
         site = web.TCPSite(self._runner, self.host, self.port)
         await site.start()
@@ -792,6 +794,8 @@ class FakeHermes:
             name = {"h": "help"}.get(name.lower(), name.lower())
             if name == "plan":
                 raise _RpcFail(4018, "skill command: use command.dispatch for /plan")
+            if name == "browser":  # as Hermes answers a command only its own apps can run
+                raise _RpcFail(4004, "unsupported_command")
             if name == "help":
                 return {"output": "\n".join(f"{n}  {d}" for n, d in CATALOG["pairs"])}
             if name == "usage":

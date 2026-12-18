@@ -17,7 +17,8 @@ there is more, and dots in the dock say where you are. When Hermes asks to run s
 large buttons take the dock's place. Without touch they are slimmer: the choice a key would give
 is filled and the other outlined, and the dock says which keys answer. With nothing to press at
 all, the question's pages go round by themselves and the dock says to answer elsewhere. Left
-alone, the screen rests on a clock, then switches off.
+alone, the screen rests on its lock screen (a clock, and Hermes's widgets below it if it has set
+some), then switches off.
 
 Drawing stays cheap: rectangles, rounded corners a row at a time, bitmap text. Motion (a page
 sliding in, a new message rising, the working dots, a pulsing dot while connecting) lasts only
@@ -100,6 +101,7 @@ ARM_S = 0.3  # buttons answer nothing for this long after they appear or the scr
 CHOOSE_S = 1.0  # the one button, held this long on a choice, answers with it (keys.CHOOSE_S)
 MOTION_S = 0.24  # a page sliding in, or a new message rising: three frames at twelve a second
 FRAME_S = 1 / 12  # while something moves, the next frame is due this soon
+WIDGET_PAGE_S = 8  # more widgets than fit: the lock screen shows the next few after this long
 
 
 def theme_name(setting: str, wall: float) -> str:
@@ -237,7 +239,9 @@ class Painter:
         self._page = 0
         self._page_at = 0.0
         self._paused = False  # a touch on this page stopped it turning by itself
-        self._turned_at = 0.0  # when a page last turned by itself: that counts as activity
+        # When a page last turned by itself, which counts as activity: never yet. Not 0.0, which on
+        # the monotonic clock is when the machine started, only minutes ago just after a boot.
+        self._turned_at = -math.inf
         self._pages = 1
         self._slide: Optional[Tuple[int, float]] = None  # a page sliding in: which way, and since when
         self._rise_at = -math.inf  # a new exchange rising into place: since when
@@ -293,7 +297,7 @@ class Painter:
             waits.append(self._until_wake(model, now))
             return max(0.05, min(waits))
         if self.mode == "rest":
-            self._rest(model, wall)
+            waits.append(self._rest(model, wall))
             waits.append(self._until_wake(model, now))
             return max(0.05, min(waits))
         voice = model.voice_now(now)
@@ -327,17 +331,17 @@ class Painter:
         if model.turn is not None or model.prompt is not None or model.pairing or model.voice:
             return "chat"
         idle = self._idle_for(model, now)
-        dim, off = float(model.settings.get("dim_after_s") or 0), float(model.settings.get("off_after_s") or 0)
+        rest, off = rest_after(model.settings), float(model.settings.get("off_after_s") or 0)
         if off and idle >= off:
             return "off"
-        if dim and idle >= dim:
+        if rest and idle >= rest:
             return "off" if quiet_hours(model.settings, wall) else "rest"
         return "chat"
 
     def _until_wake(self, model: Model, now: float) -> float:
         """Seconds until the screen should rest or switch off by itself."""
         idle = self._idle_for(model, now)
-        later = [float(model.settings.get(k) or 0) - idle for k in ("dim_after_s", "off_after_s")]
+        later = [rest_after(model.settings) - idle, float(model.settings.get("off_after_s") or 0) - idle]
         later = [s for s in later if s > 0]
         return min(later) + 0.05 if later else math.inf
 
@@ -1268,8 +1272,11 @@ class Painter:
 
     # -- resting --------------------------------------------------------------------------------
 
-    def _rest(self, model: Model, wall: float) -> None:
-        """A calm clock while nothing is happening."""
+    def _rest(self, model: Model, wall: float) -> float:
+        """A calm clock while nothing is happening: the lock screen. With Hermes's widgets, a
+        smaller clock above them. Returns how long it can stay as it is (widgets take turns)."""
+        if model.widgets:
+            return self._lock(model, wall)
         lay, t, c = self.lay, self.t, self.canvas
         local = time.localtime(wall)
         clock = time.strftime("%H:%M", local)
@@ -1293,6 +1300,196 @@ class Painter:
             c.disc(x, y + (lay.small.height - size) // 2, size, t.warning, t.bg)
             self._text(x + size + lay.small.width, y, word, lay.small, t.warning, t.bg)
             self.shown.append(word)
+        return math.inf
+
+    def _lock(self, model: Model, wall: float) -> float:
+        """The clock in a band along the top, and Hermes's widgets on cards below it: two small
+        ones side by side, a wide one across. More than fit take turns, a few at a time."""
+        lay, t = self.lay, self.t
+        local = time.localtime(wall)
+        margin = max(4, lay.gutter * 2)
+        clock = time.strftime("%H:%M", local)
+        # The largest lettering that leaves the widgets most of the screen, and never smaller than
+        # the text's own.
+        step = len(LADDER) - 1
+        while step > lay.step and (LADDER[step][1] * 8 > self.height
+                                   or len(clock) * LADDER[step][0] > (self.width - 2 * margin) // 2):
+            step -= 1
+        big = bundled(step, bold=True)
+        self._text(margin, margin, clock, big, t.text2, t.bg)
+        self.shown = [clock]
+        # Beside it: the date, and Offline if the desk cannot reach Hermes.
+        side = margin + len(clock) * big.width + lay.small.width * 2
+        room = max(0, (self.width - margin - side) // lay.small.width)
+        long, short = (time.strftime(f, local).replace(" 0", " ") for f in ("%A %d %B", "%a %d %b"))
+        notes: List[Tuple[str, Rgb]] = [(long if len(long) <= room else shorten(short, room, lay.has), t.text3)]
+        if model.state == "offline":
+            notes.append(("Offline", t.warning))
+        notes = [(text, colour) for text, colour in notes[:max(1, big.height // lay.small.height)] if text]
+        band = max(big.height, len(notes) * lay.small.height)
+        y = margin + (band - len(notes) * lay.small.height) // 2
+        for text, colour in notes:
+            if len(text) <= room:
+                self._text(side, y, text, lay.small, colour, t.bg)
+                self.shown.append(text)
+            y += lay.small.height
+        top, bottom = margin + band + lay.gap, self.height - margin
+        pages = self._widget_pages(model.widgets, wall, self.width - 2 * margin, bottom - top)
+        if not pages:
+            return math.inf
+        turn = int(wall // WIDGET_PAGE_S) % len(pages)
+        y = top
+        for row_h, row in pages[turn]:
+            for x, w, card, fill in row:
+                self._widget(margin + x, y, w, row_h, card, fill)
+            y += row_h + lay.gap
+        return WIDGET_PAGE_S - wall % WIDGET_PAGE_S + 0.05 if len(pages) > 1 else math.inf
+
+    def _widget_pages(self, widgets: Sequence[Dict[str, Any]], wall: float, width: int,
+                      height: int) -> List[List[Tuple[int, List[Tuple[int, int, List[Tuple[str, Any, Font, Rgb]], Rgb]]]]]:
+        """The widgets in rows (two small ones side by side, a wide one across), and the rows in
+        pages that fit ``height``. A card too tall for a page loses its last lines."""
+        lay = self.lay
+        half = (width - lay.gap) // 2
+        two_up = half - 2 * lay.pad >= 10 * lay.small.width
+        rows: List[List[Tuple[int, int, Dict[str, Any]]]] = []
+        for w in widgets[:8]:
+            last = rows[-1] if rows else None
+            small = two_up and w.get("size") != "wide"
+            if small and last and len(last) == 1 and last[0][1] == half:
+                last.append((half + lay.gap, half, w))
+            else:
+                rows.append([(0, half if small else width, w)])
+        pages: List[List[Tuple[int, List[Tuple[int, int, List[Tuple[str, Any, Font, Rgb]], Rgb]]]]] = [[]]
+        used = 0
+        for row in rows:
+            cards = []
+            for x, w_px, w in row:
+                fill = self._widget_fill(w)
+                cards.append((x, w_px, self._widget_lines(w, w_px - 2 * lay.pad, fill, wall), fill))
+            fit = height - 2 * lay.pad
+            for card in cards:
+                while len(card[2]) > 1 and self._lines_height(card[2]) > fit:
+                    card[2].pop()
+            row_h = max(self._lines_height(card[2]) for card in cards) + 2 * lay.pad
+            if row_h > height:
+                continue  # not even a title fits: a screen this small shows the clock alone
+            if pages[-1] and used + lay.gap + row_h > height:
+                pages.append([])
+                used = 0
+            used += (lay.gap if pages[-1] else 0) + row_h
+            pages[-1].append((row_h, cards))
+        return [page for page in pages if page]
+
+    def _lines_height(self, lines: Sequence[Tuple[str, Any, Font, Rgb]]) -> int:
+        gap = max(1, self.lay.gap // 2)
+        return sum(font.height if kind != "bar" else max(4, font.height // 3) for kind, _, font, _ in lines) \
+            + gap * max(0, len(lines) - 1)
+
+    def _widget_fill(self, w: Dict[str, Any]) -> Rgb:
+        """A card's colour: the widget's own background where its words still read on it."""
+        t = self.t
+        own = _colour((w.get("style") or {}).get("background"))
+        if own is not None and not t.mono and contrast(t.text, own) >= 4.5 and contrast(t.text3, own) >= 3:
+            return own
+        return self._fill("card")
+
+    def _widget_lines(self, w: Dict[str, Any], inner: int, fill: Rgb, wall: float) -> List[Tuple[str, Any, Font, Rgb]]:
+        """What one widget says, line by line: ("text", words, font, colour) or ("bar", 0 to 1, font, colour)."""
+        lay, t = self.lay, self.t
+        has = lay.has
+        dim = bool(w.get("error") or w.get("stale"))
+        own = None if t.mono else _colour((w.get("style") or {}).get("accent"))
+        # Its accent fills a bar where it shows against the card, and colours the big value where
+        # it reads as well as words do.
+        accent = own if own is not None and contrast(own, fill) >= 3 else (t.text if t.mono else t.accent)
+        big_fg = t.text2 if dim else own if own is not None and contrast(own, fill) >= 4.5 else t.text
+        cols = inner // lay.font.width
+        out: List[Tuple[str, Any, Font, Rgb]] = []
+
+        def line(text: str, font: Font, colour: Rgb) -> None:
+            text = shorten(text, inner // font.width, has)
+            if text:
+                out.append(("text", text, font, colour))
+
+        data = w.get("data") if isinstance(w.get("data"), dict) else {}
+        kind, wide = w.get("type"), w.get("size") == "wide"
+        if w.get("title"):
+            line(str(w["title"]), lay.small, t.text3)
+        if kind == "clock":
+            when, note = _time_in(str(w.get("zone") or ""), wall)
+            line(when, lay.bold, big_fg)
+            line(note, lay.small, t.text3)
+        elif kind == "weather":
+            if isinstance(data.get("temperature"), (int, float)):
+                line(f"{data['temperature']:.0f}°{w.get('units') or 'C'}", lay.bold, big_fg)
+                notes = [str(data.get("summary") or "")]
+                if isinstance(data.get("high"), (int, float)) and isinstance(data.get("low"), (int, float)):
+                    notes.append(f"{data['high']:.0f}° / {data['low']:.0f}°")
+                both = " · ".join(n for n in notes if n)
+                line(both if len(both) <= inner // lay.small.width else notes[0] or both, lay.small, t.text3)
+            elif not w.get("error"):
+                line("Fetching the weather", lay.small, t.text3)
+        elif kind == "stat":
+            value = data.get("value")
+            text = _number(value) if value is not None else "–"
+            if data.get("unit"):
+                text += f" {data['unit']}"
+            arrow = {"up": ("↑", "+"), "down": ("↓", "-"), "flat": ("→", "=")}.get(str(data.get("trend") or ""))
+            if arrow:
+                text += " " + (arrow[0] if has(arrow[0]) else arrow[1])
+            line(text, lay.bold, big_fg)
+            if data.get("caption"):
+                line(str(data["caption"]), lay.small, t.text3)
+        elif kind == "text":
+            for row in plain(str(data.get("text") or ""), cols, has, most=3 if wide else 2):
+                out.append(("text", row.text, lay.font, t.text2 if dim else t.text))
+        elif kind == "list":
+            items = [i for i in data.get("items") or [] if isinstance(i, dict)]
+            for item in items[:3 if wide else 2]:
+                text = str(item.get("text") or "")
+                if item.get("detail") and len(text) + 3 < cols:
+                    text += " · " + str(item["detail"])
+                line(text, lay.font, t.text2 if dim else t.text)
+            if len(items) > (3 if wide else 2):
+                line(f"and {len(items) - (3 if wide else 2)} more", lay.small, t.text3)
+            if not items:
+                line("Nothing here", lay.small, t.text3)
+        elif kind == "progress":
+            value = data.get("value")
+            out.append(("bar", max(0.0, min(1.0, float(value))) if isinstance(value, (int, float)) else 0.0,
+                        lay.font, t.text3 if dim else accent))
+            if data.get("caption"):
+                line(str(data["caption"]), lay.small, t.text3)
+        if w.get("error") or w.get("stale"):
+            line("Could not update" if w.get("error") else "Out of date", lay.small, t.text3)
+        if not out:
+            line(str(w.get("title") or kind or "Widget"), lay.small, t.text3)
+        return out
+
+    def _widget(self, x: int, y: int, w: int, h: int, lines: Sequence[Tuple[str, Any, Font, Rgb]], fill: Rgb) -> None:
+        lay, t, c = self.lay, self.t, self.canvas
+        if fill == self._fill("card"):
+            self._box(x, y, w, h, fill, lay.radius)
+        else:
+            c.round_rect(x, y, w, h, lay.radius, fill, t.bg)
+        inner = w - 2 * lay.pad
+        cy = y + lay.pad
+        for kind, value, font, colour in lines:
+            if kind == "bar":
+                bar = max(4, font.height // 3)
+                if t.mono:  # one colour: an outlined track, so the filled part shows
+                    c.outline(x + lay.pad, cy, inner, bar, bar / 2, t.edge, fill)
+                else:
+                    c.round_rect(x + lay.pad, cy, inner, bar, bar / 2, t.edge, fill)
+                if value > 0:
+                    c.round_rect(x + lay.pad, cy, max(bar, int(inner * value)), bar, bar / 2, colour, fill)
+                cy += bar
+            else:
+                self._text(x + lay.pad, cy, value, font, colour, fill, right=x + w - lay.pad)
+                self.shown.append(value)
+                cy += font.height
+            cy += max(1, lay.gap // 2)
 
     # -- drawing cards and lines ---------------------------------------------------------------------
 
@@ -1431,6 +1628,48 @@ class Painter:
             return t.code
         return {"head": t.accent, "dim": t.text3, "link": t.accent, "quote": t.text2, "error": t.danger,
                 "warn": t.warning, "user": t.text, "mark": t.accent}.get(style, t.text)
+
+
+def rest_after(settings: Dict[str, Any]) -> float:
+    """Seconds without use before the screen rests on its lock screen: the sooner of lock_after_s
+    and dim_after_s (0 for never)."""
+    times = [float(settings.get(k) or 0) for k in ("lock_after_s", "dim_after_s")]
+    times = [s for s in times if s > 0]
+    return min(times) if times else 0.0
+
+
+def _colour(value: Any) -> Optional[Rgb]:
+    """A widget's ``#rrggbb``, or None. The service checked it; the screen checks again."""
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return None
+    return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))  # type: ignore[return-value]
+
+
+def _number(value: Any) -> str:
+    """A stat's value as a person reads it: 1,234 or 12.5."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, int) or float(value).is_integer():
+        return f"{int(value):,}"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
+def _time_in(zone: str, wall: float) -> Tuple[str, str]:
+    """A clock widget: the time in ``zone``, and how it differs from here ("Tomorrow, +9 h")."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        there = datetime.fromtimestamp(wall, ZoneInfo(zone))
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return "--:--", ""
+    here = datetime.fromtimestamp(wall).astimezone()
+    diff = ((there.utcoffset() or timedelta(0)) - (here.utcoffset() or timedelta(0))).total_seconds()
+    hours = diff / 3600
+    offset = "Same time" if diff == 0 else f"{'+' if hours > 0 else ''}{hours:g} h"
+    day = there.date() - here.date()
+    word = "Tomorrow" if day.days > 0 else "Yesterday" if day.days < 0 else ""
+    return there.strftime("%H:%M"), f"{word}, {offset}" if word else offset
 
 
 def tap_allows(model: Model) -> bool:

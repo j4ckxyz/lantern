@@ -507,6 +507,20 @@ Pi.
   `MEDIA:` path, which its `vision_analyze` tool can open; the cache is cleared after 24 hours.
 - The Python suite (280), Vitest (31) and Playwright (171) pass.
 
+## Widgets on the small display's lock screen, on a development machine (17 December 2026, night)
+
+- Found on the Pi: Hermes's widgets never showed on the 2.8 inch panel, because the small display
+  did not draw widgets at all; its resting screen was a clock alone. It now rests on a lock screen
+  with Hermes's widgets below a smaller clock, and tells the service (`screen`, `lock`) while it
+  rests or is off, so `desk_status` says so and `look_at_screen` refuses.
+- Also from the Pi's log: a slash command Hermes refuses (`unsupported_command`) crashed the
+  `command` op with an AttributeError. It now answers "/name is not available from the desk".
+- Run here: the Python suite, with new tests for the lock screen (every widget type, turns when
+  they do not fit, the sooner of `lock_after_s` and `dim_after_s`) and end to end: a widget set
+  through the desk's MCP tool reaches a running display, which then rests, shows it and tells the
+  service. The overflow test covers the new `lock` scene at every size, theme and text size.
+- Not yet seen on the panel itself.
+
 ## Short answers sized to the screen, on a development machine (17 December 2026, late)
 
 - **Against the stand-in Hermes:** a screen that says `screen.size` 30 by 8 sends the note "Its
