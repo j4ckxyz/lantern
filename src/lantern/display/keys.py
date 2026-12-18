@@ -54,6 +54,7 @@ BTN_LEFT, BTN_RIGHT, BTN_TASK = 0x110, 0x111, 0x117
 KEY_OK, KEY_SELECT, KEY_NEXT, KEY_PREVIOUS = 0x160, 0x161, 0x197, 0x19C
 KEY_VOICECOMMAND = 0x246  # what the docs give the button on the header: no console or desktop uses it
 KEY_U = 22
+KEY_O = 24
 KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTALT, KEY_CAPSLOCK = 29, 42, 54, 56, 58
 KEY_RIGHTCTRL, KEY_RIGHTALT, KEY_LEFTMETA, KEY_RIGHTMETA = 97, 100, 125, 126
 _SHIFTS = (KEY_LEFTSHIFT, KEY_RIGHTSHIFT)
@@ -255,8 +256,9 @@ class Reader:
 
     A keyboard's keys come out as what they type as well: ``("text", ord(character))`` for a key
     that types (Space included, whose release is ``("select", 0)``), ``("enter", 1)``, ``("esc", 1)``,
-    ``("backspace", 1)`` (and ``2`` as it repeats) and ``("clear", 1)`` for Ctrl+U. :class:`Keys`
-    decides whether they type or do what their role says."""
+    ``("backspace", 1)`` (and ``2`` as it repeats), ``("clear", 1)`` for Ctrl+U, and ``("chats", 1)``
+    and ``("new", 1)`` for Ctrl+O and Ctrl+N. :class:`Keys` decides whether they type or do what
+    their role says."""
 
     def __init__(self, kind: str, layout: str = "us", button: Optional[int] = None):
         self.kind = kind
@@ -300,7 +302,9 @@ class Reader:
         if code == KEY_ESC:
             return [("esc", value)] if value != 2 else []
         if self._held & set(_CTRLS):  # nothing with Ctrl types; Ctrl+U clears the line, as in a shell
-            return [("clear", 1)] if code == KEY_U and value == 1 else []
+            if value != 1:
+                return []
+            return {KEY_U: [("clear", 1)], KEY_O: [("chats", 1)], KEY_N: [("new", 1)]}.get(code, [])
         ch = self.character(code)
         if ch is None:
             found = ROLES.get(code)
@@ -366,7 +370,9 @@ class Keys:
 
     A keyboard's typing adds ``("type", text)``, ``("erase",)``, ``("clear",)``, ``("submit",)``,
     ``("pick", number)`` (a question's choice) and ``("stop",)`` (Esc while Hermes answers, with
-    nothing typed). Typing happens only where the screen takes words (:attr:`Screen.typing`), and a
+    nothing typed). Chats add ``("chats",)`` (Ctrl+O: the list), ``("chats.move", step)``,
+    ``("chats.open",)`` and ``("chats.close",)`` in it, ``("new",)`` (Ctrl+N) and ``("earlier",)``
+    (on a fresh chat: back to the one before, with Left, or a tap of the one button). Typing happens only where the screen takes words (:attr:`Screen.typing`), and a
     key that types never answers an approval by itself unless nothing has been typed: then Space
     and Enter answer with the choice shown, as they always have, and that starts on Deny."""
 
@@ -378,6 +384,9 @@ class Keys:
         out: List[Action] = []
         for name, value in events:
             out += self.tick(now)
+            if name in ("chats", "new"):
+                out += self._chats(name, now, screen)
+                continue
             if name in ("text", "enter", "backspace", "esc", "clear"):
                 name, value, typed = self._typing(name, value, now, screen)
                 out += typed
@@ -425,6 +434,19 @@ class Keys:
             return "", 0, [("clear",)]
         return "", 0, []
 
+    @staticmethod
+    def _chats(name: str, now: float, screen: Screen) -> List[Action]:
+        """Ctrl+O (the list of chats) and Ctrl+N (a new chat), wherever the conversation is shown."""
+        if now < screen.armed_at or screen.voice:
+            return []
+        if screen.mode in ("rest", "off"):
+            return [("wake",)]
+        if screen.mode != "chat" or screen.buttons:
+            return []
+        if name == "new":
+            return [("chats.close",), ("new",)] if screen.chats >= 0 else [("new",)]
+        return [("chats.close",)] if screen.chats >= 0 else [("chats",)]
+
     def _down(self, name: str, now: float, screen: Screen) -> List[Action]:
         held = name in ("button", "select")
         press = self._press
@@ -446,6 +468,12 @@ class Keys:
             return [("cancel",)] if name == "cancel" else []
         if screen.mode != "chat":
             return []
+        if screen.chats >= 0:  # the list of chats: up and down, Enter opens, Esc closes
+            if name in ("next", "back"):
+                return [("chats.move", 1 if name == "next" else -1)]
+            if name in ("cancel", "left"):
+                return [("chats.close",)]
+            return [("chats.open",)] if held and screen.chats else []
         if screen.buttons:  # an approval
             if name in ("left", "right", "switch"):
                 choice = {"left": "deny", "right": "once"}.get(name) or _other(screen.focus)
@@ -463,6 +491,8 @@ class Keys:
                 return [("choose", screen.focus)]
             self._press["kind"] = "select"
             return [("press", screen.focus)]
+        if name == "left" and screen.fresh:
+            return [("earlier",)]
         if name in ("next", "right"):
             return [("page", 1)]
         if name in ("back", "left"):
@@ -470,6 +500,9 @@ class Keys:
         if held:
             assert self._press is not None
             self._press["kind"] = "talk" if screen.can_talk else "tap"
+            # On a fresh chat a tap of the one button goes back to the earlier one (a keyboard's
+            # Space or Enter there are for typing, so only Left does).
+            self._press["fresh"] = screen.fresh and (name == "button" or not screen.typing)
             return [("record",)] if screen.can_talk else []
         return []
 
@@ -496,7 +529,10 @@ class Keys:
 
     @staticmethod
     def _onwards(press: Dict[str, Any]) -> List[Action]:
-        """A press of the button: the next page, or after the last, the first again."""
+        """A press of the button: the next page, or after the last, the first again. On a fresh
+        chat: back to the earlier one."""
+        if press.get("fresh"):
+            return [("earlier",)]
         page, pages = press["page"], press["pages"]
         if pages <= 1:
             return []

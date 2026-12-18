@@ -12,7 +12,8 @@ import logging
 import os
 import shutil
 import sys
-from typing import List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional
 
 from . import __version__, config
 from .client import connect
@@ -94,6 +95,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
         code = cmd_signin(args)
         if code:
             return code
+        if sys.stdin.isatty() and _service_running():
+            _choose_bot()
     if sys.stdin.isatty() and not config.read_key():
         key = getpass.getpass("OpenRouter key for voice messages (optional; not shown; Enter to skip): ").strip()
         if key:
@@ -184,7 +187,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     say(f"account:  {status['account']['username'] or '(signed out)'}"
         + ("  password kept" if status["account"].get("remembered") else ""))
     say(f"profiles: {', '.join(p['display_name'] for p in status.get('profiles') or []) or '-'}")
-    say(f"open:     {view.get('profile')} / {'main chat' if view.get('kind') == 'main' else view.get('title') or view.get('session_id')}")
+    if view.get("fresh"):
+        chat = "a new chat (the first message starts it; the earlier one is a key away)"
+    else:
+        chat = "main chat" if view.get("kind") == "main" else view.get("title") or view.get("session_id")
+    say(f"open:     {view.get('profile')} / {chat}")
     return 0
 
 
@@ -431,6 +438,100 @@ def _unknown_bot(name: str) -> str:
     return f"Hermes has no bot called {name}. It has: {', '.join(names)}."
 
 
+def _choose_bot(ask: Callable[[str], str] = input, wait_s: float = 20.0) -> Optional[str]:
+    """In ``lantern setup``: once the desk is connected, which bot it should talk to, when Hermes
+    has more than one. Returns the one chosen, or None when nothing changed."""
+    deadline = time.monotonic() + wait_s
+    bots: List[Dict[str, Any]] = []
+    while True:
+        try:
+            bots, state = _bots()
+        except LanternError:
+            state = ""
+        if state == "ready" and bots or time.monotonic() >= deadline:
+            break
+        time.sleep(0.5)
+    if len(bots) < 2:
+        if not bots:
+            say("Choose the bot the desk talks to later, once it is connected: lantern bot")
+        return None
+    _, values, _, _ = _settings_now()
+    current = values.get("default_profile", config.SETTINGS_DEFAULTS["default_profile"])
+    say("\nYour Hermes has more than one bot. Which should the desk talk to?")
+    for n, b in enumerate(bots, 1):
+        say(f"  {n}. {b['display_name']} ({b['name']})" + ("  (now)" if b["name"] == current else ""))
+    answer = ask("Number, or Enter to keep it as it is: ").strip()
+    if not answer:
+        return None
+    match = bots[int(answer) - 1] if answer.isdigit() and 0 < int(answer) <= len(bots) else next(
+        (b for b in bots if answer.lower() in (b["name"].lower(), str(b["display_name"]).lower())), None)
+    if match is None:
+        say(f"There is no bot {answer}. Choose one later with: lantern bot NAME")
+        return None
+    try:
+        config.write_settings({"default_profile": match["name"]})
+    except (ValueError, OSError) as exc:
+        say(str(exc))
+        return None
+    say(f"The desk talks to {match['display_name']} ({match['name']}).")
+    return str(match["name"])
+
+
+def _when(ts: Any, now: Optional[float] = None) -> str:
+    """A chat by when it was last used: "today 09:12", "yesterday 21:40", "Mon 14 Dec 18:05"."""
+    if not isinstance(ts, (int, float)) or not ts:
+        return "not used yet"
+    day, today = time.localtime(ts), time.localtime(now or time.time())
+    clock = time.strftime("%H:%M", day)
+    days = round((time.mktime(today[:3] + (0, 0, 0, 0, 0, -1)) - time.mktime(day[:3] + (0, 0, 0, 0, 0, -1))) / 86400)
+    if days == 0:
+        return f"today {clock}"
+    if days == 1:
+        return f"yesterday {clock}"
+    return f"{time.strftime('%a', day)} {day.tm_mday} {time.strftime('%b', day)} {clock}"
+
+
+def cmd_chats(args: argparse.Namespace) -> int:
+    """The bot's main chats, this one and earlier ones: list them, go back to one, or start a new one."""
+    try:
+        with connect() as h:
+            status = h.request("status")["status"]
+            if status.get("state") != "ready":
+                return fail(f"the desk isn't connected to Hermes ({status.get('state')}). lantern status says why.")
+            view = status.get("view") or {}
+            profile = view.get("profile") or "default"
+            if args.action == "new":
+                h.request("chat.new", main=True, timeout=60)
+                say("A new chat is open: the first message starts it. lantern chats lists the earlier ones.")
+                return 0
+            rows = h.request("sessions.list", profile=profile, main=True, limit=30)["sessions"]
+            if args.action == "open":
+                if not args.number or not 0 < args.number <= len(rows):
+                    return fail(f"give the number of a chat, from 1 to {len(rows)}: lantern chats lists them.")
+                row = rows[args.number - 1]
+                h.request("chat.open", profile=profile, timeout=60,
+                          **({} if row.get("is_main") else {"session_id": row["id"]}))
+                say(f"Opened the chat from {_when(row.get('last_active'))}.")
+                return 0
+    except LanternError as exc:
+        return fail(str(exc))
+    if args.json:
+        say(json.dumps({"fresh": bool(view.get("fresh")), "open": view.get("session_id") or None,
+                        "chats": [{**{k: r.get(k) for k in ("id", "preview", "last_active", "message_count", "is_main")}}
+                                  for r in rows]}, indent=2))
+        return 0
+    if view.get("fresh"):
+        say("A new chat is open: the first message starts it.\n")
+    for n, r in enumerate(rows, 1):
+        mark = "*" if r.get("id") == view.get("session_id") else " "
+        preview = " ".join(str(r.get("preview") or "nothing said yet").split())
+        say(f" {mark} {n}. {_when(r.get('last_active')):<17} {preview[:60]}")
+    if not rows:
+        say("No chats yet.")
+    say("\nGo back to one with: lantern chats open N. Start a new one with: lantern chats new")
+    return 0
+
+
 def cmd_bot(args: argparse.Namespace) -> int:
     """List the bots (Hermes profiles), or choose the one the desk talks to."""
     try:
@@ -589,6 +690,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("name", nargs="?", help="the bot to talk to")
     p.add_argument("--json", action="store_true", help="as JSON, for scripts and agents")
     p.set_defaults(fn=cmd_bot)
+
+    p = sub.add_parser("chats", help="the bot's main chats, this one and earlier ones: list them, go back to "
+                       "one (open N), or start a new one (new)")
+    p.add_argument("action", nargs="?", choices=("list", "open", "new"), default="list")
+    p.add_argument("number", nargs="?", type=int, help="with open: the chat's number in the list")
+    p.add_argument("--json", action="store_true", help="as JSON, for scripts and agents")
+    p.set_defaults(fn=cmd_chats)
 
     p = sub.add_parser("talk", help="send a voice message from the desk's microphone (or a WAV file), "
                        "and print the words, the timings and the answer")

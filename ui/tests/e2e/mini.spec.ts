@@ -16,6 +16,23 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page).toHaveScreenshot(`m-chat-${theme}.png`)
     })
 
+    test('a fresh chat after a quiet spell, with the way back', async ({ page }) => {
+      await openApp(page, { theme, mock: 'fresh' })
+      await expect(page.getByRole('button', { name: /Back to the earlier chat/ })).toBeVisible()
+      await expect(page.locator('.mb-line2')).toHaveText('New chat')
+      await settle(page)
+      await expect(page).toHaveScreenshot(`m-fresh-${theme}.png`)
+    })
+
+    test('earlier chats', async ({ page }) => {
+      await openChat(page, { theme })
+      await page.keyboard.press('Control+o')
+      await expect(page.getByRole('dialog', { name: 'Earlier chats' })).toBeVisible()
+      await expect(page.getByText('Can you find a recipe')).toBeVisible()
+      await page.waitForTimeout(400)
+      await expect(page).toHaveScreenshot(`m-earlier-${theme}.png`)
+    })
+
     test('working: the header says what Hermes is doing', async ({ page }) => {
       await openChat(page, { theme })
       await page.locator('textarea').fill('wait for it')
@@ -129,6 +146,13 @@ test('mini, large text', async ({ page }) => {
   await expect(page).toHaveScreenshot('m-chat-large.png')
 })
 
+test('mini, a fresh chat in large text', async ({ page }) => {
+  await openApp(page, { mock: 'fresh', size: 'large' })
+  await expect(page.getByRole('button', { name: /Back to the earlier chat/ })).toBeVisible()
+  await settle(page)
+  await expect(page).toHaveScreenshot('m-fresh-large.png')
+})
+
 test('mini, compact text', async ({ page }) => {
   await openChat(page, { size: 'compact' })
   await settle(page)
@@ -154,6 +178,13 @@ test('the profile button opens profiles when conversations are on', async ({ pag
 
 test.describe('mini portrait', () => {
   test.use({ viewport: { width: 240, height: 320 } })
+
+  test('a fresh chat', async ({ page }) => {
+    await openApp(page, { mock: 'fresh' })
+    await expect(page.getByRole('button', { name: /Back to the earlier chat/ })).toBeVisible()
+    await settle(page)
+    await expect(page).toHaveScreenshot('m-portrait-fresh.png')
+  })
 
   test('chat', async ({ page }) => {
     await openChat(page)

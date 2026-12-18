@@ -11,6 +11,13 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page).toHaveScreenshot(`chat-${theme}.png`)
     })
 
+    test('a fresh chat after a quiet spell', async ({ page }) => {
+      await openApp(page, { mock: 'fresh', theme })
+      await expect(page.getByRole('button', { name: /Back to the earlier chat/ })).toBeVisible()
+      await settle(page)
+      await expect(page).toHaveScreenshot(`fresh-${theme}.png`)
+    })
+
     test('setup', async ({ page }) => {
       await openApp(page, { mock: 'setup', theme })
       await expect(page.getByRole('heading', { name: 'Connect to your Hermes' })).toBeVisible()

@@ -84,6 +84,37 @@ function mainHistory() {
   ]
 }
 
+// The main chats a quiet spell set aside, most recent first (sessions.list with main: true).
+const EARLIER_MAINS = [
+  { id: 'main-early-1', title: 'Earlier chat', preview: 'Can you find a recipe for tonight that uses the leeks?', source: 'gui', last_active: BASE - 15 * 3600, message_count: 6, is_main: false },
+  { id: 'main-early-2', title: 'Earlier chat', preview: 'What time is the recycling collected this week?', source: 'gui', last_active: BASE - 2 * 86400 - 5 * 3600, message_count: 4, is_main: false },
+  { id: 'main-early-3', title: 'Earlier chat', preview: 'Summarise the email from the school about the trip', source: 'gui', last_active: BASE - 6 * 86400, message_count: 10, is_main: false },
+]
+
+/** A message as one line of plain words, as the service gives a preview. */
+const plain = (text) =>
+  text
+    .split('\n')
+    .map((l) => l.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, ''))
+    .join(' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*|__|`+|~~/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160)
+
+/** A fresh view: the main chat's next one, made by the first message, with the way back. */
+function freshView(profile, before) {
+  const said = (before?.messages || []).filter((m) => m.role === 'user' || m.role === 'assistant')
+  const last = said[said.length - 1]
+  const earlier = before?.fresh
+    ? before.earlier
+    : before?.session_id
+      ? { session_id: before.session_id, kind: before.kind, title: before.kind === 'main' ? '' : before.title, preview: last ? plain(last.text) : '', last_active: last?.ts ?? null }
+      : undefined
+  return { profile, session_id: '', kind: 'main', title: '', messages: [], has_more: false, fresh: true, ...(earlier && before?.profile === profile ? { earlier } : {}) }
+}
+
 function olderPage(page) {
   const start = BASE - (page + 2) * 86400
   const out = []
@@ -247,7 +278,9 @@ wss.on('connection', (ws, req) => {
     topic: 'long',
     theme: q.get('look') && THEMES[q.get('look')] ? THEMES[q.get('look')] : {},
     profiles: PROFILES(),
-    view: { profile: 'default', session_id: 'main-default', kind: 'main', title: 'Main chat', messages: q.get('mock') === 'empty' ? [] : mainHistory(), has_more: q.get('mock') !== 'empty' },
+    view: q.get('mock') === 'fresh'
+      ? freshView('default', { profile: 'default', session_id: 'main-default', kind: 'main', title: 'Main chat', messages: mainHistory(), has_more: true })
+      : { profile: 'default', session_id: 'main-default', kind: 'main', title: 'Main chat', messages: q.get('mock') === 'empty' ? [] : mainHistory(), has_more: q.get('mock') !== 'empty' },
     page: 0,
     turn: null,
     prompt: null,
@@ -276,6 +309,12 @@ wss.on('connection', (ws, req) => {
   if (world.state === 'offline') out({ type: 'link', state: 'offline', error: 'Hermes is not answering', detail: 'connect timed out after 15 s', retry_in: 8 })
 
   // -- turns --
+
+  // A fresh view's first message makes the main chat's next one: a view first, then the message.
+  const makeMain = () => {
+    world.view = { profile: world.view.profile, session_id: nextId('main-next-'), kind: 'main', title: 'Main chat', messages: [], has_more: false }
+    out({ type: 'view', view: world.view })
+  }
 
   const add = (m) => {
     world.view.messages.push(m)
@@ -504,8 +543,8 @@ wss.on('connection', (ws, req) => {
       case 'commands.list':
         return reply(m, {
           commands: [
+            { name: '/new', description: 'Start a new chat', args: null },
             { name: '/stop', description: 'Stop Hermes', args: null },
-            ...(world.settings.conversations ? [{ name: '/new', description: 'Start a new chat', args: null }] : []),
             { name: '/help', description: 'List the commands', args: null },
             { name: '/usage', description: 'Tokens used in this session', args: null },
             { name: '/status', description: 'What this session is doing', args: null },
@@ -519,6 +558,14 @@ wss.on('connection', (ws, req) => {
         const text = String(m.text || '').trim()
         const [name, ...rest] = text.split(' ')
         const arg = rest.join(' ')
+        if (name === '/new') {
+          world.view = world.settings.conversations
+            ? { profile: world.view.profile, session_id: nextId('new-'), kind: 'session', title: '', messages: [], has_more: false }
+            : freshView(world.view.profile, world.view)
+          out({ type: 'view', view: world.view })
+          return reply(m, { view: world.view })
+        }
+        if (world.view.fresh) makeMain()
         if (name === '/plan') {
           const u = msg(nextId('u'), 'user', text, now())
           add(u)
@@ -562,6 +609,7 @@ wss.on('connection', (ws, req) => {
         if (!ready) return reply(m, {}, false, 'Not connected to Hermes yet.')
         if (world.turn) return reply(m, {}, false, 'Hermes is still answering. Stop it first, or wait.')
         world.style = m.length === 'full' ? 'full' : world.settings.short_replies === false ? '' : 'brief'
+        if (world.view.fresh) makeMain()
         const u = msg(nextId('u'), 'user', String(m.text || ''), now())
         add(u)
         reply(m, { id: u.id })
@@ -599,8 +647,10 @@ wss.on('connection', (ws, req) => {
           world.view = { profile, session_id: `main-${profile}`, kind: 'main', title: 'Main chat', messages: [], has_more: false }
           world.profiles = world.profiles.map((p) => (p.name === profile ? { ...p, main: { id: `main-${profile}`, preview: '', last_active: now(), message_count: 0 } } : p))
           out({ type: 'profiles', profiles: world.profiles })
+        } else if (m.session_id === 'main-default') {
+          world.view = { profile, session_id: 'main-default', kind: 'main', title: 'Main chat', messages: mainHistory(), has_more: true }
         } else {
-          const row = (SESSIONS[profile] || []).find((s) => s.id === m.session_id)
+          const row = [...(SESSIONS[profile] || []), ...EARLIER_MAINS].find((s) => s.id === m.session_id)
           world.view = {
             profile, session_id: m.session_id, kind: 'session', title: row?.title || 'Conversation',
             messages: [msg(`${m.session_id}-1`, 'user', 'Picking this up again.', BASE - 7200), msg(`${m.session_id}-2`, 'assistant', row?.preview ? `${row.preview}.` : 'Here is where we were.', BASE - 7190)],
@@ -613,6 +663,11 @@ wss.on('connection', (ws, req) => {
       }
       case 'chat.new': {
         const profile = m.profile || world.view.profile
+        if (m.main === true) {
+          world.view = freshView(profile, world.view)
+          out({ type: 'view', view: world.view })
+          return reply(m, { view: world.view })
+        }
         world.view = { profile, session_id: nextId('new-'), kind: 'session', title: '', messages: [], has_more: false }
         out({ type: 'view', view: world.view })
         reply(m, { view: world.view })
@@ -640,6 +695,11 @@ wss.on('connection', (ws, req) => {
         return reply(m, { messages: page, has_more: world.view.has_more })
       }
       case 'sessions.list': {
+        if (m.main === true) {
+          const current = (SESSIONS[m.profile] || []).filter((s) => s.is_main)
+          await sleep(120)
+          return reply(m, { sessions: [...current, ...(m.profile === 'default' ? EARLIER_MAINS : [])] })
+        }
         const rows = (SESSIONS[m.profile] || []).filter((s) => !m.query || `${s.title} ${s.preview}`.toLowerCase().includes(String(m.query).toLowerCase()))
         await sleep(120)
         return reply(m, { sessions: rows })

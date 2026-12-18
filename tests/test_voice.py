@@ -882,11 +882,11 @@ class Keyboard:
 
 
 @contextlib.asynccontextmanager
-async def pressed(short_tmp, desk_ctx, monkeypatch, kind="keyboard", keymap="us"):
+async def pressed(short_tmp, desk_ctx, monkeypatch, kind="keyboard", keymap="us", **fake_kw):
     FakeRecorder.started.clear()
     monkeypatch.setattr(mic, "Recorder", FakeRecorder)
     monkeypatch.setattr(mic, "find", lambda setting="", root="": "plughw:CARD=Fake,DEV=0")
-    async with desk_ctx(short_tmp) as (fake, service, screen):
+    async with desk_ctx(short_tmp, **fake_kw) as (fake, service, screen):
         await screen.wait("link", where=lambda e: e["state"] == "ready")
         url_file = short_tmp / "start-url"
         url_file.write_text(service.bridge.start_url + "\n")

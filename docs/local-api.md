@@ -49,7 +49,9 @@ Without `req`, a success is silent and a failure still comes back as a `result` 
 ```text
 Profile  {name, display_name, is_default, avatar: "/avatar/<name>" | null,
           main: {id, preview, last_active, message_count} | null}
-View     {profile, session_id, kind: "main" | "session", title, messages: [Message], has_more}
+View     {profile, session_id, kind: "main" | "session", title, messages: [Message], has_more,
+          fresh?: true, earlier?: Earlier}
+Earlier  {session_id, kind: "main" | "session", title, preview, last_active}
 Message  {id, role: "user" | "assistant", text, ts, media: [Media],
           interim?: true, voice?: true, error?: "...", command?: "/usage",
           reactions?: [{emoji, author: "you" | "hermes"}]}
@@ -65,6 +67,29 @@ Session  {id, title, preview, source, last_active, message_count, is_main}
 `text` is Markdown with `MEDIA:` tags already taken out; what they pointed at is in `media`.
 `ts`, `started` and `last_active` are Unix seconds. A `Message` id is stable, so an event with
 an id the client already shows replaces it.
+
+A `Session`'s `is_main` is true only for its profile's main chat as it is now. An earlier main chat
+(one set aside after a quiet spell, below) has `is_main: false` and the title `Earlier chat`.
+
+### A new chat after a quiet spell
+
+After `new_chat_after_s` (4 hours unless set) with nothing new in the open chat and nothing done
+with it on any screen, the service shows a fresh view: `fresh: true`, `kind: "main"`, an empty
+`session_id` and no messages. A turn in progress, a prompt waiting for an answer or a voice
+message being recorded holds it off. The whole quiet spell counts, so a desk left overnight
+starts the day with a new chat.
+
+Nothing is made in Hermes until the first message. `send` (or a voice message, or a command that
+sends a turn) then makes the profile's new main chat, a hidden session titled "Bot Chat" as
+Hermes's own apps make after a long break, and a `view` with its `session_id` arrives before the
+`message`. Until then the phone and computer still have the earlier chat, and if one of them adds
+to it, the desk opens it again.
+
+`earlier` is the chat that was open before. `chat.open` with its `session_id` goes back to it, and
+the quiet spell counts again from then. `sessions.list` with `main: true` lists the profile's main
+chats, this one first, for a screen without side chats. `chat.new` with `main: true` shows a fresh
+view at once, as `/new` does while `conversations` is off. With `new_chat_after_s` at 0 the desk
+never does this by itself.
 
 ### The first message: `hello`
 
@@ -155,12 +180,12 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `reactions.enable` | | | Turn on Hermes's `display.message_reactions`, so the model hears about reactions |
 | `stop` | | | Stop the turn in progress |
 | `chat.open` | `profile`, `session_id?` | `view` | Open a chat; without `session_id`, that profile's main chat (created if it has none) |
-| `chat.new` | `profile?` | `view` | Start a new side chat on the profile (default: the open one) |
+| `chat.new` | `profile?`, `main?` | `view` | Start a new side chat on the profile (default: the open one). With `main: true`, a fresh view instead: the profile's next main chat, made by the first message ([above](#a-new-chat-after-a-quiet-spell)) |
 | `chat.compact` | | | Ask Hermes to compact the open chat; a `view` follows |
 | `history.more` | | `messages`, `has_more` | Older messages of the open chat, oldest first, to put above the current ones |
-| `sessions.list` | `profile`, `query?`, `limit?`, `offset?` | `sessions` | Conversations on a profile, most recent first. Automation (cron and the like) is left out |
+| `sessions.list` | `profile`, `query?`, `limit?`, `offset?`, `main?` | `sessions` | Conversations on a profile, most recent first. Automation (cron and the like) is left out. With `main: true`, only its main chats: the one it has now, then earlier ones |
 | `answer` | `id`, `choice?` or `text?` | | Answer a prompt. Approvals accept only `once` and `deny` |
-| `commands.list` | | `commands` | Hermes's slash commands for the open chat's profile, as `{name, description, args, options?}` (`args`: null, `text`, `options` or `mixed`). Commands Hermes's own apps keep out of their menus (terminal-only, settings, hidden) are left out. The desk's own `/stop` comes first, and `/new` when conversations are on |
+| `commands.list` | | `commands` | Hermes's slash commands for the open chat's profile, as `{name, description, args, options?}` (`args`: null, `text`, `options` or `mixed`). Commands Hermes's own apps keep out of their menus (terminal-only, settings, hidden) are left out. The desk's own `/new` and `/stop` come first. `/new` starts a side chat when conversations are on, and otherwise a fresh view of the main chat |
 | `command` | `text` (`/name arg`) | `output?`, `prefill?`, `notice?`, `sent?`, `view?` | Run a command. Output also arrives as a `message` with `command` set. A command that expands into a prompt is sent as a turn (the screen shows the command, Hermes gets the expansion) and answers `sent`. `prefill` is text for the message box |
 | `link.preview` | `url` | `preview` | `{url, title, description, site, favicon, image}`; the pictures are `/proxy/image` paths or null |
 | `speak` | `message_id` | `id` | Read a message aloud; `speech.*` events follow |
@@ -204,6 +229,7 @@ screen can change.
 | `quiet_start`, `quiet_end` | `"HH:MM"` | `"23:00"`, `"07:00"` |
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
+| `new_chat_after_s` | seconds of quiet before the desk shows a fresh chat, from 0 (never) to 604800 (a week) ([above](#a-new-chat-after-a-quiet-spell)) | `14400` |
 | `short_replies` | bool: messages typed on the desk ask for short but complete answers (hold or right-click Send for a full one) | `true` |
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |

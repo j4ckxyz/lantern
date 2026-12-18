@@ -5,6 +5,7 @@ import type { AppState } from './protocol/state'
 
 export type Overlay =
   | { kind: 'profiles'; profile?: string }
+  | { kind: 'earlier' }
   | { kind: 'menu' }
   | { kind: 'settings' }
   | { kind: 'shortcuts' }

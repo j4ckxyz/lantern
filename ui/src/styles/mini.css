@@ -400,6 +400,17 @@ button.mb-who:active {
   font-size: 17px;
 }
 
+[data-layout='mini'] .welcome .earlier {
+  margin-top: 2px;
+  padding: 7px 10px;
+  gap: 8px;
+  border-radius: 12px;
+}
+
+[data-layout='mini'] .welcome .e-all {
+  padding: 2px 8px;
+}
+
 [data-layout='mini'] .welcome p {
   font-size: var(--fs-small);
   line-height: 1.45;

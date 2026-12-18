@@ -312,10 +312,9 @@ def test_slash_commands_from_hermes(run, short_tmp, desk_ctx):
             await screen.wait("link", where=lambda e: e["state"] == "ready")
             listed = await screen.op("commands.list")
             names = [c["name"] for c in listed["commands"]]
-            assert names[0] == "/stop" and "/usage" in names and "/help" in names
+            assert names[:2] == ["/new", "/stop"] and "/usage" in names and "/help" in names
             assert "/model" not in names and "/shell" not in names  # kept out of Hermes's own app menus too
             assert next(c for c in listed["commands"] if c["name"] == "/personality")["options"] == ["concise", "friendly", "formal"]
-            assert "/new" not in names  # the simple desk keeps one conversation
 
             start = len(screen.events)
             result = await screen.op("command", text="/usage")
@@ -332,10 +331,10 @@ def test_slash_commands_from_hermes(run, short_tmp, desk_ctx):
             submitted = [p["text"] for m, p in fake.rpc_log if m == "prompt.submit"]
             assert submitted[-1] == "Before acting, write a short plan for: the move"
 
-            refused = await screen.op("command", text="/new")
-            assert not refused["ok"] and "Profiles and side chats" in refused["error"]
+            # The simple desk's /new: a fresh view of its one conversation, the main chat.
+            fresh = await screen.op("command", text="/new")
+            assert fresh["ok"] and fresh["view"]["fresh"] and fresh["view"]["kind"] == "main"
             await screen.op("settings.set", changes={"conversations": True})
-            assert "/new" in [c["name"] for c in (await screen.op("commands.list"))["commands"]]
             made = await screen.op("command", text="/new")
             assert made["ok"] and made["view"]["kind"] == "session"
     run(main())

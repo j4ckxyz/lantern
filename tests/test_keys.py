@@ -358,6 +358,60 @@ def test_held_keys_repeat_and_ctrl_types_nothing():
     assert f13.feed(keys.key(183, 1) + keys.key(183, 0)) == [("button", 1), ("button", 0)]
 
 
+def test_ctrl_o_lists_the_chats_and_ctrl_n_starts_one():
+    reader = keys.Reader("keyboard")
+    reader.feed(keys.key(KEY_LEFTCTRL, 1))
+    assert reader.feed(keys.key(keys.KEY_O, 1) + keys.key(keys.KEY_O, 0)) == [("chats", 1)]
+    assert reader.feed(keys.key(keys.KEY_N, 1) + keys.key(keys.KEY_N, 2) + keys.key(keys.KEY_N, 0)) == [("new", 1)]
+    reader.feed(keys.key(KEY_LEFTCTRL, 0))
+    assert reader.feed(keys.key(keys.KEY_O, 1)) == [("text", ord("o"))]  # without Ctrl it types
+
+    k = keys.Keys()
+    assert k.feed([("chats", 1)], 5.0, screen(typing=True)) == [("chats",)]
+    assert k.feed([("chats", 1)], 5.0, screen(chats=3)) == [("chats.close",)]  # again: closes it
+    assert k.feed([("new", 1)], 5.0, screen(typing=True)) == [("new",)]
+    assert k.feed([("chats", 1)], 5.0, screen(mode="rest")) == [("wake",)]
+    assert k.feed([("chats", 1)], 5.0, screen(buttons=APPROVAL)) == []  # an approval comes first
+    assert k.feed([("chats", 1)], 0.5, screen(armed_at=1.0)) == []
+
+
+def test_the_list_of_chats_moves_opens_and_closes():
+    k = keys.Keys()
+    shown = screen(chats=3)
+    assert press(k, "next", 1.0, 0.1, shown) == [("chats.move", 1)]
+    assert press(k, "back", 2.0, 0.1, shown) == [("chats.move", -1)]
+    assert press(k, "select", 3.0, 0.1, shown) == [("chats.open",)]
+    assert press(k, "select", 4.0, 1.5, shown) == [("chats.open",)]  # a hold opens too, and records nothing
+    assert press(k, "cancel", 5.0, 0.1, shown) == [("chats.close",)]
+    assert press(k, "left", 6.0, 0.1, shown) == [("chats.close",)]
+    assert press(k, "select", 7.0, 0.1, screen(chats=0)) == []  # nothing listed yet
+    # A keyboard's Enter and Esc reach the list as its roles, since the list takes no typing.
+    assert k.feed([("enter", 1)], 8.0, shown) == [("chats.open",)]
+    k.feed([("enter", 0)], 8.1, shown)
+    k.tick(8.2)
+    assert k.feed([("esc", 1)], 9.0, shown) == [("chats.close",)]
+
+
+def test_a_fresh_chat_goes_back_with_left_or_a_tap_of_the_button():
+    k = keys.Keys()
+    fresh = screen(fresh=True, can_talk=False)
+    assert press(k, "left", 1.0, 0.1, fresh) == [("earlier",)]
+    assert press(k, "button", 2.0, 0.1, fresh) == [("earlier",)]
+    talk = screen(fresh=True)
+    assert press(k, "button", 3.0, 0.1, talk) == [("record",), ("drop",), ("earlier",)]
+    k.feed([("button", 1)], 4.0, talk)  # held: a voice message, which starts the new chat
+    assert k.tick(4.0 + keys.HOLD_S) == [("hold",)]
+    k.feed([("button", 0)], 6.0, talk)
+    assert k.tick(6.0 + keys.BOUNCE_S) == [("send",)]
+    # With a keyboard, Space and Enter on a fresh chat are for typing; only Left goes back.
+    assert press(k, "select", 7.0, 0.1, screen(fresh=True, typing=True, can_talk=False)) == []
+    assert press(k, "left", 8.0, 0.1, screen(page=1, pages=2)) == [("page", -1)]  # not fresh: a page
+
+    gestures = touch.Gestures(320, 240)
+    gestures.down(200, 100, 1.0, screen(fresh=True, can_talk=False))
+    assert gestures.up(200, 100, 1.1) == [("earlier",)]
+
+
 def typed(k: keys.Keys, name: str, value: int = 1, at: float = 5.0, **kw):
     return k.feed([(name, value)], at, screen(**{"typing": True, **kw}))
 

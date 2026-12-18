@@ -262,7 +262,7 @@ class Painter:
         self.lay = self.layout(size if size in TEXT_SIZES else "comfortable")
         self.shown, self.buttons, self.overflow = [], {}, []
         self.status = self.hint = ""
-        self._now = now
+        self._now, self._wall = now, wall
         self.mode = self._mode(model, now, wall)
         self.canvas.clear(self.t.bg if self.mode != "off" else (0, 0, 0))
         waits = [60 - wall % 60 + 0.05]  # the clock
@@ -451,6 +451,10 @@ class Painter:
             return math.inf
         right = self._page_dots(top) if model.prompt is None else self.width - lay.gutter
         notice = model.notice_now(now)
+        if model.chats is not None and self.mode == "chat" and not notice:
+            hints = ["↑ ↓ to choose, Enter opens, Esc closes", "↑ ↓, Enter opens, Esc closes", "↑ ↓ and Enter"]
+            self._dock_text(self._fitting(hints, font), t.text2, y, centre=True)
+            return math.inf
         if self.composing(model) and not notice:
             self._dock_compose(model, top, right)
             return math.inf
@@ -831,6 +835,8 @@ class Painter:
         notes: List[Entry] = []
         if model.prompt:
             return notes, [("card", line) for line in self._prompt_lines(model.prompt, numbered=model.keyboard)]
+        if model.chats is not None:
+            return notes, self._chat_list(model, notes)
         if model.voice.get("state") == "error":
             notes += _boxed("danger", plain(str(model.voice.get("error") or ""), cols, has, style="error"))
         if model.state == "offline" and model.error:
@@ -874,8 +880,61 @@ class Painter:
             card = [Line(kind="typing")]
         out += _boxed("card", card)
         if not (user or replies or card) and not model.pairing:
-            return notes, []
+            return notes, self._fresh(model) if model.going_back else []
         return notes, out
+
+    def _fresh(self, model: Model) -> List[Entry]:
+        """A new chat after a quiet spell: what starts it, and the earlier one a key or tap away."""
+        lay = self.lay
+        cols, has = lay.cols, lay.has
+        talk = model.mic and model.voice_available
+        hint = {
+            "keyboard": "Type to start it. ← goes back to the earlier chat, and Ctrl+O lists them all.",
+            "button": "Tap the button for the earlier chat" + (", or hold it to talk." if talk else "."),
+            "touch": "Tap for the earlier chat" + (", or hold to talk." if talk else "."),
+        }.get(model.controls, "The next message starts it.")
+        earlier = model.earlier or {}
+        when = _ago(earlier.get("last_active"), self._wall)
+        card = plain("Earlier chat" + (f", {when}" if when else ""), cols, has, style="dim")
+        preview = str(earlier.get("preview") or earlier.get("title") or "")
+        if preview:
+            card += plain(preview, cols, has, most=2)
+        return (_boxed("", plain("New chat", cols, has, style="head") + plain(hint, cols, has, style="dim"))
+                + _boxed("card", card))
+
+    def _chat_list(self, model: Model, notes: Sequence[Entry]) -> List[Entry]:
+        """The chats to go back to (Ctrl+O): each on a card, the chosen one marked, as many as fit
+        around it."""
+        lay = self.lay
+        cols, has = lay.cols, lay.has
+        rows = model.chats or []
+        head = _boxed("", plain("Earlier chats", cols, has, style="head"))
+        if not rows:
+            return head + _boxed("", plain("Looking…" if model.chats_loading else "No earlier chats yet.",
+                                           cols, has, style="dim"))
+        cards: List[List[Entry]] = []
+        for n, row in enumerate(rows):
+            chosen = n == model.chat_at
+            ts = row.get("last_active")
+            title = _when(ts, self._wall) if ts else "Not used yet"
+            if row.get("id") == model.session_id:
+                title += " (open)"
+            lines = plain(title, cols, has, style="head" if chosen else "", first="› " if chosen else "  ", rest="  ")
+            lines += plain(str(row.get("preview") or "Nothing said yet"), cols, has, style="dim", first="  ",
+                           rest="  ", most=1)
+            cards.append(_boxed(f"pick{n}" if chosen else f"row{n}", lines))
+        room = lay.body_bottom - lay.body_top - (_cost(list(notes), lay) + lay.gap if notes else 0)
+
+        def fits(a: int, b: int) -> bool:
+            return _cost(head + [e for c in cards[a:b] for e in c], lay) <= room
+
+        # From the top while the chosen row still fits; then as many after it as there is room for.
+        start, end = 0, model.chat_at + 1
+        while start < model.chat_at and not fits(start, end):
+            start += 1
+        while end < len(cards) and fits(start, end + 1):
+            end += 1
+        return head + [e for c in cards[start:end] for e in c]
 
     def _bubble(self, text: str) -> List[Line]:
         """Your own message, two lines at most (three where the screen is tall)."""
@@ -1234,7 +1293,7 @@ class Painter:
         t = self.t
         if t.mono:
             return t.bg
-        if box == "user":
+        if box == "user" or box.startswith("pick"):  # your own message, or the row chosen
             return t.accent_soft
         if box in ("warning", "danger"):
             return blend(t.bg, t.warning if box == "warning" else t.danger, 0.16 if t.bg == (0, 0, 0) else 0.12)
@@ -1358,6 +1417,39 @@ def tap_allows(model: Model) -> bool:
     if model.settings.get("button_approval", "tap") != "tap":
         return False
     return model.controls == "button" or button_code(model.settings.get("button")) is not None
+
+
+def _when(ts: float, wall: float) -> str:
+    """A chat by when it was last used: "Today, 09:12", "Yesterday, 21:40", "Monday, 18:05",
+    "Mon 30 Nov, 18:05"."""
+    day = time.localtime(ts)
+    days = (time.mktime(time.localtime(wall)[:3] + (0, 0, 0, 0, 0, -1)) - time.mktime(day[:3] + (0, 0, 0, 0, 0, -1)))
+    days = round(days / 86400)
+    clock = time.strftime("%H:%M", day)
+    if days == 0:
+        return f"Today, {clock}"
+    if days == 1:
+        return f"Yesterday, {clock}"
+    if 1 < days < 7:
+        return f"{time.strftime('%A', day)}, {clock}"
+    return f"{time.strftime('%a', day)} {day.tm_mday} {time.strftime('%b', day)}, {clock}"
+
+
+def _ago(ts: Any, wall: float) -> str:
+    """How long ago, in words: "5 minutes ago", "4 hours ago", "yesterday", "3 days ago"."""
+    if not isinstance(ts, (int, float)) or not ts:
+        return ""
+    seconds = max(0.0, wall - float(ts))
+    if seconds < 90:
+        return "just now"
+    if seconds < 3600:
+        return f"{round(seconds / 60)} minutes ago"
+    if seconds < 1.5 * 3600:
+        return "an hour ago"
+    if seconds < 86400:
+        return f"{round(seconds / 3600)} hours ago"
+    days = round(seconds / 86400)
+    return "yesterday" if days <= 1 else f"{days} days ago"
 
 
 def _icon_scale(font: Font) -> int:

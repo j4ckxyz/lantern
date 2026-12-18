@@ -95,6 +95,17 @@ class _Voice:
 
 
 SETTINGS_POLL_S = 2.0  # how often settings.toml is looked at for changes
+QUIET_CHECK_S = 30.0  # how often the open chat is looked at for a quiet spell (new_chat_after_s)
+# What someone does with the open chat: each starts its quiet spell again (as do commands, and a
+# voice message by the message it sends).
+USES = frozenset({"send", "react", "expand", "history.more", "speak", "answer", "chat.open", "chat.new",
+                  "chat.compact"})
+
+
+def _span(seconds: float) -> str:
+    """``seconds`` for a log line: ``4 h 10 min``."""
+    minutes = int(seconds // 60)
+    return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
 
 
 def _stamp(path: Path) -> Optional[Tuple[int, int, int]]:
@@ -140,6 +151,7 @@ class Service:
         self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
         self._settings_seen: Optional[Tuple[int, int, int]] = None  # settings.toml as last read
         self._settings_task: Optional[asyncio.Task] = None
+        self._quiet_task: Optional[asyncio.Task] = None
         self._setup_auth()
 
     def _setup_auth(self) -> None:
@@ -173,14 +185,16 @@ class Service:
         except (OSError, ValueError) as exc:
             log.warning("can't make %s: %s", config.settings_path(self.home), exc)
         self._settings_task = asyncio.ensure_future(self._watch_settings())
+        self._quiet_task = asyncio.ensure_future(self._watch_quiet())
         if self.settings.get("hermes_tools"):
             await self.desk.start()
 
     async def stop(self) -> None:
         self._stopping = True
         self._wake.set()
-        if self._settings_task is not None:
-            self._settings_task.cancel()
+        for task in (self._settings_task, self._quiet_task):
+            if task is not None:
+                task.cancel()
         if self.pairing is not None:
             await self.pairing.stop()
         await self.desk.stop()
@@ -264,6 +278,7 @@ class Service:
         self.error = self.detail = ""
         self._features = self.features()
         await self._set_state(READY)
+        await self.check_quiet()  # a desk that comes back after a quiet spell starts afresh
         self.broadcast(self.snapshot())
         asyncio.ensure_future(self._learn_features())
         asyncio.ensure_future(self._offer_desk())
@@ -339,6 +354,27 @@ class Service:
                 self._settings_seen = stamp
                 with contextlib.suppress(Exception):
                     await self.reload_settings()
+
+    async def _watch_quiet(self) -> None:
+        """After new_chat_after_s with nothing new in the open chat, show a fresh one."""
+        while not self._stopping:
+            await asyncio.sleep(QUIET_CHECK_S)
+            await self.check_quiet()
+
+    async def check_quiet(self) -> bool:
+        """Show a fresh chat if the open one has been quiet long enough. True when it did."""
+        c = self.conversation
+        if self.state != READY or self._voice is not None:
+            return False
+        if not c.fresh_due(float(self.settings.get("new_chat_after_s") or 0)):
+            return False
+        try:
+            await c.fresh()
+        except Exception as exc:  # the next check tries again
+            log.info("could not start a fresh chat: %s", exc)
+            return False
+        log.info("the open chat was quiet for %s; showing a fresh one", _span(c.quiet_for()))
+        return True
 
     async def reload_settings(self) -> Dict[str, Any]:
         """Read settings.toml again and apply what changed. A file that is not TOML changes nothing
@@ -525,21 +561,20 @@ class Service:
         if op == "commands.list":
             self._ready()
             rows = await self.conversation.commands()
-            local = [{"name": "/stop", "description": "Stop Hermes", "args": None}]
-            if self.settings.get("conversations"):
-                local.insert(0, {"name": "/new", "description": "Start a new chat", "args": None})
+            local = [{"name": "/new", "description": "Start a new chat", "args": None},
+                     {"name": "/stop", "description": "Stop Hermes", "args": None}]
             names = {r["name"] for r in local}
             return {"commands": local + [r for r in rows if r["name"] not in names]}
         if op == "command":
             self._ready()
+            self.conversation.used()
             text = str(msg.get("text") or "").strip()
             name = text.split(" ", 1)[0].lower()
             if not name.startswith("/") or len(name) < 2:
                 raise LanternError("A command starts with / and a name.")
             if name in ("/new", "/reset", "/clear"):
                 if not self.settings.get("conversations"):
-                    raise LanternError("To start new chats, turn on Profiles and side chats in Settings. "
-                                       "Without them the desk keeps one conversation.")
+                    return {"view": await self.conversation.fresh()}  # the one conversation's next main chat
                 view = await self.conversation.new_chat(None)
                 return {"view": view}
             if name == "/stop":
@@ -620,6 +655,8 @@ class Service:
                 self.broadcast(self.snapshot())
             return {"voice": voice}
         self._ready()
+        if op in USES:
+            c.used()
         if op == "send":
             length = msg.get("length")
             style = "full" if length == "full" else "brief" if self.settings.get("short_replies") else ""
@@ -645,6 +682,8 @@ class Service:
             profile = str(msg.get("profile") or c.view["profile"])
             return {"view": await c.open(profile, str(msg.get("session_id") or "") or None)}
         if op == "chat.new":
+            if msg.get("main") is True:
+                return {"view": await c.fresh(str(msg.get("profile") or "") or None)}
             return {"view": await c.new_chat(str(msg.get("profile") or "") or None)}
         if op == "chat.compact":
             await c.compact()
@@ -653,7 +692,8 @@ class Service:
             return await c.more()
         if op == "sessions.list":
             return {"sessions": await c.sessions(str(msg.get("profile") or c.view["profile"]), str(msg.get("query") or ""),
-                                                 int(msg.get("limit") or 30), int(msg.get("offset") or 0))}
+                                                 int(msg.get("limit") or 30), int(msg.get("offset") or 0),
+                                                 main=msg.get("main") is True)}
         if op == "answer":
             await c.answer(str(msg.get("id") or ""), msg.get("choice"), msg.get("text"))
             return None

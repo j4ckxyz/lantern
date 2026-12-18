@@ -26,6 +26,11 @@ export function dayLabel(ts: number, now = Date.now()): string {
   return d.toLocaleDateString('en-GB', opts)
 }
 
+/** A chat by when it was last used: "Today, 09:12", "Yesterday, 21:40", "Monday, 18:05". */
+export function when(ts: number, now = Date.now()): string {
+  return ts ? `${dayLabel(ts, now)}, ${clock(ts)}` : ''
+}
+
 /** "now", "5m", "2h", "3d", "2w", then a date. */
 export function ago(ts: number, now = Date.now()): string {
   if (!ts) return ''

@@ -40,6 +40,8 @@ pages by itself.
 | Without touch: the dock names the button to hold | An approval with the button: a tap gives the filled choice, Allow once | Holding the button: Deny fills, and answers when full |
 | ![Typing a message with a keyboard](images/small-display/typing.png) | ![Hermes's question, with numbered answers](images/small-display/question.png) | ![The first screen with a keyboard](images/small-display/keyboard-empty.png) |
 | A keyboard: the dock is a message box, and Enter sends | Hermes asks: type an answer, or its number | With a keyboard and nothing said yet |
+| ![A new chat after a quiet spell, with the earlier one to go back to](images/small-display/fresh.png) | ![The list of chats](images/small-display/chats.png) | ![A new chat with the one button](images/small-display/fresh-button.png) |
+| After a quiet spell: a new chat, and the earlier one a key away | Ctrl+O: the chats to go back to | The same with the one button: a tap goes back |
 
 More in [images/small-display](images/small-display): thinking, media, setup, pairing,
 calibrating, offline, a voice error, a keyboard's approval and recording, the screen with
@@ -73,6 +75,12 @@ the panel's size (`make display-shots` draws them).
   before. Any touch stops the pages turning by themselves until the next reply. Without touch,
   a press of the button turns the page (after the last, back to the first), and a keyboard's
   arrows turn them either way ([What the keys do](#what-the-keys-do)).
+- **A new chat after a quiet spell:** after 4 hours with nothing new (`new_chat_after_s`), the
+  screen shows a new chat, with the earlier one on a card below: when it was, and its last words.
+  Your first message starts the new one (on your phone and computer too); until then nothing
+  changes in Hermes. **←** goes back to the earlier chat, as does a tap of the one button (or of
+  the screen); **Ctrl+O** lists every earlier chat, and **Ctrl+N** starts a new one at any time.
+  This never wakes the screen ([configuration.md](configuration.md#new-chats-and-earlier-ones)).
 - **Approvals:** two buttons in place of the dock, Deny (with a cross) and Allow once (with a
   tick), each half the width and at least 56 pixels tall, outlined while pressed. They count only
   if you lift your finger or stylus on the same button, and not until 0.3 seconds after they
@@ -293,6 +301,9 @@ With a keyboard plugged in, the dock is a message box, as on the desk's screen:
   typed something, Space is a space.
 - **Approvals take no typing**: ← → choose, Enter or Space answers with the choice shown, which
   starts on Deny every time.
+- **Chats:** **Ctrl+O** lists the chats to go back to (↑ ↓ to choose, Enter opens, Esc closes),
+  and **Ctrl+N** starts a new one. On a new chat after a quiet spell, **←** goes back to the
+  earlier one.
 
 Keys become letters through the keyboard's layout: British or American, taken from the Pi's own
 setting (`XKBLAYOUT` in `/etc/default/keyboard`, which Raspberry Pi Imager fills in), or from
@@ -350,6 +361,9 @@ empty screen says to plug in a keyboard or a button to talk.
 | Approval: deny | Hold: Deny fills, and answers when full | Enter or Space (it starts on Deny) |
 | Approval: the question's pages | They go round by themselves | ↑ ↓ Page Up, Page Down |
 | Hermes's question | | Type an answer, or a choice's number |
+| Back to the earlier chat, on a new one | Tap | ← |
+| Earlier chats | | Ctrl+O, then ↑ ↓ and Enter (Esc closes) |
+| A new chat | | Ctrl+N |
 | Wake the screen | Any press (it does nothing else) | Any key (it does nothing else) |
 
 A press is anything shorter than 0.4 seconds; a hold records from the moment the key went down,

@@ -299,6 +299,36 @@ def _question() -> Model:
     return model
 
 
+def _fresh() -> Model:
+    """A new chat after a quiet spell, on a desk with a keyboard: the earlier one a key away."""
+    model = _without_touch(_model(), "keyboard")
+    model.fresh = True
+    model.earlier = {"session_id": "s1", "kind": "main", "title": "", "last_active": WALL - 13 * 3600,
+                     "preview": "Yes, light rain is likely from about 10:00 until early afternoon, then it should clear."}
+    return model
+
+
+def _fresh_button() -> Model:
+    model = _fresh()
+    model.keyboard = False
+    model.keys = "button"
+    return model
+
+
+def _chats() -> Model:
+    """The list of chats (Ctrl+O), the second one chosen."""
+    model = _without_touch(_model(), "keyboard")
+    model.session_id = "s0"
+    model.chats = [
+        {"id": "s0", "is_main": True, "last_active": WALL - 600, "preview": "Will it rain this afternoon?"},
+        {"id": "s1", "is_main": False, "last_active": WALL - 13 * 3600, "preview": "Set a timer for the bread, 40 minutes"},
+        {"id": "s2", "is_main": False, "last_active": WALL - 2 * 86400, "preview": "What's a good walk near Edale for a wet day?"},
+        {"id": "s3", "is_main": False, "last_active": WALL - 9 * 86400, "preview": "Remind me what the plumber said about the boiler"},
+    ]
+    model.chat_at = 1
+    return model
+
+
 def _watch() -> Model:
     return _without_touch(_long(), "")  # nothing to press: the pages turn by themselves
 
@@ -318,6 +348,7 @@ SCENES: Dict[str, Callable[[], Model]] = {
     "button-choosing": _button_choosing, "keyboard": _keyboard, "keyboard-approval": _keyboard_approval,
     "keyboard-listening": _keyboard_listening, "typing": _typing, "keyboard-empty": _keyboard_empty,
     "question": _question, "watch": _watch, "watch-empty": _watch_empty,
+    "fresh": _fresh, "fresh-button": _fresh_button, "chats": _chats,
 }
 NAMES = tuple(SCENES)
 

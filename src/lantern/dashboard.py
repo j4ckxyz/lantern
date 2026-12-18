@@ -378,20 +378,30 @@ class Hermes:
 
     async def find_main(self, profile: str) -> str:
         """The stored id of a profile's main chat (its canonical Bot Chat), or "" when it has none."""
-        params: Dict[str, Any] = {"profile": profile, "title": BOT_CHAT_TITLE, "limit": 20, "include_hidden": True}
+        try:
+            chats = await self.main_chats(profile)
+        except RpcError:
+            return ""
+        if not chats:
+            return ""
+        best = chats[0]
+        return str(best.get("resolved_id") or best.get("id") or best.get("session_id") or "")
+
+    async def main_chats(self, profile: str, limit: int = 20) -> List[Dict[str, Any]]:
+        """A profile's main chats, most recently active first: the one it has now, and earlier ones
+        a long break set aside (each a hidden session titled "Bot Chat"). Rows as ``session.list``
+        gives them (``id``, ``resolved_id``, ``preview``, ``last_active``, ``message_count``)."""
+        params: Dict[str, Any] = {"profile": profile, "title": BOT_CHAT_TITLE, "limit": min(max(limit, 1), 100),
+                                  "include_hidden": True}
         if self.gateway.authority:
             params["scope"] = "stored"
         try:
             rows = (await self.gateway.call("session.list", **params)).get("sessions") or []
         except Unsupported:
             rows = await self._stored_sessions(profile)  # the REST listing has the same rows
-        except RpcError:
-            return ""
         chats = [r for r in rows if isinstance(r, dict) and (r.get("root_title") or r.get("title")) == BOT_CHAT_TITLE]
-        if not chats:
-            return ""
-        best = max(chats, key=lambda r: float(r.get("last_active") or r.get("started_at") or 0))
-        return str(best.get("resolved_id") or best.get("id") or best.get("session_id") or "")
+        chats.sort(key=lambda r: -float(r.get("last_active") or r.get("started_at") or 0))
+        return chats[:limit]
 
     async def _stored_sessions(self, profile: str) -> List[Dict[str, Any]]:
         query = {"limit": 100, "order": "recent", **({"profile": profile} if profile else {})}
