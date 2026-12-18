@@ -75,12 +75,17 @@ function rgb(hex?: string): string | undefined {
 /** The lock screen: after a while without use (and nothing going on), or when asked from the menu. */
 function useLock(s: AppState, overlayOpen: boolean) {
   const [locked, setLocked] = useState(false)
+  const shown = useRef(false)
+  shown.current = locked // set while drawing, so it is true as soon as the lock screen is there
   const last = useRef(Date.now())
   const after = s.settings.lock_after_s
   const quiet = s.link === 'ready' && !s.turn && !s.prompt && !overlayOpen
   useEffect(() => {
-    const touched = () => {
+    const touched = (e: Event) => {
       last.current = Date.now()
+      // A key wakes the desk and still goes where it would have (the message box). This listener
+      // is always there, so a key pressed the moment the lock screen appears counts too.
+      if (e.type === 'keydown' && shown.current) setLocked(false)
     }
     const lockNow = () => setLocked(true)
     window.addEventListener('pointerdown', touched, { capture: true, passive: true })
@@ -108,16 +113,6 @@ function useLock(s: AppState, overlayOpen: boolean) {
   useEffect(() => {
     if (s.hello) client().fire('screen', { view: locked ? 'lock' : 'chat' })
   }, [locked, s.hello])
-  // A key wakes the desk and still goes where it would have (the message box).
-  useEffect(() => {
-    if (!locked) return
-    const onKey = () => {
-      last.current = Date.now()
-      setLocked(false)
-    }
-    window.addEventListener('keydown', onKey, { capture: true })
-    return () => window.removeEventListener('keydown', onKey, { capture: true })
-  }, [locked])
   const wake = () => {
     last.current = Date.now()
     setLocked(false)
