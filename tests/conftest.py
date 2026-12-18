@@ -33,6 +33,12 @@ def run():
     return _run
 
 
+@pytest.fixture(autouse=True)
+def _own_settings_file(monkeypatch):
+    """Each test's settings.toml is beside its own files, never a developer's LANTERN_CONFIG."""
+    monkeypatch.delenv("LANTERN_CONFIG", raising=False)
+
+
 @pytest.fixture
 def short_tmp():
     """A short temporary directory: Unix socket paths are limited to about 100 characters."""

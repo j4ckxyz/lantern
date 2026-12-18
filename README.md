@@ -57,6 +57,9 @@ version is still in the history.
   restart, no new port.
 - **One small service holds the connection and the sign-in.** The screen talks only to it, over
   127.0.0.1, and never sees a credential. `docs/local-api.md` is the contract between them.
+- **Every setting is in one plain file**, `/etc/lantern/settings.toml`, that you or a coding agent
+  can edit (or change with `lantern config`); the desk follows within seconds.
+  [docs/configuration.md](docs/configuration.md) is the reference, written for an agent to follow.
 - **Agent output is treated as untrusted.** Markdown is sanitised, and nothing navigates away from
   the chat. Link previews refuse private and tailnet addresses.
 
@@ -107,19 +110,23 @@ To build a bundle yourself: `make bundle` (needs Node 20+ and Python 3.11+).
 ![The small display: a reply being written while Hermes searches the web](docs/images/small-display/working.png)
 
 Lantern also runs on a small panel wired to the Pi's pins, such as a 2.8-inch ILI9341 module
-with a resistive touch layer (320x240). There is no browser: the conversation shows as text,
-drawn straight onto the panel. Tap to turn pages and to answer approvals, and with a USB
+with a resistive touch layer (320x240). There is no browser: the conversation is drawn straight
+onto the panel like a small app, your message in a bubble and the reply on a card, with a dock
+that says what a touch does. Tap to turn pages and to answer approvals, and with a USB
 microphone and an OpenRouter key, hold the screen to talk: what you say is sent to Hermes as
-your message. `lantern chat` over SSH works too.
+your message. Touch is optional: one push button on the Pi's header, a USB keyboard or a mouse
+does the same, with no soldering. `lantern chat` over SSH works too.
 
 ```sh
 sudo bash install.sh --bundle lantern-0.2.0-arm64.tar.zst --small-display \
-    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=23,dc_pin=24,led_pin=18,rotate=90 \
+    --overlay dtparam=spi=on \
+    --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270 \
     --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
 ```
 
-[docs/small-display.md](docs/small-display.md) has the wiring, the driver lines, calibrating the
-touch layer, voice messages and what to check. None of it has run on a Pi yet.
+Those lines are for the wiring in [docs/small-display.md](docs/small-display.md), which also has
+the three short solder links touch needs on that board, the button or keys to use instead,
+calibrating the touch layer, voice messages and what to check. None of it has run on a Pi yet.
 
 ## Developing on a Mac (or any computer)
 

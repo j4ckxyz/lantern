@@ -10,6 +10,7 @@ import urllib.request
 import pytest
 
 from conftest import until
+from lantern import config
 
 
 def _get(url: str, headers=None):
@@ -254,8 +255,9 @@ def test_settings_are_checked_and_kept(run, short_tmp, desk_ctx):
                                                               "quiet_start": "25:00"})
             assert result["settings"]["text_size"] == "large" and result["settings"]["brightness"] == 1.0
             assert result["settings"]["quiet_start"] == "23:00"
-            saved = json.loads((short_tmp / "settings.json").read_text())
-            assert saved["text_size"] == "large" and "bogus" not in saved
+            saved, problems = config.read_settings_file(short_tmp / "settings.toml")
+            assert saved["text_size"] == "large" and not problems  # 23:00 is the default, so not set
+            assert "bogus" not in (short_tmp / "settings.toml").read_text()
     run(main())
 
 

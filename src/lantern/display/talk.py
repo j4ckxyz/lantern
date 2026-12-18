@@ -172,6 +172,9 @@ async def _record(link: Link, device: str, seconds: Optional[float]) -> str:
 
 
 def main(args: argparse.Namespace) -> int:
+    from .. import config
+
+    config.apply_display_settings()
     try:
         return asyncio.run(talk(args))
     except mic.MicError as exc:

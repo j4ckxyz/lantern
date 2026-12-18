@@ -8,10 +8,12 @@ and reused. Turning the picture is array slicing, not a loop over pixels.
 
 from __future__ import annotations
 
+import math
 import struct
 import zlib
 from array import array
-from typing import Dict, List, Tuple
+from functools import lru_cache
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from ..errors import LanternError
 from .fonts import Font
@@ -84,6 +86,45 @@ class Canvas:
         for yy in range(y0, y1):
             start = yy * self.stride + x0 * b
             self.buf[start:start + len(row)] = row
+
+    def round_rect(self, x: int, y: int, w: int, h: int, r: float, colour: Colour,
+                   under: Optional[Colour] = None) -> None:
+        """A filled rectangle with rounded corners of radius ``r``. With ``under`` (the colour beneath),
+        the pixel where each corner's edge falls is blended into it, so curves look smooth rather than
+        stepped. A row at a time: two slices for each row of the corners, one rectangle between."""
+        r = max(0.0, min(float(r), w / 2, h / 2))
+        band = math.ceil(r)
+        if band == 0 or w <= 0 or h <= 0:
+            self.rect(x, y, w, h, colour)
+            return
+        middle = h - 2 * band
+        if middle > 0:
+            self.rect(x, y + band, w, middle, colour)
+        for i, (full, cover) in enumerate(_corner(r)):
+            rows = (y + i,) if h - 1 - i == i else (y + i, y + h - 1 - i)
+            if i >= h - i:
+                break
+            for row in rows:
+                self.rect(x + full, row, w - 2 * full, 1, colour)
+                if under is not None and full > 0 and cover > 0.04:
+                    edge = blend(under, colour, cover)
+                    self.rect(x + full - 1, row, 1, 1, edge)
+                    self.rect(x + w - full, row, 1, 1, edge)
+
+    def disc(self, x: int, y: int, size: int, colour: Colour, under: Optional[Colour] = None) -> None:
+        """A filled circle in the ``size`` x ``size`` square at ``x, y``."""
+        self.round_rect(x, y, size, size, size / 2, colour, under)
+
+    def outline(self, x: int, y: int, w: int, h: int, r: float, colour: Colour, inside: Colour,
+                width: int = 1) -> None:
+        """A rounded rectangle's edge only (``inside`` fills the middle): for one-colour panels."""
+        self.round_rect(x, y, w, h, r, colour)
+        self.round_rect(x + width, y + width, w - 2 * width, h - 2 * width, max(0.0, r - width), inside, colour)
+
+    def icon(self, x: int, y: int, pixels: "Icon", colour: Colour, scale: int = 1) -> None:
+        """A small pixel-art picture (see :mod:`icons`) in one colour; what is not lit is left alone."""
+        for row, start, end in pixels.runs:
+            self.rect(x + start * scale, y + row * scale, (end - start) * scale, scale, colour)
 
     def text(self, x: int, y: int, text: str, font: Font, fg: Colour, bg: Colour, scale: int = 1) -> int:
         """Draw ``text`` with its top-left corner at ``x, y``. Characters that would not fit whole
@@ -168,6 +209,39 @@ def png(data: bytes, width: int, height: int, fmt: PixelFormat = RGB24) -> bytes
 
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+class Icon:
+    """A picture drawn with ``#`` for a lit pixel, one string a row, kept as runs of lit pixels."""
+
+    def __init__(self, rows: Sequence[str]):
+        self.width = max(len(row) for row in rows)
+        self.height = len(rows)
+        self.runs: List[Tuple[int, int, int]] = []
+        for n, row in enumerate(rows):
+            x = 0
+            while x < len(row):
+                if row[x] == "#":
+                    end = x
+                    while end < len(row) and row[end] == "#":
+                        end += 1
+                    self.runs.append((n, x, end))
+                    x = end
+                else:
+                    x += 1
+
+
+@lru_cache(maxsize=64)
+def _corner(r: float) -> Tuple[Tuple[int, float], ...]:
+    """For each row of a corner of radius ``r``, from the outside in: how many pixels in from the
+    side the shape is solid, and how much of the pixel just outside that it covers."""
+    out = []
+    for i in range(math.ceil(r)):
+        dy = r - i - 0.5
+        inset = r - math.sqrt(max(0.0, r * r - dy * dy))
+        full = math.ceil(inset - 1e-9)
+        out.append((full, full - inset))
+    return tuple(out)
 
 
 def blend(a: Colour, b: Colour, amount: float) -> Colour:

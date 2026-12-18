@@ -455,7 +455,8 @@ remembers the choice.
 | Security | Settings PIN: set, change or remove |
 | System | Version, check for updates, install, roll back, restart the app, reboot, power off, and a support bundle (redacted logs, saved where Tailscale SSH can collect them) |
 
-Changes take effect at once and are saved in `/var/lib/lantern/settings.json`. The PIN is
+Changes take effect at once and are saved in `/etc/lantern/settings.toml`, a commented file people
+and agents can edit too (`docs/configuration.md`). The PIN is
 stored as a scrypt hash.
 
 ## 5. The device image and boot
@@ -730,28 +731,59 @@ OS Lite 64-bit, headless, reached over SSH and Tailscale), with voice in through
 text out on the screen, and audio out later. The panel is a **2.8-inch ILI9341 SPI module,
 240x320, sold by Fasizi**, used on its side at 320x240. On 16 December 2026: it is the touch
 version (an XPT2046 resistive layer, with a stylus), the microphone is a RILL USB mini
-microphone, and there is no soldering and no keyboard. Setup notes, wiring and the driver lines:
-`docs/small-display.md`.
+microphone, and there is no keyboard. Later the same day: the first desk's wiring, inside its
+case, puts RESET on GPIO 24 and DC on GPIO 25 with `rotate=270`, and on this board touch needs
+three short solder links (T_CLK, T_DIN and T_DO to SCK, SDI and SDO), since a Pi pin takes one
+jumper; without them the panel is display-only. On 17 December 2026: those links may not be
+made, so the display must also work without touch (below, "Without touch"). Setup notes, wiring
+and the driver lines: `docs/small-display.md`.
 
 | Area | Decision | Why |
 |---|---|---|
 | What draws | `lantern display`, a process of its own and one more client of the local API: the screen's WebSocket with this boot's token, as the `kiosk` account, or the Unix socket from a shell. It draws straight into the Linux framebuffer | No browser on 2 GB (Chromium is the largest cost in section 4.6). No protocol change, and the screen still holds no credential |
 | Dependencies | None new. Pixels are packed with the standard library (`array`, slices to turn the picture, `zlib` for PNG previews), and the framebuffer is found and described with `ioctl`s | Rule 8. Pillow, pygame, SDL or LVGL would each be a native dependency for a screen that only shows text |
 | Font | Terminus (SIL OFL 1.1): the bitmap PSF files Debian's console uses, bundled unchanged, 68 KB for regular and bold from 6x12 to 16x32 | Crisp at 320x240, where anti-aliased fonts blur. It covers Latin, Greek, Cyrillic, box drawing and the common symbols |
-| Layout | The largest size that gives at least 28 columns and 9 lines: 10x20 at 320x240 (30 by 10), with one slim top bar in 8x16: the status on the left, the time on the right. No rules; spacing instead. The text size setting moves it a step. It lays out from 128x64 to 800x480, either way round | Readable at arm's length on a 2.8-inch panel, with as many lines as it can hold |
-| Colour | Neutral greys and one accent, amber by default, from a new `accent` setting (`amber`, `green`, `blue`, `white`). Warnings coral, errors red. The touch screen does not read `accent` yet | Blue and purple read as generic; one warm colour on true black suits the desk |
-| What it shows | The latest exchange (your message in two lines at most, then the reply), Markdown laid out for a character grid, and the newest lines while a reply is written. Long replies turn their own pages, ending between blocks or list items, or at least after a sentence, where they can, with a quiet scroll mark. The setup, sign-in and phone-pairing steps, a clock when resting, then off, with quiet hours | A reply on a 2.8-inch screen must be readable without touching it |
+| Layout | The largest size that gives at least 28 columns and 8 lines: 10x20 at 320x240 (30 columns, 9 lines on a full page), between a top bar and a dock in 8x16 (below). The text size setting moves it a step (compact: 8x16, 38 by 11). It lays out from 128x64 to 800x480, either way round | Readable at arm's length on a 2.8-inch panel. The dock costs a line a page, and says what a touch does, which a touch screen with no other controls needs |
+| Colour | True black with cards a step lighter, neutral greys and one accent, amber by default, from a new `accent` setting (`amber`, `green`, `blue`, `white`); your own message on a bubble tinted with it. Warnings coral, errors red. `light`: white cards on light grey; `mono`: outlines. The touch screen does not read `accent` yet | Blue and purple read as generic; one warm colour on true black suits the desk, and the cards stay quiet on the panel's black glass |
+| What it shows | The latest exchange (your message in a bubble, two lines at most, then the reply on a card), Markdown laid out for a character grid, a bubble of dots while Hermes thinks and the newest lines while it writes. Long replies turn their own pages, ending between blocks or list items, or at least after a sentence, where they can, with arrows at the card's edge and page dots in the dock. The setup, sign-in and phone-pairing steps on a card, a clock when resting, then off, with quiet hours | A reply on a 2.8-inch screen must be readable without touching it |
 | Touch | The XPT2046 through the kernel's `ads7846` driver, read from `/dev/input` with `struct` (no `evdev` package). A pressure threshold, two steady readings to start a touch and 60 ms up to end one. A three-point affine calibration (`lantern display --calibrate`), saved as the `touch_calibration` setting, takes care of rotation and mirroring. Tap right or left half: next or previous page; any touch pauses paging | Standard library only (rule 8); three points cover every way the layer can be mounted |
-| Approvals | Two buttons, Deny and Allow once, half the width and at least 56 px tall, with a pressed state. A press counts only if released on the same button, and not in the 0.3 s after the buttons appear or the screen wakes (the waking touch does nothing else) | Rule 4 still holds in the service; a wake tap must never approve anything |
-| Drawing cost | Only rows that changed are written, at most 12 frames a second; when nothing happens, one redraw a minute for the clock. On a laptop: 2 to 3.5 ms a frame at 320x240 and 17 MB resident (still to be measured on the Pi) | Kind to the CPU and the SPI bus |
+| Approvals | Two buttons in place of the dock, Deny and Allow once, half the width and at least 56 px tall, dimmed until armed, outlined while pressed. A press counts only if released on the same button, and not in the 0.3 s after the buttons appear or the screen wakes (the waking touch does nothing else). A tap beside them turns the question's pages and never records | Rule 4 still holds in the service; a wake tap must never approve anything; a long command must be readable before it is allowed |
+| Drawing cost | Only rows that changed are written, at most 12 frames a second, and only while something moves: a page slides in and a new exchange rises over a quarter of a second (three frames), the working dots change a few rows five times a second, the dot breathes while connecting. When nothing happens, one redraw a minute for the clock. Rounded corners are drawn a row at a time with one blended pixel at each edge. On a laptop: 1.4 to 3 ms a frame at 320x240 and 18 MB resident (still to be measured on the Pi) | Kind to the CPU and the SPI bus; motion says something changed, never decoration |
 | Driver | The kernel's `fbtft` (`dtoverlay=fbtft,spi0-0,ili9341,...`), given to the installer with `--overlay`. `mipi-dbi-spi`, the newer driver, also makes a framebuffer and works the same way | One config.txt line and no compiled code; any panel with a framebuffer driver works |
 | Install | `install.sh --small-display`: no cage, Chromium, Plymouth, PipeWire or emoji fonts; `alsa-utils` for the microphone; `lantern-display.service` instead of the kiosk, booting to `multi-user.target` | The smallest system that does the job. Run again, it keeps the mode and the overlay lines |
+
+**The app layout (decided and built 16 December 2026; not yet run on a Pi).** Asked for: the small
+display should feel like a modern app on this exact panel (320x240, resistive touch, no keyboard
+or speaker, the USB microphone as the only voice input), with no new dependency.
+
+| Area | Decision | Why |
+|---|---|---|
+| Top bar | 20 px: a connection dot (the accent, breathing while connecting, coral when not), the agent's name, a short state word (Ready, Thinking, Writing, Working, Asking, Listening, Transcribing, Offline, Not sent) and the clock | The state at a glance, in a word; the detail goes in the dock |
+| Dock | 22 px along the bottom, saying what a touch does now: "Hold to talk" on a pill that lights the moment a finger lands (before the 250 ms hold counts), what Hermes is doing and for how long, "Let go to send" and a slide-to-cancel track while recording, "Tap to cancel" while transcribing, why voice is off, the page dots. Approval buttons take its place | With hold-anywhere as the only way to talk, the screen has to say so; the lit pill is the feedback a resistive panel otherwise lacks |
+| Voice screens | A microphone drawn from shapes, swelling with the level; the seconds as m:ss; the last four seconds of sound as a waveform, which a light passes over while the words come back. Sliding away tints it towards coral as the track fills; cancelling still happens at 40% of the width, as before | The finger is on the glass and hides part of it: the state must read from any part of the screen |
+| Shapes | Rounded rectangles and discs a row at a time, the edge pixel blended with what is under it; outlines for `mono`; pixel icons (microphone, tick, cross, arrows, picture, sound, file) at whole-number scales | Smooth enough at 320x240 without an imaging library |
+| Not calibrated | A note above the conversation, with the command, until `touch_calibration` is set; the calibration screen has targets and progress dots | First boot on a turned panel: taps land in the wrong place until then |
+| Checked | The tests draw every scene at five sizes, three themes and three text sizes and fail if any text is cut off | Small screens hide overflow easily |
+
+**Without touch (decided and built 17 December 2026; not yet run on a Pi).** Asked for: a UI that
+does not need the touchscreen, since the touch links need soldering. Still no speaker, no audio
+out and no new dependency, and no protocol change.
+
+| Area | Decision | Why |
+|---|---|---|
+| Input | Anything Linux sees as keys, read from `/dev/input` with `struct` like the touch panel (`display/keys.py`): one push button on GPIO 26 and ground (pins 37 and 39, free beside the panel's wiring) made a key by the kernel's `gpio-key` overlay with `keycode=582` (`KEY_VOICECOMMAND`), a USB or Bluetooth keyboard, a numpad, a macro pad, a presenter remote, or a mouse (left button and wheel). A keyboard also types (British or American layout, taken from the Pi's own setting), and is grabbed (`EVIOCGRAB`) so typing never reaches the console; any key that never types can be made the button (`button` setting). Found by capability, every 2 s, so they can be plugged in at any time; never the touch panel, a power button or HDMI's remote control | No soldering and no part beyond a button with leads or a spare keyboard. 582 because nothing else on the Pi reacts to it: the overlay's default keycode is the power key |
+| One button | A press (under 0.4 s) turns the page, going round to the first after the last; a hold records from the moment it went down and sends on release; a press while transcribing cancels. On an approval a press moves between Deny and Allow once, and a hold of one second answers with the one shown, which fills from the left as it is held | Everything with a single control, and a deliberate, visible second before anything is allowed |
+| Keyboard | Space or Enter as the button, and on an approval they answer at once; arrows and Page Up/Down turn pages (on an approval, Left/Right choose and Up/Down page the question); Esc cancels a recording | What a keyboard user would try first |
+| Approvals | Slimmer buttons above the dock; the choice a press would give is filled and the other outlined, Deny at the start of every question; the dock says which keys answer. An answer carries the question shown when its press began, and the display drops it if the question changed (this also now covers touch). The 0.3 s arm and the waking press still count | Rule 4 holds in the service as before; a hold must never answer a question that appeared under it |
+| Nothing plugged in | The conversation only: long replies page themselves, an approval's question goes round its pages, the dock says to answer on another device, and the empty screen says what to plug in to talk | A glanceable screen is still worth having; `lantern chat` covers input |
+| Hints | The dock and the empty screen name the control ("Hold the button to talk", "Hold Space to talk") where there is room. A button wins over a keyboard, and a keyboard over a mouse, when several are plugged in | The screen is the only manual |
+| Not done | Keys are not grabbed from the text console (harmless there, and a console on HDMI keeps working). No wake word or always-on listening. Touch over the Pi's second SPI bus (separate pins, so no links) looks possible with a custom overlay but is untried | Simple first; nothing listens unless a key is held |
 
 **Voice in (decided and built 16 December 2026; not yet run on a Pi).**
 
 | Area | Decision | Why |
 |---|---|---|
-| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most | The panel has touch, so no button or wake word is needed; nothing listens unless the screen is held |
+| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most. Without touch, the same with a button or Space held for 0.4 s ("Without touch", above) | Nothing listens unless the screen or a key is held; no wake word is needed |
 | Capture | Beside the display (the `kiosk` account is in `audio`), with `arecord` at 16 kHz mono S16_LE, started on touch-down so the first word is not clipped, and stopped on release. The first USB card is found in `/proc/asound`; the `mic` setting or `LANTERN_DISPLAY_MIC` overrides it | No new dependency; the device is only open while the screen is held |
 | Hand-off | New operations `voice.start`, `voice.audio`, `voice.end`, `voice.cancel` and `voice.check`, and a `voice` event (`docs/local-api.md`). Audio goes to the service as it is recorded, about 100 ms at a time | Rule 5. The service is the only holder of credentials, so it makes the call |
 | Transcription | OpenRouter's `POST /api/v1/audio/transcriptions`, called by the service itself with a key only it can read. Hermes has no documented endpoint for it, and rule 1 rules out relying on an undocumented one. The transcript goes to Hermes through the same path as a typed message | A small HTTPS call instead of a local model on 2 GB |
@@ -765,8 +797,8 @@ WebSocket frames (section 4.8). The display process ignores them today; on a des
 PipeWire it could play them through ALSA (`aplay`, or the PCM device directly).
 
 **Open questions.**
-- Replies written for a 30-by-10 screen: a `platform_hints` entry for the small display, like the
-  desk's, would keep answers short.
+- Replies written for a 30-column screen: `prompts/setup-hermes.md` now has a `platform_hints`
+  entry for the small display beside the desk's; whether it shapes replies is not yet checked.
 - Which OpenRouter model and provider answer fastest from the desk's network: to be measured on
   the Pi with `lantern talk` and the service's log.
 - Whether the RILL microphone needs its gain set (`alsamixer`) for speech at arm's length.

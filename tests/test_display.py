@@ -86,6 +86,22 @@ def test_text_is_drawn_pixel_for_pixel_in_rgb565():
     assert c.pixel(0, 0) == (0, 0, 0)
 
 
+def test_rounded_corners_are_smooth_and_the_middle_solid():
+    c = canvas.Canvas(40, 30, canvas.RGB24)
+    c.clear((0, 0, 0))
+    c.round_rect(5, 5, 30, 20, 6, (200, 200, 200), (0, 0, 0))
+    assert c.pixel(5, 5) == (0, 0, 0)  # the very corner is cut away
+    assert c.pixel(20, 15) == (200, 200, 200) and c.pixel(5, 15) == (200, 200, 200)
+    edge = c.pixel(6, 7)  # where the curve crosses a pixel, it is blended into what is under it
+    assert edge not in ((0, 0, 0), (200, 200, 200)) and edge[0] == edge[1] == edge[2]
+    assert [c.pixel(x, 5) for x in range(40)] == [c.pixel(x, 24) for x in range(40)]  # top and bottom alike
+    assert [c.pixel(x, 5) for x in range(5, 35)] == [c.pixel(39 - x, 5) for x in range(5, 35)]  # left and right
+    d = canvas.Canvas(12, 12, canvas.RGB24)
+    d.clear((0, 0, 0))
+    d.disc(0, 0, 12, (255, 255, 255), (0, 0, 0))
+    assert d.pixel(6, 6) == (255, 255, 255) and d.pixel(0, 0) == (0, 0, 0) and d.pixel(6, 0) != (0, 0, 0)
+
+
 @pytest.mark.parametrize("rotate", [90, 180, 270])
 def test_turning_moves_every_pixel_where_it_belongs(rotate):
     w, h = 3, 2
@@ -187,19 +203,25 @@ def paint(scene: str, width: int = 320, height: int = 240, theme: str = "", now_
 def test_every_scene_draws_at_every_size_and_theme(size):
     for name in demo.NAMES:
         for theme in THEMES:
-            painter, _ = paint(name, *size, theme=theme)
-            assert painter.shown, (name, size, theme)
-            lay = painter.lay
-            assert all(len(line) <= lay.cols for line in painter.shown if line not in ("09:41",))
+            for text_size in ("compact", "comfortable", "large"):
+                painter = Painter(*size, canvas.RGB565, theme, text_size)
+                demo.draw(name, painter)
+                assert painter.shown, (name, size, theme, text_size)
+                assert not painter.overflow, (name, size, theme, text_size, painter.overflow)  # nothing cut off
 
 
 def test_the_layout_suits_the_28_inch_panel():
     lay = Layout(320, 240)
-    assert (lay.font.width, lay.font.height, lay.cols, lay.rows) == (10, 20, 30, 10)  # one slim bar: a row more
+    # 10x20 text, 30 columns; a full page of a reply is nine lines between the bar and the dock.
+    assert (lay.font.width, lay.font.height, lay.cols, lay.rows) == (10, 20, 30, 9)
     assert (lay.small.width, lay.small.height) == (8, 16)
+    assert (lay.top, lay.dock, lay.body_top, lay.body_bottom) == (20, 22, 22, 216)
+    assert lay.user is lay.small  # your own message, a step smaller than the reply
     compact = Layout(320, 240, "compact")
-    assert (compact.font.width, compact.cols, compact.rows) == (8, 38, 13)
+    assert (compact.font.width, compact.cols, compact.rows) == (8, 38, 11)
     assert (compact.small.width, compact.small.height) == (8, 16)  # never smaller chrome than 8x16 here
+    portrait = Layout(240, 320)
+    assert (portrait.font.width, portrait.cols, portrait.rows) == (8, 28, 16)
 
 
 def test_a_long_reply_turns_its_own_pages():
@@ -217,14 +239,80 @@ def test_a_long_reply_turns_its_own_pages():
         at += painter.paint(model, at, wall)
         assert painter.mode == "chat"  # turning pages keeps the screen awake
     last = painter._page
-    for _ in range(3):
+    for _ in range(12):  # a few frames of the last page sliding in, then it stays until the clock
         at += painter.paint(model, at, wall)
+        if painter.mode != "chat":
+            break
     assert painter._page == last and painter.mode == "rest"  # the last page stays, then the clock
 
 
 def test_a_reply_being_written_shows_its_newest_lines():
     painter, _ = paint("working")
     assert painter.shown[-1] == "• 18:12"
+
+
+def test_a_heading_never_ends_a_page_even_with_space_after_it():
+    from lantern.display.painter import _paginate
+
+    lay = Layout(320, 240)
+    md = ("A paragraph that runs over a few lines so the page fills up nicely before the heading. " * 2
+          + "\n\n## The heading\n\n" + "Its text, which runs on for a while after it. " * 4)
+    lines = text.markdown(md, lay.cols, lay.has)
+    for room in range(lay.font.height * 6, lay.font.height * 12, 5):
+        for page in _paginate(lines, room, lay):
+            words = [line for line in page if line.kind not in ("gap", "rule")]
+            assert words and words[-1].text != "The heading", room
+
+
+def test_while_hermes_thinks_a_bubble_of_dots_waits_for_the_reply():
+    painter, model = paint("thinking")
+    assert painter.shown[-1] == "..." and painter.status == "Thinking" and painter.hint == "Thinking"
+    later = Painter(320, 240, canvas.RGB565)
+    model, now, wall = demo.scene("thinking")
+    model.turn["text"] = "There are"
+    later.paint(model, now, wall)
+    assert later.shown[-1] == "There are" and later.status == "Writing"
+
+
+def test_until_touch_is_calibrated_the_screen_says_how():
+    painter, model = paint("uncalibrated")
+    assert painter.shown[:3] == ["Touch isn't calibrated yet.", "Over SSH, run:", "lantern display --calibrate"]
+    assert "Talk to Hermes" in painter.shown  # and still what to do first
+    model, now, wall = demo.scene("reply")
+    model.settings["touch_calibration"] = None
+    painter = Painter(320, 240, canvas.RGB565)
+    painter.paint(model, now, wall)  # with a conversation too, until it is done
+    assert painter.shown[:3] == ["Touch isn't calibrated yet.", "Over SSH, run:", "lantern display --calibrate"]
+
+
+def test_motion_lasts_a_moment_and_then_nothing_is_drawn():
+    from lantern.display.painter import FRAME_S, MOTION_S
+
+    model, now, wall = demo.scene("long")
+    painter = Painter(320, 240, canvas.RGB565)
+    painter.paint(model, now, wall)
+    still = painter.paint(model, now + 1, wall)
+    assert still > 1  # nothing moving: no frames until the page turns by itself
+    assert painter.turn_page(1, now + 1)
+    assert painter.paint(model, now + 1, wall) == pytest.approx(FRAME_S)  # sliding in
+    sliding = bytes(painter.canvas.buf)
+    assert painter.paint(model, now + 1 + MOTION_S, wall) > 1  # settled
+    assert bytes(painter.canvas.buf) != sliding
+    # A new exchange rises into place, then stays.
+    painter.paint(model, now + 10, wall)
+    model.messages.append({"id": "u9", "role": "user", "text": "And after that?", "media": []})
+    assert painter.paint(model, now + 11, wall) == pytest.approx(FRAME_S)
+    assert painter.paint(model, now + 11 + MOTION_S, wall) > 1
+
+
+def test_the_dock_says_what_hermes_is_doing_and_for_how_long():
+    painter, model = paint("working")
+    assert painter.hint == "Searching the web: trains to Leeds" and painter.status == "Working"
+    model.turn["started"] = demo.WALL - 12
+    wait = painter.paint(model, demo.NOW, demo.WALL)
+    assert wait == pytest.approx(0.2)  # the dots move
+    painter, model = paint("offline")
+    assert painter.status == "Offline" and painter.hint == "Trying again in 8 s"
 
 
 def test_resting_then_off_then_woken():
@@ -259,7 +347,7 @@ def test_an_approval_shows_the_command_and_without_touch_says_to_answer_elsewher
     assert "rm -rf ~/Downloads/old-builds" in painter.shown and "[Allow once]" in painter.shown
     painter, model = paint("elsewhere")
     assert "rm -rf ~/Downloads/old-builds" in painter.shown and not painter.buttons
-    assert painter._status(model, demo.NOW)[0] == "Answer this on another device"
+    assert painter.status == "Asking" and painter.hint == "Answer this on another device"
 
 
 # -- the model -----------------------------------------------------------------------------------
