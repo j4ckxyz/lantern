@@ -139,6 +139,8 @@ export interface Settings {
   off_after_s: number
   quiet_start: string
   quiet_end: string
+  /** Off for the whole of quiet hours (the native screen reads it; this screen keeps quiet hours as before). */
+  off_during_quiet: boolean
   touch_keyboard: 'auto' | 'always'
   default_profile: string
   /** Seconds of quiet before the desk shows a fresh chat; 0 never. */
@@ -220,6 +222,7 @@ export const DEFAULT_SETTINGS: Settings = {
   off_after_s: 600,
   quiet_start: '23:00',
   quiet_end: '07:00',
+  off_during_quiet: false,
   touch_keyboard: 'auto',
   default_profile: 'default',
   new_chat_after_s: 14400,

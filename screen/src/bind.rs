@@ -1,0 +1,2756 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The model into Slint, and the screen's actions back out as operations.
+//!
+//! Everything here runs on the UI thread. The link and picture threads hand their results over
+//! with `slint::invoke_from_event_loop`.
+
+use crate::button::{self, Button, Context, Gestures};
+use crate::keys::{self, Act, Key, Keys, Mods};
+use crate::light::{self, Lights, Mix, Rgb, Shape};
+use crate::link::{self, Endpoint, Ops};
+use crate::markdown::{self, Block};
+use crate::media::{self, Cache, Picture};
+use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Row as MenuItem};
+use crate::model::{Changed, Model, Mood, Pacer};
+use crate::sleep::{self, Screen, Sleep, Wake};
+use crate::voice::{self, Phase, Recording};
+use crate::{
+    backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
+    Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
+};
+use serde_json::{json, Value};
+use slint::{
+    Color, ComponentHandle, Image, Model as _, ModelRc, SharedPixelBuffer, StyledText, Timer, TimerMode, VecModel,
+};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// What the screen is, as the platform or window says.
+#[derive(Debug, Clone, Copy)]
+pub struct Display {
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+    pub depth16: bool,
+    /// Frames a second the panel affords: 30 or less means SPI, and light motion.
+    pub fps: u32,
+}
+
+impl Display {
+    pub fn layout(&self) -> &'static str {
+        if self.width.max(self.height) <= 480.0 {
+            "mini"
+        } else if self.width >= self.height {
+            "wide"
+        } else {
+            "tall"
+        }
+    }
+
+    pub fn light_motion(&self) -> bool {
+        self.fps <= 30
+    }
+
+    pub fn panel(&self) -> f32 {
+        (self.width * 0.31).clamp(180.0, 300.0)
+    }
+}
+
+/// A fixed time for screenshots, or the real one.
+#[derive(Debug, Clone)]
+pub enum Clock {
+    Real,
+    Fixed(String, String, String),
+}
+
+impl Clock {
+    fn now(&self) -> (String, String, String) {
+        match self {
+            Clock::Fixed(t, d, dt) => (t.clone(), d.clone(), dt.clone()),
+            Clock::Real => {
+                let now = chrono::Local::now();
+                (now.format("%H:%M").to_string(), now.format("%A").to_string(), now.format("%-d %B").to_string())
+            }
+        }
+    }
+}
+
+struct Row {
+    id: String,
+    blocks: Rc<VecModel<BlockData>>,
+    data: MessageData,
+}
+
+/// An operation waiting for its result.
+enum Pending {
+    VoiceStart,
+    Chats,
+    /// settings.describe, for the menu.
+    Describe,
+    /// A change chosen in the menu (and the text, when it was typed): refused, it is shown there.
+    Setting(String, Option<String>),
+    /// Only a failure matters: it is shown, in the service's words.
+    Say,
+}
+
+/// The list of chats (Ctrl+O): `None` rows while it loads.
+struct ChatsList {
+    rows: Option<Vec<Value>>,
+    at: usize,
+}
+
+/// What the screen shows of a voice message.
+#[derive(Default)]
+struct VoiceUi {
+    /// "listening", "transcribing", "error" or ""
+    state: String,
+    /// The service's id for it, once it has one
+    id: String,
+    error: String,
+    until: Option<Instant>,
+}
+
+/// What can talk to the screen besides touch: a keyboard, the one button.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Controls {
+    pub keyboard: bool,
+    pub button: bool,
+}
+pub struct App {
+    pub model: Model,
+    ui: slint::Weak<AppWindow>,
+    display: Display,
+    ops: Ops,
+    pictures: Sender<PictureRequest>,
+    pending: HashSet<(String, u32)>,
+    cache: Cache<(Image, u32, u32)>,
+    parsed: HashMap<String, (String, Vec<Block>)>,
+    rows: Vec<Row>,
+    messages: Rc<VecModel<MessageData>>,
+    pacer: Pacer,
+    pacing_turn: Option<String>,
+    mix: Mix,
+    turn_started: Instant,
+    effects: Timer,
+    effects_last: Instant,
+    clock: Clock,
+    pub button: Button,
+    button_down: bool,
+    started: Instant,
+    sleep: Sleep,
+    backlight: Option<Backlight>,
+    pub locked: bool,
+    prompt_key: Option<String>,
+    prompt_hold: f64,
+    /// When the prompt on screen starts listening
+    armed_at: Instant,
+    me: std::rc::Weak<RefCell<App>>,
+    avatar: Option<Image>,
+    avatar_for: String,
+    lights_key: String,
+    keys: Keys,
+    voice: Option<Recording>,
+    voice_start: Option<String>,
+    voice_ui: VoiceUi,
+    waiting: HashMap<String, Pending>,
+    chats: Option<ChatsList>,
+    notice: Option<(String, bool, Instant)>,
+    controls: Controls,
+    told_size: (i32, i32),
+    /// The `button` setting's key, for the evdev reader.
+    pub button_code: Arc<AtomicU32>,
+    /// Where ALSA lists the sound cards (`/proc/asound`).
+    pub asound: std::path::PathBuf,
+    backlight_failed: bool,
+    /// The `font` setting's family, found in fonts/ beside settings.toml or on the system.
+    fonts: crate::fonts::Fonts,
+    /// The menu and its settings, while open.
+    menu: Option<Menu>,
+    /// What was typed into the menu, for the change it makes.
+    menu_typed: Option<String>,
+    /// A picture shown whole: the chat's pictures (address, description) and the one shown.
+    viewer: Option<(Vec<(String, String)>, usize)>,
+}
+
+pub struct PictureRequest {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+    pub cover: bool,
+}
+
+fn rgb(c: Color) -> Rgb {
+    Rgb(c.red() as f32, c.green() as f32, c.blue() as f32)
+}
+
+fn hex(text: &Option<String>) -> Option<Color> {
+    let c = Rgb::hex(text.as_deref()?)?;
+    Some(Color::from_rgb_u8(c.0 as u8, c.1 as u8, c.2 as u8))
+}
+
+fn image_of(p: &Picture) -> Image {
+    let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::new(p.width, p.height);
+    buf.make_mut_bytes().copy_from_slice(&p.rgba);
+    Image::from_rgba8(buf)
+}
+
+fn image_rgb(pixels: &[u8], w: u32, h: u32) -> Image {
+    let mut buf = SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
+    buf.make_mut_bytes().copy_from_slice(pixels);
+    Image::from_rgb8(buf)
+}
+
+fn styled(md: &str) -> StyledText {
+    StyledText::from_markdown(md).unwrap_or_else(|_| StyledText::from_plain_text(md))
+}
+
+fn size_text(bytes: Option<u64>) -> String {
+    match bytes {
+        Some(n) if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1u64 << 20) as f64),
+        Some(n) if n >= 1 << 10 => format!("{} KB", n >> 10),
+        Some(n) => format!("{n} bytes"),
+        None => String::new(),
+    }
+}
+
+fn time_of(ts: f64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_opt(ts as i64, 0) {
+        chrono::LocalResult::Single(t) => t.format("%H:%M").to_string(),
+        _ => String::new(),
+    }
+}
+
+fn key_of(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish()
+}
+
+impl App {
+    pub fn new(
+        ui: &AppWindow,
+        display: Display,
+        ops: Sender<Value>,
+        pictures: Sender<PictureRequest>,
+        clock: Clock,
+        backlight: Option<Backlight>,
+    ) -> Rc<RefCell<App>> {
+        let messages = Rc::new(VecModel::<MessageData>::default());
+        ui.set_messages(ModelRc::from(messages.clone()));
+        let budget = if display.width * display.height * display.scale * display.scale <= 320.0 * 480.0 {
+            8 << 20
+        } else {
+            48 << 20
+        };
+        let app = Rc::new(RefCell::new(App {
+            model: Model::default(),
+            ui: ui.as_weak(),
+            display,
+            ops: Ops::new(ops),
+            pictures,
+            pending: HashSet::new(),
+            cache: Cache::new(budget),
+            parsed: HashMap::new(),
+            rows: Vec::new(),
+            messages,
+            pacer: Pacer::default(),
+            pacing_turn: None,
+            mix: Mix { away: 1.0, breath: 1.0, ..Default::default() },
+            turn_started: Instant::now(),
+            effects: Timer::default(),
+            effects_last: Instant::now(),
+            clock,
+            button: Button::default(),
+            button_down: false,
+            started: Instant::now(),
+            sleep: Sleep::new(0.0),
+            backlight,
+            locked: false,
+            prompt_key: None,
+            prompt_hold: 0.0,
+            armed_at: Instant::now(),
+            me: std::rc::Weak::new(),
+            avatar: None,
+            avatar_for: String::new(),
+            lights_key: String::new(),
+            keys: Keys::default(),
+            voice: None,
+            voice_start: None,
+            voice_ui: VoiceUi::default(),
+            waiting: HashMap::new(),
+            chats: None,
+            notice: None,
+            controls: Controls::default(),
+            told_size: (0, 0),
+            button_code: Arc::new(AtomicU32::new(0)),
+            asound: std::path::PathBuf::from("/proc/asound"),
+            backlight_failed: false,
+            fonts: crate::fonts::Fonts::new(crate::config::dir().join("fonts")),
+            menu: None,
+            menu_typed: None,
+            viewer: None,
+        }));
+        app.borrow_mut().me = Rc::downgrade(&app);
+        App::wire(&app, ui);
+        {
+            let mut a = app.borrow_mut();
+            a.apply_layout();
+            a.apply_theme();
+            a.refresh_header();
+            a.refresh_clock();
+            a.draw_lights(true);
+            a.refresh_hints();
+            // The backlight on, whatever an earlier run left it at.
+            if let Some(bl) = &a.backlight {
+                if let Err(e) = bl.writable().and_then(|_| bl.set(1.0)) {
+                    link::log::info(&format!(
+                        "backlight {}: {e}; sleep will draw black instead (screen/device/README.md)",
+                        bl.name()
+                    ));
+                    a.backlight_failed = true;
+                }
+            }
+        }
+        ui.invoke_refocus();
+        // The clock, sleep and lock: once a second.
+        let weak = Rc::downgrade(&app);
+        let ticker = Timer::default();
+        ticker.start(TimerMode::Repeated, Duration::from_secs(1), move || {
+            if let Some(app) = weak.upgrade() {
+                app.borrow_mut().second();
+            }
+        });
+        std::mem::forget(ticker);
+        app
+    }
+
+    fn wire(app: &Rc<RefCell<App>>, ui: &AppWindow) {
+        let a = Rc::downgrade(app);
+        ui.on_send(move |text| {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().send(text.as_str());
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_stop(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().ops.fire("stop", json!({}));
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_retry(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().ops.fire("retry", json!({}));
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_answer(move |choice| {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().answer(choice.as_str());
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_answer_focused(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                let id =
+                    app.model.prompt.as_ref().and_then(|p| p.answers().get(app.button.focus()).map(|c| c.id.clone()));
+                if let Some(id) = id {
+                    app.answer(&id);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_move_focus(move |delta| {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().move_focus(delta);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_unlock(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                if app.input().swallow {
+                    return;
+                }
+                app.set_locked(false);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_touched(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().activity();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_wake(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().input();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_key(move |text, ctrl, shift, alt, repeat, down| {
+            let Some(app) = a.upgrade() else { return false };
+            let Ok(mut app) = app.try_borrow_mut() else { return false };
+            app.key(text.as_str(), Mods { ctrl, shift, alt }, repeat, down)
+        });
+        let a = Rc::downgrade(app);
+        ui.on_pick_chat(move |i| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                if let Some(c) = app.chats.as_mut() {
+                    c.at = i.max(0) as usize;
+                }
+                app.chats_pick();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_close_chats(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().chats_close();
+            }
+        });
+        // A touch on the menu's dots, its rows and choices, and on pictures.
+        let a = Rc::downgrade(app);
+        ui.on_open_menu(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                if app.menu.is_some() {
+                    app.menu_close();
+                } else {
+                    app.menu_open();
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_menu_row(move |i| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                if let Some(o) = app.menu.as_mut().map(|m| m.pick_row(i.max(0) as usize)) {
+                    app.menu_outcome(o);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_menu_option(move |i| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                if let Some(o) = app.menu.as_mut().map(|m| m.pick_option(i.max(0) as usize)) {
+                    app.menu_outcome(o);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_edit_done(move |text| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                if let Some(o) = app.menu.as_mut().map(|m| m.typed(text.as_str())) {
+                    app.menu_typed = Some(text.to_string());
+                    app.menu_outcome(o);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_view_picture(move |url| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.viewer_open(Some(url.to_string()));
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_close_viewer(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().viewer_close();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_link(move |url| {
+            if a.upgrade().is_some() {
+                // No browser on the desk: a link is for a phone, as a QR code (not built yet).
+                link::log::debug(&format!("link: {url}"));
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_resized(move |w, h| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                if (app.display.width - w).abs() > 0.5 || (app.display.height - h).abs() > 0.5 {
+                    app.display.width = w;
+                    app.display.height = h;
+                    app.apply_layout();
+                    app.lights_key.clear();
+                    app.draw_lights(true);
+                    app.refresh_messages();
+                }
+            }
+        });
+    }
+
+    // -- events ----------------------------------------------------------------------------
+
+    pub fn event(app: &Rc<RefCell<App>>, incoming: link::Incoming) {
+        let mut a = app.borrow_mut();
+        let changed = match incoming {
+            link::Incoming::Event(v) => {
+                if v.get("type").and_then(Value::as_str) == Some("result") {
+                    a.result(&v);
+                    drop(a);
+                    App::ensure_effects(app);
+                    return;
+                }
+                let kind = v.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+                let c = a.model.apply(&v);
+                if kind == "hello" {
+                    let view = if a.locked { "lock" } else { "chat" };
+                    a.ops.fire("screen", json!({ "view": view }));
+                    a.told_size = (0, 0);
+                    a.tell_size();
+                }
+                if c.attention {
+                    let (now, minute) = (a.now(), a.minute());
+                    let what = if kind == "prompt" { Wake::Prompt } else { Wake::Attention };
+                    let s = a.sleep_settings();
+                    a.sleep.hermes(now, minute, what, &s);
+                    a.apply_sleep();
+                    if kind == "prompt" {
+                        a.set_locked(false);
+                    }
+                }
+                c
+            }
+            link::Incoming::Closed => {
+                // Whatever was waiting for an answer will not get one.
+                a.waiting.clear();
+                if let Some(r) = a.voice.take() {
+                    r.cancel();
+                }
+                a.voice_start = None;
+                if a.voice_ui.state != "error" {
+                    a.voice_ui = VoiceUi::default();
+                }
+                if a.chats.is_some() {
+                    a.chats_close();
+                }
+                a.model.disconnected()
+            }
+        };
+        a.changed(changed);
+        drop(a);
+        App::ensure_effects(app);
+    }
+
+    fn changed(&mut self, c: Changed) {
+        if c.settings || c.theme {
+            self.apply_layout();
+            self.apply_theme();
+            self.apply_font();
+            self.lights_key.clear();
+            self.draw_lights(true);
+        }
+        if c.turn || c.messages {
+            self.update_pacer();
+        }
+        if c.messages || c.turn || c.settings {
+            self.refresh_messages();
+        }
+        if c.prompt {
+            self.refresh_prompt();
+        }
+        if c.header || c.link || c.prompt || c.turn {
+            self.refresh_header();
+        }
+        if c.widgets || c.settings || c.theme {
+            self.refresh_widgets();
+        }
+        if c.settings {
+            let code = crate::evdev::button_code(&self.model.setting_str("button", "")).unwrap_or(0);
+            self.button_code.store(code as u32, Ordering::Relaxed);
+            self.tell_size();
+            if self.chats.is_some() {
+                self.refresh_chats(); // its hint follows the button's gestures
+            }
+        }
+        if c.voice {
+            self.voice_event();
+        }
+        if let Some(off) = c.lock {
+            self.hermes_lock(off);
+        }
+        if c.prompt && self.model.prompt.is_some() {
+            // A question or an approval needs the person: it comes before the menu or a picture.
+            self.overlays_close();
+        }
+        if self.menu.is_some() {
+            if c.settings || c.theme {
+                // Hermes, a file or another screen changed something: show it as it is now.
+                self.op("settings.describe", json!({}), Pending::Describe);
+            }
+            if c.messages || c.header || c.turn {
+                let actions = self.menu_actions();
+                if let Some(m) = self.menu.as_mut() {
+                    m.set_actions(actions);
+                }
+                self.refresh_menu();
+            }
+        }
+        if c.notice {
+            if let Some((text, warn, ttl)) = self.model.notice.take() {
+                self.say(&text, warn, ttl);
+            }
+        }
+        if c.messages || c.header || c.voice || c.settings || c.turn {
+            self.refresh_hints();
+        }
+    }
+
+    fn ui(&self) -> AppWindow {
+        self.ui.upgrade().expect("the window lives as long as the app")
+    }
+
+    fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    fn minute(&self) -> u32 {
+        use chrono::Timelike;
+        let now = chrono::Local::now();
+        now.hour() * 60 + now.minute()
+    }
+
+    // -- layout and theme -------------------------------------------------------------------
+
+    fn apply_layout(&mut self) {
+        let ui = self.ui();
+        let m = ui.global::<Metrics>();
+        let layout = self.display.layout();
+        m.set_layout(layout.into());
+        let size = self.model.setting_str("text_size", "comfortable");
+        let mini = layout == "mini";
+        // ui/src/styles/mini.css and tokens.css: body, line, code, meta, small, name
+        let t: [f32; 6] = match (mini, size.as_str()) {
+            (true, "compact") => [14.0, 20.0, 11.0, 11.0, 12.0, 13.0],
+            (true, "large") => [18.0, 25.0, 13.0, 13.0, 14.0, 15.0],
+            (true, _) => [16.0, 22.0, 12.0, 12.0, 13.0, 14.0],
+            (false, "compact") => [16.0, 24.0, 13.0, 12.0, 14.0, 16.0],
+            (false, "large") => [21.0, 31.0, 16.0, 14.0, 17.0, 18.0],
+            (false, _) => [18.0, 27.0, 14.0, 13.0, 15.0, 17.0],
+        };
+        m.set_fs_body(t[0]);
+        m.set_lh_body(t[1]);
+        m.set_fs_code(t[2]);
+        m.set_fs_meta(t[3]);
+        m.set_fs_small(t[4]);
+        m.set_fs_name(t[5]);
+        m.set_gutter(if mini { 12.0 } else { 16.0 });
+        m.set_bar(if mini { 40.0 } else { 56.0 });
+        m.set_hit(if mini { 36.0 } else { 46.0 });
+        m.set_radius(if mini { 14.0 } else { 16.0 });
+        m.set_panel(self.display.panel());
+        m.set_portrait(self.display.height > self.display.width);
+        m.set_chat_width(self.avail());
+        m.set_screen_width(self.display.width);
+        let motion = ui.global::<Motion>();
+        let light = self.display.light_motion();
+        motion.set_local(if light { 0.0 } else { 1.0 });
+        motion.set_screen(if light { 0.0 } else { 1.0 });
+        motion.set_tick(if light { 66 } else { 16 });
+        self.tell_size();
+    }
+
+    fn dark(&self) -> bool {
+        match self.model.setting_str("theme", "dark").as_str() {
+            "light" => false,
+            "auto" => {
+                use chrono::Timelike;
+                let h = chrono::Local::now().hour();
+                !(7..19).contains(&h)
+            }
+            _ => true,
+        }
+    }
+
+    fn apply_theme(&mut self) {
+        let ui = self.ui();
+        let p = ui.global::<Palette>();
+        let dark = self.dark();
+        let c = |h: u32| Color::from_rgb_u8((h >> 16) as u8, (h >> 8) as u8, h as u8);
+        let ca = |h: u32, a: u8| Color::from_argb_u8(a, (h >> 16) as u8, (h >> 8) as u8, h as u8);
+        p.set_dark(dark);
+        if dark {
+            p.set_bg(c(0x000000));
+            p.set_surface(c(0x0f1130));
+            p.set_surface_2(c(0x181b45));
+            p.set_surface_3(c(0x232860));
+            p.set_line(ca(0x96a0ff, 31));
+            p.set_line_strong(ca(0x96a0ff, 61));
+            p.set_text(c(0xf2f3fb));
+            p.set_text_2(c(0xaab0d6));
+            p.set_text_3(c(0x858bb6));
+            p.set_accent(c(0x6f93ff));
+            p.set_accent_fill(c(0x2f58d6));
+            p.set_accent_soft(ca(0x6f93ff, 41));
+            p.set_on_accent(c(0xffffff));
+            p.set_user_bubble(c(0x1c2160));
+            p.set_code_bg(c(0x07081c));
+            p.set_danger(c(0xff8a8a));
+            p.set_danger_soft(ca(0xff6e6e, 31));
+            p.set_success(c(0x5fd6a4));
+            p.set_warning(c(0xf5bd64));
+        } else {
+            p.set_bg(c(0xf4f5fb));
+            p.set_surface(c(0xffffff));
+            p.set_surface_2(c(0xe9ecf8));
+            p.set_surface_3(c(0xdce1f5));
+            p.set_line(ca(0x141c5a, 26));
+            p.set_line_strong(ca(0x141c5a, 51));
+            p.set_text(c(0x0c0e2e));
+            p.set_text_2(c(0x464c76));
+            p.set_text_3(c(0x5b618d));
+            p.set_accent(c(0x2a52cc));
+            p.set_accent_fill(c(0x2f58d6));
+            p.set_accent_soft(ca(0x2f58d6, 26));
+            p.set_on_accent(c(0xffffff));
+            p.set_user_bubble(c(0xdfe5fb));
+            p.set_code_bg(c(0xf0f2fa));
+            p.set_danger(c(0xc22c2c));
+            p.set_danger_soft(ca(0xc82828, 20));
+            p.set_success(c(0x17804f));
+            p.set_warning(c(0x9a6300));
+        }
+        // Colours from the look in settings.toml or from Hermes, already checked by theme.py:
+        // the accent everywhere, the background and lights in the dark theme only.
+        let t = &self.model.theme;
+        if let Some(accent) = hex(&t.accent) {
+            p.set_accent(accent);
+            p.set_accent_fill(accent);
+            p.set_accent_soft(accent.with_alpha(0.16));
+        } else if let Some((accent, fill)) = accent_setting(&self.model.setting_str("accent", ""), dark) {
+            // A look with no accent: the accent setting, as the small display had it.
+            p.set_accent(accent);
+            p.set_accent_fill(fill);
+            p.set_accent_soft(accent.with_alpha(0.16));
+            p.set_on_accent(if luminance(fill) > 0.45 { c(0x000000) } else { c(0xffffff) });
+        }
+        if let Some(on) = hex(&t.on_accent) {
+            p.set_on_accent(on);
+        }
+        if dark {
+            if let Some(bg) = hex(&t.background) {
+                p.set_bg(bg);
+            }
+        }
+    }
+
+    /// The `font` setting's family, or the screen's own: as it changes, with no restart.
+    fn apply_font(&mut self) {
+        let family = self.fonts.family(&self.model.setting_str("font", "")).unwrap_or_else(|| "Inter".into());
+        let ui = self.ui();
+        if ui.get_font_family() != family.as_str() {
+            ui.set_font_family(family.into());
+        }
+    }
+
+    fn lights(&self) -> Lights {
+        let mut l = if self.dark() { Lights::dark() } else { Lights::light() };
+        if self.dark() {
+            let aura = &self.model.theme.aura;
+            if let Some(c) = aura.idle.as_deref().and_then(Rgb::hex) {
+                l.idle.0 = c;
+            }
+            if let Some(c) = aura.working.as_deref().and_then(Rgb::hex) {
+                l.working.0 = c;
+            }
+            if let Some(c) = aura.waiting.as_deref().and_then(Rgb::hex) {
+                l.waiting.0 = c;
+            }
+        }
+        l
+    }
+
+    /// Draws the state light (and the lock screen's) if anything about it changed.
+    fn draw_lights(&mut self, force: bool) {
+        let ui = self.ui();
+        let d = self.display;
+        let shape = if d.layout() == "wide" { Shape::Panel { panel: d.panel() } } else { Shape::Header };
+        let (lw, lh) = light::extent(shape, d.width, d.height);
+        let (pw, ph) = ((lw * d.scale).round() as u32, (lh * d.scale).round() as u32);
+        let key = format!("{:?}{lw}{lh}{}", self.mix, self.dark());
+        if !force && key == self.lights_key {
+            return;
+        }
+        let bg = rgb(ui.global::<Palette>().get_bg());
+        let lights = self.lights();
+        let px = light::draw(shape, &self.mix, &lights, bg, pw.max(1), ph.max(1), d.scale, d.depth16);
+        ui.set_light(image_rgb(&px, pw.max(1), ph.max(1)));
+        ui.set_light_width(lw);
+        ui.set_light_height(lh);
+        if force || self.lights_key.is_empty() {
+            let (w, h) = ((d.width * d.scale) as u32, (d.height * d.scale) as u32);
+            let idle = Mix { idle: 1.0, breath: 1.0, ..Default::default() };
+            let lock = light::draw(Shape::Lock, &idle, &lights, bg, w.max(1), h.max(1), d.scale, d.depth16);
+            ui.set_lock_light(image_rgb(&lock, w.max(1), h.max(1)));
+        }
+        self.lights_key = key;
+    }
+
+    // -- the header ---------------------------------------------------------------------------
+
+    fn refresh_header(&mut self) {
+        let ui = self.ui();
+        let mood = self.model.mood();
+        ui.set_mood(
+            match mood {
+                Mood::Idle => "idle",
+                Mood::Working => "working",
+                Mood::Waiting => "waiting",
+                Mood::Away => "away",
+            }
+            .into(),
+        );
+        let name = self.model.name();
+        ui.set_initial(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into());
+        ui.set_name(name.into());
+        let (l1, l2) = self.model.header_lines();
+        ui.set_line1(l1.into());
+        ui.set_line2(l2.into());
+        ui.set_working(self.model.turn.is_some());
+        ui.set_progress(self.model.progress().map(|p| p as f32).unwrap_or(-1.0));
+        let tools: Vec<ToolData> = self
+            .model
+            .turn
+            .as_ref()
+            .map(|t| {
+                t.tools
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .rev()
+                    .map(|t| ToolData { label: t.label().into(), state: t.state.clone().into() })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ui.set_tools(ModelRc::new(VecModel::from(tools)));
+        let (text, warn) = if !self.model.connected {
+            ("Waiting for this device's service".to_string(), false)
+        } else {
+            match self.model.state.as_str() {
+                "connecting" => ("Reaching your Hermes".into(), false),
+                "offline" => (
+                    if self.model.error.is_empty() {
+                        "Hermes is not answering".into()
+                    } else {
+                        self.model.error.clone()
+                    },
+                    true,
+                ),
+                "setup" | "signin" => ("Set this desk up first: lantern setup, over SSH".into(), true),
+                _ => match &self.notice {
+                    Some((text, warn, until)) if Instant::now() < *until => (text.clone(), *warn),
+                    _ => (String::new(), false),
+                },
+            }
+        };
+        ui.set_link_text(text.into());
+        ui.set_link_warn(warn);
+        ui.set_can_send(self.model.connected && self.model.state == "ready");
+        // The avatar, once per profile.
+        if let Some(url) = self.model.profile().and_then(|p| p.avatar.clone()) {
+            if self.avatar_for != url {
+                self.avatar_for = url.clone();
+                self.avatar = None;
+                ui.set_has_avatar(false);
+                let size = (48.0 * self.display.scale) as u32;
+                self.request(&url, size, size, true);
+            }
+        }
+        let target = match mood {
+            Mood::Idle => 0,
+            Mood::Working => 1,
+            Mood::Waiting => 2,
+            Mood::Away => 3,
+        };
+        let current = [self.mix.idle, self.mix.working, self.mix.waiting, self.mix.away];
+        if mood == Mood::Working && current[target] == 0.0 {
+            self.turn_started = Instant::now();
+        }
+    }
+
+    fn refresh_clock(&mut self) {
+        let ui = self.ui();
+        let (t, d, date) = self.clock.now();
+        if ui.get_time().as_str() != t {
+            ui.set_time(t.into());
+            ui.set_day(d.into());
+            ui.set_date(date.into());
+            self.refresh_widgets();
+        }
+    }
+
+    // -- the conversation ------------------------------------------------------------------------
+
+    fn update_pacer(&mut self) {
+        match &self.model.turn {
+            Some(turn) if !turn.replied => {
+                if self.pacing_turn.as_deref() != Some(turn.id.as_str()) {
+                    self.pacer = Pacer::default();
+                    self.pacing_turn = Some(turn.id.clone());
+                }
+                self.pacer.set_target(&turn.text);
+            }
+            _ => {
+                self.pacer.finish();
+            }
+        }
+    }
+
+    fn blocks_for(&mut self, id: &str, text: &str) -> Vec<Block> {
+        if let Some((t, b)) = self.parsed.get(id) {
+            if t == text {
+                return b.clone();
+            }
+        }
+        let blocks = markdown::parse(text);
+        self.parsed.insert(id.to_string(), (text.to_string(), blocks.clone()));
+        blocks
+    }
+
+    /// The width text and pictures get, in logical pixels.
+    fn avail(&self) -> f32 {
+        let d = self.display;
+        let chat = if d.layout() == "wide" { d.width - d.panel() - 1.0 - 32.0 } else { d.width - 24.0 };
+        chat.max(100.0)
+    }
+
+    fn block_data(&mut self, b: &Block) -> BlockData {
+        let mut out = BlockData::default();
+        match b {
+            Block::Para(t) => {
+                out.kind = "p".into();
+                out.text = styled(t);
+            }
+            Block::Heading(level, t) => {
+                out.kind = "h".into();
+                out.level = *level as i32;
+                out.text = styled(&format!("**{t}**"));
+            }
+            Block::Item { depth, marker, text } => {
+                out.kind = "li".into();
+                out.level = *depth as i32;
+                out.marker = marker.clone().into();
+                out.text = styled(text);
+            }
+            Block::Quote(t) => {
+                out.kind = "quote".into();
+                out.text = styled(t);
+            }
+            Block::Code { text, .. } => {
+                out.kind = "code".into();
+                out.plain = text.clone().into();
+            }
+            Block::Rule => out.kind = "rule".into(),
+            Block::Image { url, alt } => return self.picture_block(url, alt),
+        }
+        out
+    }
+
+    /// The height of the conversation's part of the screen, in logical pixels.
+    fn chat_height(&self) -> f32 {
+        let ui = self.ui();
+        let m = ui.global::<Metrics>();
+        let header = if self.display.layout() == "wide" { 0.0 } else { m.get_bar() };
+        (self.display.height - header - m.get_hit() - 14.0).max(60.0)
+    }
+
+    /// A picture in a message: as wide as the chat at most, its own shape kept, and never taller
+    /// than most of the chat's height, so a tall one leaves the words around it in view. A touch,
+    /// or Enter with a keyboard, shows it whole.
+    fn picture_block(&mut self, url: &str, alt: &str) -> BlockData {
+        let d = self.display;
+        let (mw, mh) = ((self.avail() * d.scale) as u32, ((self.chat_height() * 0.72).max(64.0) * d.scale) as u32);
+        let mut out = BlockData { kind: "img".into(), plain: alt.into(), source: url.into(), ..Default::default() };
+        if let Some((image, w, h)) = self.cache.get(url, mw) {
+            out.img_width = w as f32 / d.scale;
+            out.img_height = h as f32 / d.scale;
+            out.image = image;
+            out.loaded = true;
+        } else {
+            self.request(url, mw, mh.max(48), false);
+        }
+        out
+    }
+
+    fn request(&mut self, url: &str, w: u32, h: u32, cover: bool) {
+        if self.pending.insert((url.to_string(), w)) {
+            let _ = self.pictures.send(PictureRequest { url: url.to_string(), width: w, height: h, cover });
+        }
+    }
+
+    pub fn picture(&mut self, url: String, width: u32, result: Result<Picture, String>) {
+        self.pending.remove(&(url.clone(), width));
+        match result {
+            Ok(p) => {
+                if url == self.avatar_for {
+                    let img = image_of(&p);
+                    let ui = self.ui();
+                    ui.set_avatar(img.clone());
+                    ui.set_has_avatar(true);
+                    self.avatar = Some(img);
+                } else {
+                    let bytes = p.rgba.len();
+                    self.cache.put(&url, width, (image_of(&p), p.width, p.height), bytes);
+                    if self.viewer.as_ref().is_some_and(|(pics, at)| pics.get(*at).is_some_and(|(u, _)| *u == url)) {
+                        self.refresh_viewer();
+                    }
+                    self.refresh_messages();
+                }
+            }
+            Err(e) => link::log::info(&format!("picture {url}: {e}")),
+        }
+    }
+
+    fn message_data(&mut self, m: &crate::model::Message, live: bool) -> (String, Vec<BlockData>, MessageData) {
+        let mut blocks: Vec<BlockData> = Vec::new();
+        let text = m.text.clone();
+        for b in self.blocks_for(&m.id, &text) {
+            blocks.push(self.block_data(&b));
+        }
+        for media in &m.media {
+            if media.kind == "image" {
+                blocks.push(self.picture_block(&media.url, &media.name));
+            } else {
+                let kind = if media.kind == "audio" { "Audio" } else { "File" };
+                let size = size_text(media.size);
+                blocks.push(BlockData {
+                    kind: "file".into(),
+                    plain: media.name.clone().into(),
+                    detail: if size.is_empty() { kind.into() } else { format!("{kind}, {size}").into() },
+                    ..Default::default()
+                });
+            }
+        }
+        let error = m.error.clone().unwrap_or_default();
+        let role = if !error.is_empty() && m.text.trim().is_empty() {
+            "error"
+        } else if m.command.is_some() {
+            "command"
+        } else {
+            m.role.as_str()
+        };
+        let data = MessageData {
+            id: m.id.clone().into(),
+            role: role.into(),
+            blocks: ModelRc::default(),
+            time: if m.role == "assistant" && !live && !m.interim { time_of(m.ts).into() } else { "".into() },
+            interim: m.interim,
+            live,
+            error: error.into(),
+        };
+        (m.id.clone(), blocks, data)
+    }
+
+    pub fn refresh_messages(&mut self) {
+        let mut wanted: Vec<(String, Vec<BlockData>, MessageData)> = Vec::new();
+        let messages = self.model.view.messages.clone();
+        // The small screen keeps the last few exchanges; history is a scroll away on the large one.
+        let keep = if self.display.layout() == "mini" { 12 } else { 40 };
+        let start = messages.len().saturating_sub(keep);
+        for m in &messages[start..] {
+            if m.text.trim().is_empty() && m.media.is_empty() && m.error.is_none() {
+                continue;
+            }
+            wanted.push(self.message_data(m, false));
+        }
+        if let Some(turn) = self.model.turn.clone() {
+            if !turn.replied {
+                let live = crate::model::Message {
+                    id: format!("live-{}", turn.id),
+                    role: "assistant".into(),
+                    text: self.pacer.text(),
+                    ..Default::default()
+                };
+                wanted.push(self.message_data(&live, true));
+            }
+        }
+        // Change only the rows and blocks that differ, so only they are redrawn.
+        let count = wanted.len();
+        for (i, (id, blocks, mut data)) in wanted.into_iter().enumerate() {
+            if i < self.rows.len() && self.rows[i].id == id {
+                let row = &mut self.rows[i];
+                sync(&row.blocks, blocks);
+                data.blocks = ModelRc::from(row.blocks.clone());
+                if row.data != data {
+                    row.data = data.clone();
+                    self.messages.set_row_data(i, data);
+                }
+            } else {
+                while self.rows.len() > i {
+                    self.rows.pop();
+                    self.messages.remove(self.messages.row_count() - 1);
+                }
+                let model = Rc::new(VecModel::from(blocks));
+                data.blocks = ModelRc::from(model.clone());
+                self.rows.push(Row { id, blocks: model, data: data.clone() });
+                self.messages.push(data);
+            }
+        }
+        while self.rows.len() > count {
+            self.rows.pop();
+            self.messages.remove(self.messages.row_count() - 1);
+        }
+        let ids: HashSet<&str> = self.rows.iter().map(|r| r.id.as_str()).collect();
+        self.parsed.retain(|id, _| ids.contains(id.as_str()));
+    }
+
+    // -- prompts -------------------------------------------------------------------------------
+
+    fn context(&self) -> Option<Context> {
+        if self.locked {
+            return Some(Context::Lock);
+        }
+        if self.menu.is_some() || self.viewer.is_some() || self.chats.is_some() {
+            return Some(Context::Sheet);
+        }
+        match &self.model.prompt {
+            Some(p) => Some(Context::Prompt {
+                id: key_of(&p.id),
+                answers: if p.free_text && p.choices.is_empty() { 0 } else { p.answers().len() },
+                approval: p.kind == "approval",
+            }),
+            None => Some(Context::Chat),
+        }
+    }
+
+    fn refresh_prompt(&mut self) {
+        let ui = self.ui();
+        let Some(p) = self.model.prompt.clone() else {
+            self.prompt_key = None;
+            ui.set_prompt(PromptData::default());
+            return;
+        };
+        if self.prompt_key.as_deref() != Some(p.id.as_str()) {
+            // A new card: focus on its first answer (Deny), and deaf for a moment.
+            self.prompt_key = Some(p.id.clone());
+            self.prompt_hold = 0.0;
+            self.arm_later();
+            if let Some(ctx) = self.context() {
+                self.button.set_focus(ctx, 0);
+            }
+        }
+        let choices: Vec<ChoiceData> = if p.free_text && p.choices.is_empty() {
+            Vec::new()
+        } else {
+            p.answers().into_iter().map(|c| ChoiceData { id: c.id.into(), label: c.label.into() }).collect()
+        };
+        ui.set_prompt(PromptData {
+            shown: true,
+            kind: p.kind.clone().into(),
+            title: if p.title.is_empty() {
+                if p.kind == "approval" {
+                    "Allow this command?".into()
+                } else {
+                    "Hermes asks".into()
+                }
+            } else {
+                p.title.clone().into()
+            },
+            text: p.text.clone().into(),
+            command: p.command.clone().unwrap_or_default().into(),
+            choices: ModelRc::new(VecModel::from(choices)),
+            focus: self.button.focus() as i32,
+            hold: self.prompt_hold as f32,
+            armed: self.armed(),
+            confirm: self.button.confirming(),
+            free_text: p.free_text && p.choices.is_empty(),
+        });
+    }
+
+    /// The card ignores answers for a moment: after it appears, and after the screen wakes.
+    fn arm_later(&mut self) {
+        const ARM: Duration = Duration::from_millis(300);
+        self.armed_at = Instant::now() + ARM;
+        let me = self.me.clone();
+        Timer::single_shot(ARM + Duration::from_millis(5), move || {
+            if let Some(app) = me.upgrade() {
+                app.borrow_mut().refresh_prompt();
+            }
+        });
+    }
+
+    fn armed(&self) -> bool {
+        Instant::now() >= self.armed_at
+    }
+
+    fn answer(&mut self, choice: &str) {
+        let Some(p) = self.model.prompt.clone() else { return };
+        if !self.armed() {
+            return; // too soon after the card appeared or the screen woke
+        }
+        if p.kind == "approval" && choice != "once" && choice != "deny" {
+            return; // rule 4: the desk allows once or denies, nothing broader
+        }
+        self.ops.fire("answer", json!({"id": p.id, "choice": choice}));
+    }
+
+    fn send(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(p) = &self.model.prompt {
+            if p.free_text && p.choices.is_empty() {
+                let id = p.id.clone();
+                self.ops.fire("answer", json!({"id": id, "text": text}));
+                return;
+            }
+        }
+        if text.starts_with('/') {
+            self.ops.fire("command", json!({"text": text}));
+        } else {
+            self.ops.fire("send", json!({"text": text}));
+        }
+    }
+
+    pub fn fire(&mut self, op: &str, fields: Value) {
+        self.ops.fire(op, fields);
+    }
+
+    // -- the lock screen and widgets ---------------------------------------------------------------
+
+    pub fn set_locked(&mut self, locked: bool) {
+        if self.locked == locked {
+            return;
+        }
+        self.locked = locked;
+        self.ui().set_locked(locked);
+        self.ops.fire("screen", json!({"view": if locked { "lock" } else { "chat" }}));
+    }
+
+    /// Closes the menu and a picture shown whole.
+    fn overlays_close(&mut self) {
+        self.menu_close();
+        self.viewer_close();
+    }
+
+    /// Hermes asked for the lock screen (its `lock_screen` tool), and with `off` the screen off.
+    /// Only a person ends it: nothing that arrives meanwhile does, though a prompt still shows.
+    fn hermes_lock(&mut self, off: bool) {
+        if let Some(r) = self.voice.take() {
+            r.cancel();
+            self.voice_start = None;
+            self.voice_ui = VoiceUi::default();
+            self.refresh_voice();
+        }
+        if self.chats.is_some() {
+            self.chats_close();
+        }
+        self.overlays_close();
+        self.set_locked(true);
+        if off {
+            self.sleep.hold_off();
+            self.apply_sleep();
+        }
+        link::log::info(if off { "Hermes locked the screen and switched it off" } else { "Hermes locked the screen" });
+    }
+
+    fn refresh_widgets(&mut self) {
+        let d = self.display;
+        let mini = d.layout() == "mini";
+        let portrait = d.height > d.width;
+        let list_lines = if mini { 2 } else { 3 };
+        let dark = self.dark();
+        let widgets: Vec<WidgetData> =
+            self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).map(|w| w.coloured(dark)).collect();
+        let rows = arrange(widgets, mini, portrait, d.height);
+        self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
+    }
+
+    // -- sleep ------------------------------------------------------------------------------------
+
+    fn sleep_settings(&self) -> sleep::Settings {
+        let m = &self.model;
+        let d = sleep::Settings::default();
+        sleep::Settings {
+            dim_after_s: m.setting_f64("dim_after_s", d.dim_after_s),
+            off_after_s: m.setting_f64("off_after_s", d.off_after_s),
+            lock_after_s: m.setting_f64("lock_after_s", d.lock_after_s),
+            quiet: match (
+                sleep::minutes(&m.setting_str("quiet_start", "23:00")),
+                sleep::minutes(&m.setting_str("quiet_end", "07:00")),
+            ) {
+                (Some(a), Some(b)) => Some((a, b)),
+                _ => None,
+            },
+            // Proposed for settings.toml's [sleep]; until the service sends it, off.
+            off_during_quiet: m.setting_bool("off_during_quiet", false),
+            brightness: m.setting_f64("brightness", d.brightness),
+        }
+    }
+
+    /// A touch, key or press of the button. Says whether it was the waking one, to be swallowed.
+    pub fn input(&mut self) -> sleep::Outcome {
+        let now = self.now();
+        let out = self.sleep.input(now);
+        if out.swallow {
+            self.apply_sleep();
+            // A card that was on screen while it slept is deaf for a moment after waking too,
+            // and starts again on Deny.
+            if self.model.prompt.is_some() {
+                if let Some(ctx) = self.context() {
+                    self.button.set_focus(ctx, 0);
+                }
+                self.prompt_hold = 0.0;
+                self.arm_later();
+                self.refresh_prompt();
+            }
+        }
+        out
+    }
+
+    /// For the tour: as if the idle time had run out (the screen goes off; no lock while a
+    /// prompt waits).
+    pub fn sleep_now(&mut self) {
+        let s = self.sleep_settings();
+        let later = self.now() + s.off_after_s.max(s.dim_after_s).max(1.0) + 1.0;
+        let minute = self.minute();
+        let _ = self.sleep.tick(later, minute, false, &s);
+        self.apply_sleep();
+    }
+
+    pub fn asleep(&self) -> bool {
+        self.sleep.screen != Screen::On
+    }
+
+    /// Someone used the screen while it was on.
+    pub fn activity(&mut self) {
+        let now = self.now();
+        self.sleep.activity(now);
+    }
+
+    fn second(&mut self) {
+        self.refresh_clock();
+        let now = Instant::now();
+        if self.notice.as_ref().is_some_and(|(_, _, until)| now >= *until) {
+            self.notice = None;
+            self.refresh_header();
+        }
+        if self.voice_ui.until.is_some_and(|until| now >= until) {
+            self.voice_ui = VoiceUi::default();
+            self.refresh_voice();
+        }
+        let s = self.sleep_settings();
+        let busy = self.model.turn.is_some() || self.model.prompt.is_some() || self.voice_busy();
+        let (now, minute) = (self.now(), self.minute());
+        let out = self.sleep.tick(now, minute, busy, &s);
+        if out.lock && !busy && self.model.connected {
+            self.set_locked(true);
+        }
+        self.apply_sleep();
+    }
+
+    fn apply_sleep(&mut self) {
+        let s = self.sleep_settings();
+        let level = self.sleep.level(&s);
+        let ui = self.ui();
+        let screen = match self.sleep.screen {
+            Screen::On => 0,
+            Screen::Dim => 1,
+            Screen::Off => 2,
+        };
+        let was = ui.get_sleep_level();
+        if was == screen {
+            return;
+        }
+        ui.set_sleep_level(screen);
+        if let Some(bl) = self.backlight.as_ref().filter(|_| !self.backlight_failed) {
+            // Dimmed: the backlight's own levels, or (fbtft's has none) a veil with it on.
+            ui.set_shade(if self.sleep.screen == Screen::Dim && !bl.dims() { 0.55 } else { 0.0 });
+            let result = if self.sleep.screen == Screen::Off {
+                crate::platform::set_drawing(false);
+                bl.set(0.0)
+            } else {
+                crate::platform::set_drawing(true);
+                if was == 2 {
+                    // Back from off: light it once the first frame is on the panel, not before.
+                    let me = self.me.clone();
+                    Timer::single_shot(Duration::from_millis(150), move || {
+                        if let Some(app) = me.upgrade() {
+                            let a = app.borrow();
+                            if let (Some(bl), false) = (&a.backlight, a.sleep.screen == Screen::Off) {
+                                let _ = bl.set(a.sleep.level(&a.sleep_settings()));
+                            }
+                        }
+                    });
+                    Ok(())
+                } else {
+                    bl.set(level)
+                }
+            };
+            match result {
+                Ok(()) => return,
+                Err(e) => {
+                    link::log::info(&format!("backlight {}: {e}; drawing black instead", bl.name()));
+                    self.backlight_failed = true;
+                    ui.set_sleep_level(was);
+                    return self.apply_sleep();
+                }
+            }
+        }
+        if self.sleep.screen != Screen::Dim && crate::platform::blank(self.sleep.screen == Screen::Off) {
+            // The framebuffer switched the panel off itself.
+            ui.set_shade(0.0);
+            crate::platform::set_drawing(self.sleep.drawing());
+            return;
+        }
+        // No backlight to switch: draw black (or a dim veil), then stop drawing.
+        ui.set_shade(match self.sleep.screen {
+            Screen::On => 0.0,
+            Screen::Dim => 0.55,
+            Screen::Off => 1.0,
+        });
+        if self.sleep.drawing() {
+            crate::platform::set_drawing(true);
+        } else {
+            Timer::single_shot(Duration::from_millis(250), || crate::platform::set_drawing(false));
+        }
+    }
+
+    // -- the one button ---------------------------------------------------------------------------
+
+    pub fn button_event(app: &Rc<RefCell<App>>, down: bool) {
+        app.borrow_mut().button(down, false);
+    }
+
+    /// What the button's gestures do, from the settings (`button_press`, `button_double`,
+    /// `button_hold`).
+    pub fn gestures(&self) -> Gestures {
+        let m = &self.model;
+        Gestures::from_settings(
+            &m.setting_str("button_press", "next"),
+            &m.setting_str("button_double", "none"),
+            &m.setting_str("button_hold", "talk"),
+        )
+    }
+
+    /// The button went down or up; `keys`: it was Space or Enter, which keep their own gestures.
+    fn button(&mut self, down: bool, keys: bool) {
+        let now = self.now();
+        let Some(ctx) = self.context() else { return };
+        let gestures = if keys { Gestures::KEYS } else { self.gestures() };
+        let actions = if down {
+            self.button_down = true;
+            let waking = self.input().swallow;
+            if !waking
+                && gestures.hold == button::Does::Talk
+                && matches!(ctx, Context::Chat | Context::Lock)
+                && !self.button.second(now, ctx, keys)
+            {
+                // Recording starts as the button goes down, so the first word is not clipped; a
+                // tap throws it away.
+                self.voice_begin();
+            }
+            self.button.press(now, ctx, waking, gestures, keys)
+        } else {
+            self.button_down = false;
+            let actions = self.button.release(now, ctx);
+            if !actions.contains(&button::Action::TalkEnd) {
+                self.voice_drop(); // not a hold to talk after all
+            }
+            actions
+        };
+        self.button_actions(actions);
+        self.kick();
+    }
+
+    fn button_actions(&mut self, actions: Vec<button::Action>) {
+        for action in actions {
+            match action {
+                button::Action::Ok => {
+                    self.voice_drop();
+                    if self.button.keys() {
+                        // Enter or Space, with nothing typed: the picture just sent, whole.
+                        if self.recent_picture() {
+                            self.viewer_open(None);
+                        }
+                    } else {
+                        // The button: the menu (pictures, chats, every setting).
+                        self.menu_open();
+                    }
+                }
+                button::Action::Menu => {
+                    self.voice_drop();
+                    self.menu_open();
+                }
+                button::Action::Back => {
+                    self.voice_drop();
+                    if self.model.mood() == Mood::Working {
+                        self.ops.fire("stop", json!({}));
+                    } else if self.model.going_back().is_some() {
+                        self.earlier();
+                    }
+                }
+                button::Action::Up => {
+                    if self.viewer.is_some() {
+                        self.viewer_close();
+                    } else if let Some(o) = self.menu.as_mut().map(Menu::back) {
+                        self.menu_outcome(o);
+                    } else if self.chats.is_some() {
+                        self.chats_close();
+                    }
+                }
+                button::Action::Deny => {
+                    if self.model.prompt.as_ref().is_some_and(|p| p.kind == "approval") {
+                        self.answer("deny");
+                    }
+                }
+                button::Action::Confirm(_) => self.refresh_prompt(),
+                button::Action::Next => {
+                    if self.viewer.is_some() {
+                        self.viewer_close();
+                    } else if let Some(m) = self.menu.as_mut() {
+                        m.next();
+                        self.refresh_menu();
+                    } else if let Some(c) = self.chats.as_mut() {
+                        // Round the chats and "Back to the chat", once they have come.
+                        if let Some(n) = c.rows.as_ref().map(Vec::len) {
+                            c.at = (c.at + 1) % (n + 1);
+                        }
+                        self.refresh_chats();
+                    }
+                }
+                button::Action::Pick => {
+                    if self.viewer.is_some() {
+                        self.viewer_close();
+                    } else if let Some(o) = self.menu.as_mut().map(Menu::pick) {
+                        self.menu_outcome(o);
+                    } else if self.chats.is_some() {
+                        self.chats_pick();
+                    }
+                }
+                button::Action::Unlock => {
+                    self.voice_drop();
+                    self.set_locked(false);
+                }
+                button::Action::TalkStart => self.voice_hold(),
+                button::Action::TalkEnd => self.voice_release(),
+                button::Action::Focus(_) => self.refresh_prompt(),
+                button::Action::Fill(f) => {
+                    self.prompt_hold = f;
+                    let ui = self.ui();
+                    let mut p = ui.get_prompt();
+                    if p.shown {
+                        p.hold = f as f32;
+                        p.focus = self.button.focus() as i32;
+                        ui.set_prompt(p);
+                    }
+                }
+                button::Action::Answer(i) => {
+                    let id = self.model.prompt.as_ref().and_then(|p| p.answers().get(i).map(|c| c.id.clone()));
+                    if let Some(id) = id {
+                        self.answer(&id);
+                    }
+                }
+            }
+        }
+    }
+
+    // -- effects: the light, the pacer and a held button, at the panel's rate ----------------------
+
+    pub fn ensure_effects(app: &Rc<RefCell<App>>) {
+        app.borrow_mut().kick();
+    }
+
+    /// Starts the effects timer if something needs it.
+    fn kick(&mut self) {
+        if self.effects.running() || !self.effects_needed() {
+            return;
+        }
+        let interval = Duration::from_millis(if self.display.light_motion() { 83 } else { 33 });
+        let weak = self.me.clone();
+        self.effects.start(TimerMode::Repeated, interval, move || {
+            if let Some(app) = weak.upgrade() {
+                let keep = app.borrow_mut().effects_step();
+                if !keep {
+                    app.borrow().effects.stop();
+                }
+            }
+        });
+        self.effects_last = Instant::now();
+    }
+
+    fn effects_needed(&self) -> bool {
+        let target = self.mood_index();
+        let w = [self.mix.idle, self.mix.working, self.mix.waiting, self.mix.away];
+        let fading = w[target] < 1.0 || w.iter().enumerate().any(|(i, v)| i != target && *v > 0.0);
+        fading
+            || self.model.mood() == Mood::Working
+            || !self.pacer.done()
+            || self.button_down
+            || self.button.busy()
+            || self.voice_ui.state == "listening"
+    }
+
+    fn mood_index(&self) -> usize {
+        match self.model.mood() {
+            Mood::Idle => 0,
+            Mood::Working => 1,
+            Mood::Waiting => 2,
+            Mood::Away => 3,
+        }
+    }
+
+    fn effects_step(&mut self) -> bool {
+        let dt = self.effects_last.elapsed().as_secs_f32().min(0.25);
+        self.effects_last = Instant::now();
+        if !self.sleep.drawing() {
+            return self.effects_needed();
+        }
+        let target = self.mood_index();
+        let moved = self.mix.toward(target, dt, 0.9);
+        let breath = if target == 1 { light::breath_at(self.turn_started.elapsed().as_secs_f32()) } else { 1.0 };
+        let breathing = (self.mix.breath - breath).abs() > 0.004;
+        if breathing {
+            self.mix.breath = breath;
+        }
+        if moved || breathing {
+            self.draw_lights(false);
+        }
+        if !self.pacer.done() && self.pacer.step(dt as f64) {
+            self.refresh_messages();
+        }
+        if self.button.busy() {
+            let now = self.now();
+            if let Some(ctx) = self.context() {
+                let actions = self.button.tick(now, ctx);
+                self.button_actions(actions);
+            }
+        }
+        if self.voice.is_some() {
+            self.voice_poll();
+        }
+        if self.voice_ui.state == "listening" {
+            self.refresh_voice();
+        }
+        self.effects_needed()
+    }
+
+    /// For screenshots: whether everything has arrived and settled.
+    pub fn settled(&self) -> bool {
+        self.pending.is_empty() && self.pacer.done() && self.mix.settled()
+    }
+
+    pub fn cache_bytes(&self) -> usize {
+        self.cache.used()
+    }
+
+    // -- keys -------------------------------------------------------------------------------------
+
+    fn key_screen(&self) -> keys::Screen {
+        let prompt = self.model.prompt.as_ref();
+        let free_text = prompt.is_some_and(|p| p.free_text && p.choices.is_empty());
+        keys::Screen {
+            asleep: self.sleep.screen != Screen::On,
+            locked: self.locked,
+            prompt: prompt.filter(|_| !free_text).map(|p| key_of(&p.id)),
+            free_text,
+            armed: self.armed(),
+            chats: self.chats.as_ref().map(|c| c.rows.as_ref().map_or(0, Vec::len)),
+            voice: self.voice_busy(),
+            draft_empty: self.ui().get_draft().is_empty(),
+            can_type: self.model.connected && self.model.state == "ready",
+            working: self.model.turn.is_some(),
+            fresh: self.model.going_back().is_some(),
+            menu: self.menu.is_some(),
+            editing: self.menu.as_ref().and_then(|m| m.page.as_ref()).is_some_and(|p| p.editing),
+            viewer: self.viewer.is_some(),
+        }
+    }
+
+    /// A key from the window (a keyboard through evdev on the desk). True if it was taken.
+    pub fn key(&mut self, text: &str, mods: Mods, repeat: bool, down: bool) -> bool {
+        let key = Key::from_text(text);
+        let screen = self.key_screen();
+        let (acts, taken) =
+            if down { self.keys.press(key, mods, repeat, &screen) } else { self.keys.release(key, &screen) };
+        if down && key != Key::Modifier {
+            self.activity();
+        }
+        for act in acts {
+            self.act(act);
+        }
+        self.kick();
+        taken
+    }
+
+    pub(crate) fn act(&mut self, act: Act) {
+        match act {
+            Act::Pass => {}
+            Act::Wake => {
+                self.input();
+            }
+            Act::Unlock => {
+                self.input();
+                self.set_locked(false);
+            }
+            Act::Stop => {
+                self.ops.fire("stop", json!({}));
+            }
+            Act::Clear => self.ui().set_draft("".into()),
+            Act::Focus(delta) => self.move_focus(delta),
+            Act::FocusTo(i) => self.focus_to(i),
+            Act::Answer(id) => {
+                let p = self.model.prompt.as_ref().filter(|p| key_of(&p.id) == id);
+                if let Some(choice) = p.and_then(|p| p.answers().get(self.button.focus()).map(|c| c.id.clone())) {
+                    self.answer(&choice);
+                }
+            }
+            Act::Deny(id) => {
+                if self.model.prompt.as_ref().is_some_and(|p| key_of(&p.id) == id && p.kind == "approval") {
+                    self.answer("deny");
+                }
+            }
+            Act::ButtonDown => self.button(true, false),
+            Act::ButtonUp => self.button(false, false),
+            Act::SpaceDown => self.button(true, true),
+            Act::SpaceUp => self.button(false, true),
+            Act::Chats => self.chats_open(),
+            Act::ChatsMove(d) => {
+                if let Some(c) = self.chats.as_mut() {
+                    // The chats, then "Back to the chat".
+                    if let Some(n) = c.rows.as_ref().map(Vec::len) {
+                        c.at = (c.at as i32 + d).clamp(0, n as i32) as usize;
+                    }
+                }
+                self.refresh_chats();
+            }
+            Act::ChatsPick => self.chats_pick(),
+            Act::ChatsClose => self.chats_close(),
+            Act::NewChat => {
+                self.op("chat.new", json!({"main": true}), Pending::Say);
+            }
+            Act::Longer => match self.model.newest_reply().map(|m| m.id.clone()) {
+                Some(id) => {
+                    self.op("expand", json!({"message_id": id}), Pending::Say);
+                }
+                None => self.say("There is no answer here to make longer yet.", false, 6.0),
+            },
+            Act::Earlier => self.earlier(),
+            Act::Scroll(pages) => self.ui().invoke_scroll(pages),
+            Act::CancelVoice => self.voice_cancel(),
+            Act::Menu => self.menu_open(),
+            Act::MenuClose => self.menu_close(),
+            Act::MenuMove(d) => {
+                if let Some(m) = self.menu.as_mut() {
+                    m.step(d);
+                    self.refresh_menu();
+                }
+            }
+            Act::MenuPick => {
+                if let Some(o) = self.menu.as_mut().map(Menu::pick) {
+                    self.menu_outcome(o);
+                }
+            }
+            Act::MenuBack => {
+                if let Some(o) = self.menu.as_mut().map(Menu::back) {
+                    self.menu_outcome(o);
+                }
+            }
+            Act::ViewerClose => self.viewer_close(),
+            Act::ViewerStep(d) => self.viewer_step(d),
+        }
+    }
+
+    fn move_focus(&mut self, delta: i32) {
+        if let Some(ctx @ Context::Prompt { answers, .. }) = self.context() {
+            if answers > 0 {
+                let next = (self.button.focus() as i32 + delta).rem_euclid(answers as i32) as usize;
+                self.button.set_focus(ctx, next);
+                self.refresh_prompt();
+            }
+        }
+    }
+
+    fn focus_to(&mut self, i: usize) {
+        if let Some(ctx @ Context::Prompt { answers, .. }) = self.context() {
+            if answers > 0 {
+                self.button.set_focus(ctx, i.min(answers - 1));
+                self.refresh_prompt();
+            }
+        }
+    }
+
+    /// What can talk to the screen, as the evdev reader finds it.
+    pub fn set_controls(&mut self, controls: Controls) {
+        if self.controls != controls {
+            self.controls = controls;
+            self.ui().set_keyboard(controls.keyboard);
+            self.refresh_hints();
+        }
+    }
+
+    // -- operations and their results ------------------------------------------------------------
+
+    fn op(&mut self, op: &str, fields: Value, pending: Pending) -> String {
+        let req = self.ops.fire(op, fields);
+        self.waiting.insert(req.clone(), pending);
+        req
+    }
+
+    fn result(&mut self, v: &Value) {
+        let req = v.get("req").and_then(Value::as_str).unwrap_or("");
+        let ok = v.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let error = v.get("error").and_then(Value::as_str).unwrap_or("").to_string();
+        match self.waiting.remove(req) {
+            Some(Pending::VoiceStart) => {
+                self.voice_start = None;
+                let id = v.get("id").and_then(Value::as_str).filter(|_| ok);
+                match (self.voice.as_ref(), id) {
+                    (Some(r), Some(id)) => {
+                        self.voice_ui.id = id.to_string();
+                        r.set_id(id);
+                        if let Some(ms) = r.first_audio() {
+                            link::log::info(&format!("voice: microphone open {} ms after the press", ms.as_millis()));
+                        }
+                    }
+                    (None, Some(id)) => {
+                        // Cancelled before the service answered.
+                        self.ops.fire("voice.cancel", json!({ "id": id }));
+                    }
+                    (_, None) => {
+                        if let Some(r) = self.voice.take() {
+                            r.cancel();
+                        }
+                        self.button.cancel();
+                        let why = if error.is_empty() { "Voice messages are not working right now." } else { &error };
+                        self.voice_error(why);
+                    }
+                }
+            }
+            Some(Pending::Chats) => {
+                let Some(c) = self.chats.as_mut() else { return }; // closed while it loaded
+                if !ok {
+                    self.chats_close();
+                    self.say(if error.is_empty() { "The chats could not be listed." } else { &error }, true, 8.0);
+                    return;
+                }
+                let rows: Vec<Value> = v
+                    .get("sessions")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter(|r| r.get("id").and_then(Value::as_str).is_some()).cloned().collect())
+                    .unwrap_or_default();
+                let open = &self.model.view.session_id;
+                c.at = rows.iter().position(|r| r.get("id").and_then(Value::as_str) == Some(open)).unwrap_or(0);
+                c.rows = Some(rows);
+                self.refresh_chats();
+            }
+            Some(Pending::Describe) => {
+                let Some(m) = self.menu.as_mut() else { return }; // closed while it was asked
+                if ok {
+                    m.describe(v);
+                    self.refresh_menu();
+                } else if !m.described {
+                    self.say(if error.is_empty() { "The settings could not be read." } else { &error }, true, 8.0);
+                }
+            }
+            Some(Pending::Setting(key, typed)) if !ok => {
+                link::log::info(&format!("settings: {key} refused: {error}"));
+                let shown = self.menu.as_mut().is_some_and(|m| m.refused(&key, &error, typed.is_some()));
+                if shown {
+                    self.refresh_menu();
+                    if let Some(t) = typed {
+                        self.ui().set_edit_text(t.into());
+                    }
+                } else {
+                    self.say(&error, true, 8.0);
+                }
+            }
+            Some(Pending::Setting(..)) => {}
+            Some(Pending::Say) | None => {
+                if !ok && !req.is_empty() && !error.is_empty() {
+                    self.say(&error, true, 8.0);
+                }
+            }
+        }
+    }
+
+    /// A short message in the status line for a while.
+    fn say(&mut self, text: &str, warn: bool, ttl: f64) {
+        if text.is_empty() {
+            return;
+        }
+        self.notice = Some((text.to_string(), warn, Instant::now() + Duration::from_secs_f64(ttl)));
+        self.refresh_header();
+    }
+
+    /// How much of a reply this screen shows at once, so Hermes can fit its short answers to it.
+    fn tell_size(&mut self) {
+        if !self.model.connected {
+            return;
+        }
+        let ui = self.ui();
+        let m = ui.global::<Metrics>();
+        let cols = (self.avail() / (m.get_fs_body() * 0.5)).floor() as i32;
+        let header = if self.display.layout() == "wide" { 0.0 } else { m.get_bar() };
+        let rows = ((self.display.height - header - m.get_hit() - 14.0) / m.get_lh_body()).floor() as i32;
+        let size = (cols.clamp(8, 200), rows.clamp(2, 100));
+        if size != self.told_size {
+            self.told_size = size;
+            self.ops.fire("screen.size", json!({"cols": size.0, "rows": size.1}));
+        }
+    }
+
+    // -- the menu and its settings ------------------------------------------------------------------
+
+    /// What the menu offers to do, above the settings.
+    fn menu_actions(&mut self) -> Vec<(MenuDo, String)> {
+        let mut out = vec![(MenuDo::Back, "Back to the chat".to_string())];
+        if !self.pictures().is_empty() {
+            out.push((MenuDo::Picture, "See the picture".into()));
+        }
+        if self.model.going_back().is_some() {
+            out.push((MenuDo::Earlier, "Back to the earlier chat".into()));
+        }
+        out.push((MenuDo::Chats, "Earlier chats".into()));
+        out.push((MenuDo::NewChat, "New chat".into()));
+        out.push((MenuDo::Lock, "Lock the screen".into()));
+        out
+    }
+
+    /// For the screenshot tour: the menu has its settings, and the focus is on `key`'s row.
+    pub(crate) fn menu_at_setting(&mut self, key: &str) -> bool {
+        let found = self.menu.as_mut().is_some_and(|m| m.described && m.focus_setting(key));
+        if found {
+            self.refresh_menu();
+        }
+        found
+    }
+
+    pub(crate) fn menu_described(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.described)
+    }
+
+    pub(crate) fn menu_page_open(&self) -> bool {
+        self.menu.as_ref().is_some_and(|m| m.page.is_some())
+    }
+
+    /// A picture is shown whole, and has been drawn.
+    pub(crate) fn viewer_shown(&self) -> bool {
+        self.viewer.is_some() && self.ui().get_viewer_loaded()
+    }
+
+    fn menu_open(&mut self) {
+        if self.model.prompt.is_some() {
+            return; // a question or an approval first
+        }
+        if self.chats.is_some() {
+            self.chats_close();
+        }
+        self.viewer_close();
+        let actions = self.menu_actions();
+        self.menu = Some(Menu::new(actions, self.controls.keyboard));
+        self.op("settings.describe", json!({}), Pending::Describe);
+        self.refresh_menu();
+    }
+
+    fn menu_close(&mut self) {
+        if self.menu.take().is_some() {
+            self.refresh_menu();
+        }
+    }
+
+    /// What a choice in the menu asked for.
+    fn menu_outcome(&mut self, o: MenuOutcome) {
+        match o {
+            MenuOutcome::Nothing => {}
+            MenuOutcome::Close => self.menu_close(),
+            MenuOutcome::Do(d) => {
+                self.menu_close();
+                match d {
+                    MenuDo::Back => {}
+                    MenuDo::Picture => self.viewer_open(None),
+                    MenuDo::Earlier => self.earlier(),
+                    MenuDo::Chats => self.chats_open(),
+                    MenuDo::NewChat => {
+                        self.op("chat.new", json!({"main": true}), Pending::Say);
+                    }
+                    MenuDo::Lock => self.set_locked(true),
+                }
+            }
+            MenuOutcome::Set(key, value) => {
+                link::log::info(&format!("settings: {key} changed on the screen"));
+                let typed = self.menu_typed.take();
+                self.op("settings.set", json!({ "changes": { key.clone(): value } }), Pending::Setting(key, typed));
+            }
+            MenuOutcome::Reset(key) => {
+                link::log::info(&format!("settings: {key} back to its default"));
+                // Refused (it would leave the button stuck): its page again, saying why.
+                self.op("settings.reset", json!({ "keys": [key.clone()] }), Pending::Setting(key, None));
+            }
+            MenuOutcome::ResetAll => {
+                link::log::info("settings: every one back to its default");
+                self.op("settings.reset", json!({ "all": true }), Pending::Say);
+                self.say("Every setting is back as the desk came.", false, 6.0);
+            }
+            MenuOutcome::Type(text) => self.ui().set_edit_text(text.into()),
+        }
+        self.refresh_menu();
+    }
+
+    fn refresh_menu(&mut self) {
+        let ui = self.ui();
+        let Some(m) = &self.menu else {
+            ui.set_menu_open(false);
+            ui.set_menu_editing(false);
+            ui.set_menu_rows(ModelRc::default());
+            ui.set_detail_options(ModelRc::default());
+            return;
+        };
+        let rows: Vec<MenuRow> = m
+            .rows
+            .iter()
+            .map(|r| match r {
+                MenuItem::Head(h) => MenuRow { kind: "head".into(), label: h.clone().into(), ..Default::default() },
+                MenuItem::Do(_, label) => {
+                    MenuRow { kind: "act".into(), label: label.clone().into(), ..Default::default() }
+                }
+                MenuItem::Setting(s) => {
+                    let (label, value, changed, fixed) = crate::menu::row_parts(s);
+                    MenuRow { kind: "setting".into(), label: label.into(), value: value.into(), changed, fixed }
+                }
+                MenuItem::RestoreAll => {
+                    MenuRow { kind: "all".into(), label: "Restore all defaults".into(), ..Default::default() }
+                }
+            })
+            .collect();
+        ui.set_menu_rows(ModelRc::new(VecModel::from(rows)));
+        ui.set_menu_at(m.at as i32);
+        ui.set_menu_loading(!m.described);
+        ui.set_menu_detail(m.page.is_some());
+        let (keyboard, button) = (self.controls.keyboard, self.controls.button);
+        let hint = match (&m.page, keyboard) {
+            (Some(p), true) if p.editing => "Enter saves. Esc: back".to_string(),
+            (Some(_), true) => "Esc: back".to_string(),
+            (None, true) => "Esc closes".to_string(),
+            _ if button => self.gestures().list_hint("choose"),
+            _ => String::new(),
+        };
+        ui.set_menu_hint(hint.into());
+        match &m.page {
+            Some(p) => {
+                ui.set_detail_title(p.title.clone().into());
+                ui.set_detail_about(p.about.clone().into());
+                ui.set_detail_note(p.note.clone().into());
+                ui.set_detail_warning(p.warning.clone().into());
+                let options: Vec<MenuOption> = p
+                    .options
+                    .iter()
+                    .map(|(o, label, note)| MenuOption {
+                        kind: match o {
+                            MenuOpt::Back => "back",
+                            MenuOpt::Choice(_) => "choice",
+                            MenuOpt::Default => "default",
+                            MenuOpt::Type => "type",
+                            MenuOpt::Cancel => "cancel",
+                            MenuOpt::ConfirmAll => "danger",
+                        }
+                        .into(),
+                        label: label.clone().into(),
+                        note: note.clone().into(),
+                    })
+                    .collect();
+                ui.set_detail_options(ModelRc::new(VecModel::from(options)));
+                ui.set_detail_at(p.at as i32);
+                ui.set_menu_editing(p.editing);
+            }
+            None => {
+                ui.set_detail_options(ModelRc::default());
+                ui.set_menu_editing(false);
+            }
+        }
+        ui.set_menu_open(true);
+    }
+
+    // -- pictures, whole ----------------------------------------------------------------------------
+
+    /// Every picture in the open chat, oldest first: its address and its description.
+    fn pictures(&mut self) -> Vec<(String, String)> {
+        let messages = self.model.view.messages.clone();
+        let mut out = Vec::new();
+        for m in &messages {
+            for b in self.blocks_for(&m.id, &m.text) {
+                if let Block::Image { url, alt } = b {
+                    out.push((url, alt));
+                }
+            }
+            for media in m.media.iter().filter(|x| x.kind == "image") {
+                out.push((media.url.clone(), media.name.clone()));
+            }
+        }
+        out
+    }
+
+    /// A picture among the last few messages, which Enter shows whole.
+    fn recent_picture(&mut self) -> bool {
+        let messages = self.model.view.messages.clone();
+        messages.iter().rev().take(3).any(|m| {
+            m.media.iter().any(|x| x.kind == "image")
+                || self.blocks_for(&m.id, &m.text).iter().any(|b| matches!(b, Block::Image { .. }))
+        })
+    }
+
+    /// Shows `url` whole (or the newest picture), over everything but the lock screen.
+    pub(crate) fn viewer_open(&mut self, url: Option<String>) {
+        let pictures = self.pictures();
+        if pictures.is_empty() {
+            return;
+        }
+        let at = url.and_then(|u| pictures.iter().rposition(|(p, _)| *p == u)).unwrap_or(pictures.len() - 1);
+        self.menu_close();
+        self.viewer = Some((pictures, at));
+        self.refresh_viewer();
+    }
+
+    fn viewer_close(&mut self) {
+        if self.viewer.take().is_some() {
+            self.refresh_viewer();
+        }
+    }
+
+    fn viewer_step(&mut self, delta: i32) {
+        if let Some((pictures, at)) = self.viewer.as_mut() {
+            *at = (*at as i32 + delta).clamp(0, pictures.len() as i32 - 1) as usize;
+            self.refresh_viewer();
+        }
+    }
+
+    fn refresh_viewer(&mut self) {
+        let ui = self.ui();
+        let Some((pictures, at)) = self.viewer.clone() else {
+            ui.set_viewer_open(false);
+            ui.set_viewer_image(Image::default());
+            return;
+        };
+        let Some((url, alt)) = pictures.get(at).cloned() else { return };
+        let d = self.display;
+        // The whole screen, its shape kept, at most twice its own size.
+        let (w, h) = ((d.width * d.scale) as u32, (d.height * d.scale) as u32);
+        match self.cache.get(&url, w) {
+            Some((image, pw, ph)) => {
+                ui.set_viewer_image(image);
+                ui.set_viewer_width(pw as f32 / d.scale);
+                ui.set_viewer_height(ph as f32 / d.scale);
+                ui.set_viewer_loaded(true);
+            }
+            None => {
+                ui.set_viewer_loaded(false);
+                self.request(&url, w, h, false);
+            }
+        }
+        let count = if pictures.len() > 1 { format!("{} of {}", at + 1, pictures.len()) } else { String::new() };
+        let keys = if self.controls.keyboard {
+            if pictures.len() > 1 {
+                "← → · Esc"
+            } else {
+                "Esc closes"
+            }
+        } else if self.controls.button {
+            "Press to close"
+        } else {
+            ""
+        };
+        let hint = [count.as_str(), keys].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  ");
+        ui.set_viewer_caption(alt.into());
+        ui.set_viewer_hint(hint.into());
+        ui.set_viewer_open(true);
+    }
+
+    // -- chats --------------------------------------------------------------------------------------
+
+    fn chats_open(&mut self) {
+        let profile = self.model.view.profile.clone();
+        self.chats = Some(ChatsList { rows: None, at: 0 });
+        let main = !self.model.setting_bool("conversations", false);
+        self.op("sessions.list", json!({"profile": profile, "main": main, "limit": 20}), Pending::Chats);
+        self.refresh_chats();
+    }
+
+    fn chats_pick(&mut self) {
+        let Some(c) = self.chats.take() else { return };
+        let Some(rows) = c.rows.as_ref() else {
+            self.chats = Some(c); // still loading
+            return;
+        };
+        let Some(row) = rows.get(c.at).cloned() else {
+            self.refresh_chats(); // "Back to the chat"
+            return;
+        };
+        let mut fields = json!({"profile": self.model.view.profile.clone()});
+        if row.get("is_main").and_then(Value::as_bool) != Some(true) {
+            fields["session_id"] = row.get("id").cloned().unwrap_or(Value::Null);
+        }
+        link::log::info("opening an earlier chat from the list");
+        self.op("chat.open", fields, Pending::Say);
+        self.refresh_chats();
+    }
+
+    pub fn chats_close(&mut self) {
+        self.chats = None;
+        self.refresh_chats();
+    }
+
+    fn refresh_chats(&mut self) {
+        let ui = self.ui();
+        ui.set_chats_open(self.chats.is_some());
+        let Some(c) = &self.chats else {
+            ui.set_chats(ModelRc::default());
+            return;
+        };
+        ui.set_chats_loading(c.rows.is_none());
+        let hint = if self.controls.keyboard {
+            "Esc closes".to_string()
+        } else if self.controls.button {
+            self.gestures().list_hint("open")
+        } else {
+            String::new()
+        };
+        ui.set_chats_hint(hint.into());
+        let now = chrono::Utc::now().timestamp() as f64;
+        let rows: Vec<ChatRow> = c
+            .rows
+            .iter()
+            .flatten()
+            .map(|r| {
+                let s = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                let when = r.get("last_active").and_then(Value::as_f64).map(|ts| ago(ts, now)).unwrap_or_default();
+                let preview = [s("preview"), s("title")].into_iter().find(|p| !p.is_empty());
+                ChatRow {
+                    title: if when.is_empty() { "Not used yet".into() } else { capitalise(&when).into() },
+                    preview: preview.unwrap_or_else(|| "Nothing said yet".into()).into(),
+                    current: s("id") == self.model.view.session_id,
+                }
+            })
+            .collect();
+        ui.set_chats(ModelRc::new(VecModel::from(rows)));
+        ui.set_chats_at(c.at as i32);
+    }
+
+    fn earlier(&mut self) {
+        let Some(e) = self.model.going_back() else { return };
+        let fields = json!({"profile": self.model.view.profile.clone(), "session_id": e.session_id.clone()});
+        link::log::info("back to the earlier chat");
+        self.op("chat.open", fields, Pending::Say);
+    }
+
+    /// What the empty chat says, by what can talk to the screen.
+    fn refresh_hints(&mut self) {
+        let ui = self.ui();
+        let talk = self.model.voice_available;
+        let c = self.controls;
+        if let Some(e) = self.model.going_back() {
+            let hint = if c.keyboard {
+                "Type to start it. ← goes back to the earlier chat, and Ctrl+O lists them all.".to_string()
+            } else if c.button {
+                self.gestures().chat_hint(talk, true)
+            } else {
+                "The next message starts it.".to_string()
+            };
+            let when = e.last_active.map(|ts| ago(ts, chrono::Utc::now().timestamp() as f64)).unwrap_or_default();
+            let preview = if e.preview.is_empty() { e.title.clone() } else { e.preview.clone() };
+            ui.set_empty_title("New chat".into());
+            ui.set_empty_text(hint.into());
+            ui.set_earlier_title(if when.is_empty() {
+                "Earlier chat".into()
+            } else {
+                format!("Earlier chat, {when}").into()
+            });
+            ui.set_earlier_text(preview.into());
+            return;
+        }
+        let hint = match (c.keyboard, c.button, talk) {
+            (true, _, true) => "Type, or hold Space to talk.".to_string(),
+            (true, _, false) => "Type a message to Hermes.".to_string(),
+            (false, true, _) => self.gestures().chat_hint(talk, false),
+            _ => "Type, or hold the button to talk.".to_string(),
+        };
+        ui.set_empty_title(self.model.name().into());
+        ui.set_empty_text(hint.into());
+        ui.set_earlier_title("".into());
+        ui.set_earlier_text("".into());
+    }
+
+    // -- voice messages -------------------------------------------------------------------------------
+
+    fn voice_busy(&self) -> bool {
+        self.voice.is_some() || matches!(self.voice_ui.state.as_str(), "listening" | "transcribing")
+    }
+
+    fn mic(&self) -> Option<String> {
+        voice::find(&self.model.setting_str("mic", ""), &self.asound)
+    }
+
+    /// Why a hold cannot be a voice message now, or None.
+    fn cannot_talk(&self) -> Option<String> {
+        if !self.model.connected || self.model.state != "ready" {
+            return Some("Not connected to Hermes right now.".into());
+        }
+        if !self.model.voice_available {
+            return Some(if self.model.voice_error.is_empty() {
+                "Voice messages are not set up.".into()
+            } else {
+                self.model.voice_error.clone()
+            });
+        }
+        if self.model.turn.is_some() {
+            return Some("Hermes is answering. Wait for it, or stop it first.".into());
+        }
+        if self.mic().is_none() {
+            return Some("No microphone found. Is it plugged in?".into());
+        }
+        None
+    }
+
+    fn voice_begin(&mut self) {
+        if self.voice.is_some() || self.cannot_talk().is_some() {
+            return;
+        }
+        let Some(device) = self.mic() else { return };
+        let changed = || {
+            let _ = slint::invoke_from_event_loop(|| crate::with_app(|app| app.borrow_mut().voice_poll()));
+        };
+        match Recording::start(&device, self.ops.sender(), changed) {
+            Ok(r) => self.voice = Some(r),
+            Err(e) => self.voice_error(&e),
+        }
+    }
+
+    fn voice_hold(&mut self) {
+        if let Some(why) = self.cannot_talk() {
+            self.voice_drop();
+            self.voice_error(&why);
+            return;
+        }
+        let Some(r) = &self.voice else { return };
+        r.hold();
+        self.voice_ui = VoiceUi { state: "listening".into(), ..Default::default() };
+        self.voice_start = Some(self.op("voice.start", json!({}), Pending::VoiceStart));
+        self.refresh_voice();
+    }
+
+    fn voice_release(&mut self) {
+        let Some(r) = &self.voice else { return };
+        if r.phase() == Phase::Holding {
+            r.release();
+            self.voice_ui.state = "transcribing".into();
+            self.refresh_voice();
+        }
+    }
+
+    /// A tap: whatever was recorded never leaves the screen. A recording already held to talk
+    /// (or let go and on its way) is left to finish.
+    fn voice_drop(&mut self) {
+        if self.voice.as_ref().is_some_and(|r| !matches!(r.phase(), Phase::Holding | Phase::Released)) {
+            if let Some(r) = self.voice.take() {
+                r.drop_it();
+            }
+        }
+    }
+
+    /// Esc: no voice message after all.
+    fn voice_cancel(&mut self) {
+        match self.voice.take() {
+            Some(r) => r.cancel(),
+            None if !self.voice_ui.id.is_empty() => {
+                self.ops.fire("voice.cancel", json!({"id": self.voice_ui.id.clone()}));
+            }
+            None => {}
+        }
+        self.button.cancel();
+        self.voice_start = None;
+        self.voice_ui = VoiceUi::default();
+        self.refresh_voice();
+    }
+
+    fn voice_error(&mut self, text: &str) {
+        self.voice_ui = VoiceUi {
+            state: "error".into(),
+            error: text.to_string(),
+            until: Some(Instant::now() + Duration::from_secs(8)),
+            ..Default::default()
+        };
+        self.refresh_voice();
+    }
+
+    /// The recording failed or finished.
+    pub fn voice_poll(&mut self) {
+        let Some(r) = &self.voice else { return };
+        if let Some(why) = r.take_failure() {
+            if let Some(r) = self.voice.take() {
+                r.cancel();
+            }
+            self.button.cancel();
+            self.voice_error(&why);
+            return;
+        }
+        if r.finished() && matches!(r.phase(), Phase::Sent | Phase::Dropped | Phase::Cancelled) {
+            self.voice = None;
+        }
+    }
+
+    /// Where the service says a voice message is.
+    fn voice_event(&mut self) {
+        let Some((id, state, error)) = self.model.voice.clone() else { return };
+        let ours = !self.voice_ui.state.is_empty() && (self.voice_ui.id.is_empty() || self.voice_ui.id == id);
+        if !ours {
+            return;
+        }
+        match state.as_str() {
+            "transcribing" => self.voice_ui.state = "transcribing".into(),
+            "transcript" | "cancelled" if self.voice_ui.state != "error" => self.voice_ui = VoiceUi::default(),
+            "error" => self.voice_error(if error.is_empty() { "That didn't work. Try again." } else { &error }),
+            _ => {}
+        }
+        self.refresh_voice();
+    }
+
+    fn refresh_voice(&mut self) {
+        let ui = self.ui();
+        let v = &self.voice_ui;
+        let keyboard = self.controls.keyboard;
+        let (title, hint) = match v.state.as_str() {
+            "listening" => {
+                let secs = self.voice.as_ref().map(|r| r.seconds() as u32).unwrap_or(0);
+                (
+                    format!("Listening {}:{:02}", secs / 60, secs % 60),
+                    if keyboard { "Let go to send. Esc to cancel" } else { "Let go to send" },
+                )
+            }
+            "transcribing" => ("Transcribing".to_string(), if keyboard { "Esc to cancel" } else { "" }),
+            "error" => (v.error.clone(), ""),
+            _ => (String::new(), ""),
+        };
+        let level = if v.state == "listening" { self.voice.as_ref().map(|r| r.level()).unwrap_or(0.0) } else { 0.0 };
+        if ui.get_voice_state().as_str() != v.state {
+            ui.set_voice_state(v.state.clone().into());
+        }
+        if ui.get_voice_title().as_str() != title {
+            ui.set_voice_title(title.into());
+        }
+        ui.set_voice_hint(hint.into());
+        // Small steps only, so the dot redraws a few times a second at most on an SPI panel.
+        if (ui.get_voice_level() - level).abs() > 0.06 {
+            ui.set_voice_level(level);
+        }
+    }
+}
+
+/// How long ago, in words: "5 minutes ago", "4 hours ago", "yesterday", "3 days ago".
+pub fn ago(ts: f64, now: f64) -> String {
+    if ts <= 0.0 {
+        return String::new();
+    }
+    let s = (now - ts).max(0.0);
+    if s < 90.0 {
+        "just now".into()
+    } else if s < 3600.0 {
+        format!("{} minutes ago", (s / 60.0).round())
+    } else if s < 1.5 * 3600.0 {
+        "an hour ago".into()
+    } else if s < 86400.0 {
+        format!("{} hours ago", (s / 3600.0).round())
+    } else {
+        let days = (s / 86400.0).round();
+        if days <= 1.0 {
+            "yesterday".into()
+        } else {
+            format!("{days} days ago")
+        }
+    }
+}
+
+fn capitalise(text: &str) -> String {
+    let mut c = text.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// Changes a model to `new`, touching only rows that differ.
+fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
+    let old = model.row_count();
+    for (i, item) in new.iter().enumerate() {
+        if i < old {
+            if model.row_data(i).as_ref() != Some(item) {
+                model.set_row_data(i, item.clone());
+            }
+        } else {
+            model.push(item.clone());
+        }
+    }
+    for _ in new.len()..old {
+        model.remove(model.row_count() - 1);
+    }
+}
+
+/// About how tall a widget's card is, in logical pixels, to know how many fit.
+fn card_height(w: &WidgetData, mini: bool) -> f32 {
+    let (base, line) = if mini { (40.0, 19.0) } else { (58.0, 25.0) };
+    let big = if w.big.is_empty() {
+        0.0
+    } else if mini {
+        22.0
+    } else {
+        31.0
+    };
+    let lines = w.lines.row_count() as f32 * line;
+    let caption = if w.line.is_empty() { 0.0 } else { line * if w.kind == "text" { 2.0 } else { 1.0 } };
+    let bar = if w.kind == "progress" { 14.0 } else { 0.0 };
+    base - line + big + lines + caption + bar
+}
+
+/// The lock screen's rows, as lock.css lays them out: two widgets a row (a wide one alone), or one
+/// a row on the small panel's landscape. Only the rows that fit; Hermes's order is kept.
+fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32) -> Vec<WidgetRow> {
+    let two = !mini || portrait;
+    let room = match (mini, portrait) {
+        (true, false) => height - 16.0,
+        (false, false) => height - 32.0,
+        (true, true) => height - 26.0 - 118.0 - 12.0,
+        (false, true) => height - 46.0 - 150.0 - 18.0,
+    };
+    let gap = if mini { 6.0 } else { 10.0 };
+    let mut rows: Vec<WidgetRow> = Vec::new();
+    let mut waiting: Option<WidgetData> = None;
+    let push = |rows: &mut Vec<WidgetRow>, a: WidgetData, b: Option<WidgetData>| {
+        let pair = b.is_some();
+        rows.push(WidgetRow { a, b: b.unwrap_or_default(), pair });
+    };
+    for w in widgets {
+        if !two || w.wide {
+            if let Some(a) = waiting.take() {
+                push(&mut rows, a, None);
+            }
+            push(&mut rows, w, None);
+        } else if let Some(a) = waiting.take() {
+            push(&mut rows, a, Some(w));
+        } else {
+            waiting = Some(w);
+        }
+    }
+    if let Some(a) = waiting {
+        push(&mut rows, a, None);
+    }
+    let mut used = 0.0;
+    let mut keep = 0;
+    for r in &rows {
+        let h = card_height(&r.a, mini).max(if r.pair { card_height(&r.b, mini) } else { 0.0 });
+        let next = used + if keep > 0 { gap } else { 0.0 } + h;
+        if next > room {
+            break;
+        }
+        used = next;
+        keep += 1;
+    }
+    rows.truncate(keep.max(1).min(rows.len()));
+    rows
+}
+
+/// One lock-screen widget, drawn by its type (ui/src/components/Widgets.tsx).
+fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
+    let kind = w.get("type").and_then(Value::as_str)?.to_string();
+    let d = w.get("data").cloned().unwrap_or(Value::Null);
+    let title = w.get("title").and_then(Value::as_str).unwrap_or("").to_string();
+    let num = |v: &Value| -> String {
+        match v {
+            Value::Number(n) => n
+                .as_f64()
+                .map(|f| if f.fract() == 0.0 { format!("{}", f as i64) } else { format!("{f:.0}") })
+                .unwrap_or_default(),
+            Value::String(s) => s.clone(),
+            _ => String::new(),
+        }
+    };
+    let mut out = WidgetData {
+        kind: kind.clone().into(),
+        title: title.into(),
+        wide: w.get("size").and_then(Value::as_str) == Some("wide"),
+        ..Default::default()
+    };
+    match kind.as_str() {
+        "clock" => {
+            let zone = w.get("zone").and_then(Value::as_str).unwrap_or("UTC");
+            let (time, note) = clock_in(zone);
+            out.big = time.into();
+            out.line = note.into();
+        }
+        "weather" => {
+            if let Some(t) = d.get("temperature") {
+                out.big = num(t).into();
+                out.unit = format!("°{}", w.get("units").and_then(Value::as_str).unwrap_or("C")).into();
+                let mut line = d.get("summary").and_then(Value::as_str).unwrap_or("").to_string();
+                if let (Some(h), Some(l)) = (d.get("high"), d.get("low")) {
+                    line.push_str(&format!(" · {}° / {}°", num(h), num(l)));
+                }
+                out.line = line.into();
+            } else {
+                out.line = "Fetching the weather".into();
+            }
+        }
+        "stat" => {
+            out.big = d.get("value").map(num).unwrap_or_else(|| "–".into()).into();
+            out.unit = d.get("unit").and_then(Value::as_str).unwrap_or("").into();
+            out.trend = match d.get("trend").and_then(Value::as_str) {
+                Some("up") => "↗",
+                Some("down") => "↘",
+                Some(_) => "→",
+                None => "",
+            }
+            .into();
+            out.line = d.get("caption").and_then(Value::as_str).unwrap_or("").into();
+        }
+        "text" => out.line = d.get("text").and_then(Value::as_str).unwrap_or("").into(),
+        "list" => {
+            let items = d.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+            let lines: Vec<WidgetLine> = items
+                .iter()
+                .take(list_lines)
+                .map(|i| WidgetLine {
+                    text: i.get("text").and_then(Value::as_str).unwrap_or("").into(),
+                    detail: i.get("detail").and_then(Value::as_str).unwrap_or("").into(),
+                })
+                .collect();
+            if lines.is_empty() {
+                out.line = "Nothing here".into();
+            }
+            out.lines = ModelRc::new(VecModel::from(lines));
+        }
+        "progress" => {
+            out.progress = d.get("value").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+            out.big = format!("{}%", (out.progress * 100.0).round()).into();
+            out.line = d.get("caption").and_then(Value::as_str).unwrap_or("").into();
+        }
+        _ => return None,
+    }
+    if w.get("error").is_some_and(|e| !e.is_null()) {
+        out.line = "Could not update".into();
+        out.dim = true;
+    } else if w.get("stale").and_then(Value::as_bool) == Some(true) {
+        out.line = "Out of date".into();
+        out.dim = true;
+    }
+    // Its own colours (style), worked out and checked by the service; coloured() fits them to
+    // the theme.
+    let style = w.get("style");
+    let colour = |k: &str| style.and_then(|s| s.get(k)).and_then(Value::as_str).map(str::to_string);
+    if let Some(c) = hex(&colour("accent")) {
+        out.ink = c;
+        out.has_ink = true;
+    }
+    if let Some(c) = hex(&colour("background")) {
+        out.card = c;
+        out.has_card = true;
+    }
+    Some(out)
+}
+
+impl WidgetData {
+    /// A widget's own colours for the theme, as the web screen has them (ui/src/styles/lock.css):
+    /// its background on the card in the dark theme and a hint of it in the light one; its accent
+    /// on the title, the big number and the bar, deepened in the light theme so it still reads.
+    fn coloured(mut self, dark: bool) -> Self {
+        let black = Color::from_rgb_u8(0, 0, 0);
+        let white = Color::from_rgb_u8(255, 255, 255);
+        if self.has_card {
+            if dark {
+                self.edge = mix(self.card, white, 0.86);
+            } else {
+                let surface = white;
+                let line = Color::from_rgb_u8(0x14, 0x1c, 0x5a);
+                self.edge = mix(self.card, line, 0.3);
+                self.card = mix(self.card, surface, 0.14);
+            }
+        }
+        if self.has_ink && !dark {
+            self.ink = mix(self.ink, black, 0.55);
+        }
+        self
+    }
+}
+
+/// `a` and `b` mixed, `t` of `a`.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    let m = |x: u8, y: u8| (x as f32 * t + y as f32 * (1.0 - t)).round() as u8;
+    Color::from_rgb_u8(m(a.red(), b.red()), m(a.green(), b.green()), m(a.blue(), b.blue()))
+}
+
+/// Roughly how light a colour is, 0 to 1.
+fn luminance(c: Color) -> f32 {
+    (0.2126 * c.red() as f32 + 0.7152 * c.green() as f32 + 0.0722 * c.blue() as f32) / 255.0
+}
+
+/// The `accent` setting (amber, green, blue, white or #rrggbb) as the accent and its fill, for a
+/// look that has none: the small display's colours, brighter on the dark theme.
+fn accent_setting(name: &str, dark: bool) -> Option<(Color, Color)> {
+    let rgb = |r, g, b| Color::from_rgb_u8(r, g, b);
+    let (bright, deep) = match name {
+        "amber" => (rgb(255, 176, 46), rgb(168, 100, 0)),
+        "green" => (rgb(112, 208, 136), rgb(22, 122, 58)),
+        "blue" => (rgb(120, 160, 255), rgb(38, 84, 200)),
+        "white" => (rgb(255, 255, 255), rgb(18, 18, 18)),
+        other => {
+            let c = hex(&Some(other.to_string()))?;
+            (c, c)
+        }
+    };
+    Some(if dark { (bright, bright) } else { (deep, deep) })
+}
+
+/// The time in a zone, and how far it is from here ("+9 h", "Tomorrow, +9 h").
+fn clock_in(zone: &str) -> (String, String) {
+    use chrono::{Offset, TimeZone, Utc};
+    let Ok(tz) = tzfile::Tz::named(zone) else { return ("--:--".into(), String::new()) };
+    let now = Utc::now();
+    let there = (&tz).from_utc_datetime(&now.naive_utc());
+    let here = chrono::Local::now();
+    let diff_min = (there.offset().fix().local_minus_utc() - here.offset().fix().local_minus_utc()) / 60;
+    let day = there.date_naive().cmp(&here.date_naive());
+    let hours = diff_min as f64 / 60.0;
+    let offset = if diff_min == 0 {
+        "Same time".to_string()
+    } else if diff_min % 60 == 0 {
+        format!("{}{} h", if hours > 0.0 { "+" } else { "" }, hours as i64)
+    } else {
+        format!("{}{:.1} h", if hours > 0.0 { "+" } else { "" }, hours)
+    };
+    let note = match day {
+        std::cmp::Ordering::Greater => format!("Tomorrow, {offset}"),
+        std::cmp::Ordering::Less => format!("Yesterday, {offset}"),
+        std::cmp::Ordering::Equal => offset,
+    };
+    (there.format("%H:%M").to_string(), note)
+}
+
+/// The picture thread: fetches and prepares pictures one at a time, off the UI thread.
+pub fn picture_thread(
+    endpoint: impl Fn() -> Option<Endpoint> + Send + 'static,
+    depth16: bool,
+    rx: std::sync::mpsc::Receiver<PictureRequest>,
+    done: impl Fn(String, u32, Result<Picture, String>) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        while let Ok(req) = rx.recv() {
+            let result = match endpoint() {
+                Some(ep) => media::load(&ep, &req.url, req.width, req.height, req.cover, depth16),
+                None => Err("no service".into()),
+            };
+            done(req.url, req.width, result);
+        }
+    });
+}

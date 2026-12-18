@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Small pieces shared by the screens: the avatar, its working ring, icons drawn as paths.
+import { Palette, Metrics, Motion } from "theme.slint";
+
+// Hermes's avatar: the picture the profile has, or its initial on a soft disc.
+export component Avatar inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-image;
+    in property <string> initial: "H";
+    in property <length> size: 26px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    clip: true;
+    background: @linear-gradient(160deg, Palette.surface-3 0%, Palette.surface 100%);
+    if !has-image: Text {
+        width: 100%;
+        height: 100%;
+        text: initial;
+        color: Palette.text;
+        font-size: size * 0.42;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if has-image: Image {
+        width: 100%;
+        height: 100%;
+        source: source;
+        image-fit: cover;
+    }
+}
+
+// The ring around the avatar while Hermes works: a quarter arc that turns. The angle is stepped
+// by a timer at the panel's rate (Motion.tick), so an SPI panel redraws it a few times a second.
+export component Ring inherits Rectangle {
+    in property <length> size: 32px;
+    in property <bool> spinning;
+    in property <color> tint: Palette.accent;
+    in property <color> track: Palette.accent-soft;
+    in property <bool> full;
+    property <angle> turn: 0deg;
+    width: size;
+    height: size;
+    Timer {
+        interval: max(Motion.tick, 33ms);
+        running: root.spinning;
+        triggered => {
+            root.turn = mod(root.turn + 360deg * (max(Motion.tick, 33ms) / 1300ms), 360deg);
+        }
+    }
+    if root.spinning || root.full: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.full ? root.tint : root.track;
+        stroke-width: 1.5px;
+        MoveTo {
+            x: 50;
+            y: 2;
+        }
+        ArcTo {
+            x: 50;
+            y: 98;
+            radius-x: 48;
+            radius-y: 48;
+            sweep: true;
+        }
+        ArcTo {
+            x: 50;
+            y: 2;
+            radius-x: 48;
+            radius-y: 48;
+            sweep: true;
+        }
+    }
+    if root.spinning: Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.tint;
+        stroke-width: 1.5px;
+        MoveTo {
+            x: 50 + 48 * Math.sin(root.turn);
+            y: 50 - 48 * Math.cos(root.turn);
+        }
+        ArcTo {
+            x: 50 + 48 * Math.sin(root.turn + 90deg);
+            y: 50 - 48 * Math.cos(root.turn + 90deg);
+            radius-x: 48;
+            radius-y: 48;
+            sweep: true;
+        }
+    }
+}
+
+// Three lights in a wave, while Hermes thinks and before its first words.
+export component Thinking inherits HorizontalLayout {
+    in property <color> tint: Palette.text-2;
+    in property <length> dot: 6px;
+    property <float> phase: 0;
+    spacing: dot * 0.7;
+    alignment: start;
+    Timer {
+        interval: max(Motion.tick, 50ms);
+        running: true;
+        triggered => {
+            root.phase = mod(root.phase + max(Motion.tick, 50ms) / 1200ms, 1);
+        }
+    }
+    for i in 3: Rectangle {
+        width: root.dot;
+        height: root.dot;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: root.tint;
+        opacity: 0.25 + 0.75 * max(0, 1 - 3 * abs(mod(root.phase - i / 6 + 1, 1) - 0.25));
+    }
+}
+
+// The menu's three dots.
+export component More inherits Rectangle {
+    in property <color> tint: Palette.text-2;
+    width: 18px;
+    height: 18px;
+    for i in 3: Rectangle {
+        x: 2px + i * 6px;
+        y: 7.5px;
+        width: 3px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: root.tint;
+    }
+}
+
+export component StopIcon inherits Rectangle {
+    in property <length> size: 13px;
+    in property <color> tint: Palette.text;
+    width: size;
+    height: size;
+    Rectangle {
+        width: root.size * 0.62;
+        height: root.size * 0.62;
+        border-radius: 2px;
+        background: root.tint;
+    }
+}
+
+export component SendIcon inherits Path {
+    in property <color> color: Palette.on-accent;
+    width: 18px;
+    height: 18px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: "M12 19 L12 5 M6 11 L12 5 L18 11";
+}
+
+export component ShieldIcon inherits Path {
+    in property <color> color: Palette.warning;
+    width: 15px;
+    height: 15px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: "M12 3 L19 6 L19 11 C19 15.5 16 19 12 21 C8 19 5 15.5 5 11 L5 6 Z M12 8 L12 12.5 M12 15.5 L12 16";
+}
+
+export component QuestionIcon inherits Path {
+    in property <color> color: Palette.accent;
+    width: 15px;
+    height: 15px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: "M12 21 A9 9 0 1 1 12 3 A9 9 0 1 1 12 21 M9.5 9.5 C9.5 6.5 14.5 6.5 14.5 9.5 C14.5 11.5 12 11.5 12 14 M12 17 L12 17.5";
+}
+
+export component SpeakerIcon inherits Path {
+    in property <color> color: Palette.text-3;
+    width: 15px;
+    height: 15px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 2px;
+    fill: transparent;
+    commands: "M4 9 L8 9 L13 5 L13 19 L8 15 L4 15 Z M16.5 9 C18 10.5 18 13.5 16.5 15";
+}
+
+export component FileIcon inherits Path {
+    in property <color> color: Palette.accent;
+    width: 18px;
+    height: 18px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: color;
+    stroke-width: 1.8px;
+    fill: transparent;
+    commands: "M6 3 L14 3 L19 8 L19 21 L6 21 Z M14 3 L14 8 L19 8";
+}
+
+// A pill-shaped button. `hold` (0 to 1) fills it from the left while it is being held.
+export component Pill inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> focused;
+    in property <float> hold;
+    in property <length> font-size: 13px;
+    in property <bool> enabled: true;
+    callback clicked();
+    callback down();
+    callback up();
+    out property <bool> pressed: ta.pressed;
+    min-height: 34px;
+    // The focus ring: a press of an arrow or the one button moves it.
+    Rectangle {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: self.height / 2;
+        border-width: root.focused ? 2px : 0px;
+        border-color: root.primary ? Palette.text : Palette.accent;
+    }
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.primary ? (ta.pressed ? Palette.accent : Palette.accent-fill) : (ta.pressed ? Palette.surface-3 : Palette.surface-2);
+        border-width: root.primary ? 0px : 1px;
+        border-color: Palette.line-strong;
+        clip: true;
+        // The fill: in the label's colour over a primary pill, so it shows whatever the accent is.
+        Rectangle {
+            x: 0;
+            width: parent.width * clamp(root.hold, 0, 1);
+            height: 100%;
+            background: root.primary ? Palette.on-accent.with-alpha(0.3) : Palette.danger.with-alpha(0.35);
+            opacity: root.hold > 0 ? 1 : 0;
+        }
+        Text {
+            text: root.label;
+            color: root.primary ? Palette.on-accent : Palette.text;
+            font-size: root.font-size;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.down();
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.up();
+            }
+        }
+    }
+}

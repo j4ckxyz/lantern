@@ -480,6 +480,8 @@ def _after_change(keys: List[str]) -> None:
     say("The desk picks this up within a few seconds.")
     if any(k in config.DISPLAY_ENV for k in keys):
         say("The small display reads display_* as it starts: sudo systemctl restart lantern-display")
+    if "display_backlight" in keys:
+        say("The native screen reads display_backlight as it starts: sudo systemctl restart lantern-screen")
 
 
 def cmd_config(args: argparse.Namespace) -> int:

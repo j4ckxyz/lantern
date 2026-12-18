@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The lock screen: a large clock and the widgets Hermes keeps up to date (ui/src/styles/lock.css).
+// bind.rs arranges the widgets in rows: two to a row on a roomy screen (a wide one alone), one to
+// a row on the small panel's landscape, and only as many rows as fit.
+import { Palette, Metrics } from "theme.slint";
+import { WidgetData, WidgetRow } from "types.slint";
+import { Avatar } from "parts.slint";
+
+component WidgetCard inherits Rectangle {
+    in property <WidgetData> w;
+    property <bool> mini: Metrics.layout == "mini";
+    property <length> meta: mini ? 11px : 12px;
+    background: w.has-card ? w.card : Palette.surface.with-alpha(0.82);
+    border-radius: mini ? 12px : 16px;
+    border-width: 1px;
+    border-color: w.has-card ? w.edge : Palette.line;
+    opacity: w.dim ? 0.7 : 1;
+    VerticalLayout {
+        padding-left: mini ? 9px : 13px;
+        padding-right: mini ? 9px : 13px;
+        padding-top: mini ? 6px : 10px;
+        padding-bottom: mini ? 7px : 11px;
+        spacing: mini ? 1px : 3px;
+        alignment: start;
+        Text {
+            text: root.w.title;
+            color: root.w.has-ink ? root.w.ink : Palette.text-2;
+            font-size: root.meta;
+            font-weight: 600;
+            overflow: elide;
+        }
+        if root.w.big != "": HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: root.w.big;
+                color: root.w.has-ink ? root.w.ink : Palette.text;
+                font-size: mini ? 20px : 28px;
+                font-weight: 600;
+                letter-spacing: -0.02 * self.font-size;
+                vertical-alignment: bottom;
+            }
+            if root.w.unit != "": Text {
+                text: root.w.unit;
+                color: Palette.text-2;
+                font-size: root.meta;
+                font-weight: 500;
+                vertical-alignment: bottom;
+            }
+            if root.w.trend != "": Text {
+                text: root.w.trend;
+                color: root.w.trend == "↘" ? Palette.danger : root.w.trend == "→" ? Palette.text-3 : Palette.success;
+                font-size: mini ? 12px : 15px;
+                vertical-alignment: center;
+            }
+        }
+        if root.w.kind == "progress": VerticalLayout {
+            padding-top: mini ? 5px : 6px;
+            padding-bottom: 3px;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Palette.surface-3;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.w.progress, 0, 1);
+                    border-radius: 3px;
+                    background: root.w.has-ink ? root.w.ink : Palette.accent;
+                }
+            }
+        }
+        // A list: an item and its detail a line, hairlines between.
+        for item[i] in root.w.lines: VerticalLayout {
+            if i > 0: Rectangle {
+                height: 1px;
+                background: Palette.line;
+            }
+            HorizontalLayout {
+                spacing: root.mini ? 6px : 10px;
+                padding-top: root.mini ? 2px : 3px;
+                padding-bottom: root.mini ? 2px : 3px;
+                Text {
+                    text: item.text;
+                    color: Palette.text;
+                    font-size: Metrics.fs-small;
+                    font-weight: 500;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                }
+                Text {
+                    text: item.detail;
+                    color: Palette.text-2;
+                    font-size: root.meta;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        if root.w.line != "": Text {
+            text: root.w.line;
+            color: root.w.kind == "text" ? Palette.text : Palette.text-2;
+            font-size: root.w.kind == "text" ? Metrics.fs-small : root.meta;
+            wrap: word-wrap;
+            max-height: (root.w.kind == "text" ? 4 * 1.4 : 2 * 1.35) * self.font-size;
+            overflow: elide;
+        }
+    }
+}
+
+component Clock inherits VerticalLayout {
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> initial;
+    in property <string> name;
+    in property <bool> centred;
+    property <bool> mini: Metrics.layout == "mini";
+    property <length> clock-size: mini ? 52px : 72px;
+    alignment: center;
+    spacing: mini ? 4px : 6px;
+    Text {
+        text: root.time;
+        color: Palette.text;
+        font-size: root.clock-size;
+        font-weight: 500;
+        letter-spacing: -0.045 * root.clock-size;
+        horizontal-alignment: root.centred ? center : left;
+    }
+    // "Thursday" over "17 December" on the small panel's landscape; one line otherwise.
+    if root.mini && !root.centred: VerticalLayout {
+        Text {
+            text: root.day;
+            color: Palette.text-2;
+            font-size: 13px;
+        }
+        Text {
+            text: root.date;
+            color: Palette.text-2;
+            font-size: 13px;
+        }
+    }
+    if !root.mini || root.centred: Text {
+        text: root.day + " " + root.date;
+        color: Palette.text-2;
+        font-size: root.mini ? 13px : Metrics.fs-body;
+        horizontal-alignment: root.centred ? center : left;
+    }
+    HorizontalLayout {
+        padding-top: 4px;
+        spacing: root.mini ? 6px : 8px;
+        alignment: root.centred ? center : start;
+        Avatar {
+            size: root.mini ? 20px : 26px;
+            source: root.avatar;
+            has-image: root.has-avatar;
+            initial: root.initial;
+        }
+        Text {
+            text: "Touch or type to talk to " + root.name;
+            color: Palette.text-2;
+            font-size: root.mini ? 11px : Metrics.fs-meta;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            max-width: root.mini ? (root.centred ? 180px : 108px) : 186px;
+        }
+    }
+}
+
+component Widgets inherits VerticalLayout {
+    in property <[WidgetRow]> rows;
+    property <bool> mini: Metrics.layout == "mini";
+    spacing: mini ? 6px : 10px;
+    alignment: start;
+    vertical-stretch: 0;
+    for r in root.rows: HorizontalLayout {
+        spacing: root.mini ? 6px : 10px;
+        // Equal columns, whatever each card holds.
+        WidgetCard {
+            w: r.a;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+        }
+        if r.pair: WidgetCard {
+            w: r.b;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+        }
+    }
+}
+
+export component LockView inherits Rectangle {
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    in property <[WidgetRow]> widgets;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> initial;
+    in property <string> name;
+    in property <image> light;
+    property <bool> mini: Metrics.layout == "mini";
+    property <bool> tall: Metrics.portrait;
+
+    // The idle light, behind the clock.
+    Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source: root.light;
+        image-fit: fill;
+    }
+    if !root.tall: HorizontalLayout {
+        padding-left: root.mini ? 16px : 28px;
+        padding-right: root.mini ? 8px : 18px;
+        padding-top: root.mini ? 8px : 18px;
+        padding-bottom: root.mini ? 8px : 14px;
+        spacing: root.mini ? 10px : 18px;
+        Clock {
+            width: root.mini ? 132px : 218px;
+            time: root.time;
+            day: root.day;
+            date: root.date;
+            avatar: root.avatar;
+            has-avatar: root.has-avatar;
+            initial: root.initial;
+            name: root.name;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Widgets {
+                rows: root.widgets;
+            }
+        }
+    }
+    if root.tall: VerticalLayout {
+        padding-left: root.mini ? 10px : 18px;
+        padding-right: root.mini ? 10px : 18px;
+        padding-top: root.mini ? 18px : 28px;
+        padding-bottom: root.mini ? 8px : 18px;
+        spacing: root.mini ? 12px : 18px;
+        Clock {
+            centred: true;
+            alignment: start;
+            time: root.time;
+            day: root.day;
+            date: root.date;
+            avatar: root.avatar;
+            has-avatar: root.has-avatar;
+            initial: root.initial;
+            name: root.name;
+        }
+        Widgets {
+            rows: root.widgets;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+        }
+    }
+}

@@ -4,7 +4,7 @@ PY ?= .venv/bin/python
 PI ?=
 INSTALL_ARGS ?=
 
-.PHONY: setup test lint copy-check ui ui-test bundle dev fake deploy display-shots
+.PHONY: setup test lint copy-check ui ui-test bundle dev fake deploy display-shots screen screen-test screen-shots
 
 setup:            ## a development environment: Python venv and the UI's packages
 	python3 -m venv .venv && $(PY) -m pip install -q -e ".[dev]"
@@ -21,7 +21,8 @@ lint:
 
 copy-check:       ## British English copy has no em dashes, anywhere a person reads
 	@! grep -rn --include='*.ts' --include='*.tsx' --include='*.css' --include='*.html' --include='*.md' --include='*.py' --include='*.sh' \
-		$$(printf '\xe2\x80\x94') ui/src ui/index.html docs src device README.md AGENTS.md PLAN.md \
+		--include='*.rs' --include='*.slint' \
+		$$(printf '\xe2\x80\x94') ui/src ui/index.html docs src device screen/src screen/ui screen/README.md screen/device README.md AGENTS.md PLAN.md \
 		|| (echo "em dash found (above): use a colon, comma or full stop instead" && false)
 
 ui:
@@ -52,6 +53,15 @@ display-shots:    ## the small display's sample screens at 320x240 (and a few li
 		$(PY) -m lantern display --demo $$scene --theme dark --size 240x320 \
 			--png docs/images/small-display/$$scene-portrait.png >/dev/null 2>&1 || exit 1; \
 	done
+
+screen:           ## the native screen (screen/, docs/native-ui.md), a release build
+	cd screen && cargo build --release
+
+screen-test:      ## its formatting, lints and tests
+	cd screen && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+
+screen-shots: screen  ## its screenshot tour at four sizes, into /tmp/lantern-screen-shots (stop make fake and make dev first)
+	bash screen/shots.sh /tmp/lantern-screen-shots
 
 bundle:
 	bash device/build-bundle.sh

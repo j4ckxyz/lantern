@@ -170,7 +170,7 @@ const SESSIONS = {
 
 const SETTINGS = {
   text_size: 'comfortable', theme: 'dark', sounds: false, sound_volume: 0.4, speech_volume: 0.8, read_aloud: false,
-  brightness: 0.8, dim_after_s: 120, off_after_s: 600, quiet_start: '23:00', quiet_end: '07:00', touch_keyboard: 'auto',
+  brightness: 0.8, dim_after_s: 120, off_after_s: 600, quiet_start: '23:00', quiet_end: '07:00', off_during_quiet: false, touch_keyboard: 'auto',
   default_profile: 'default',
   conversations: false,
   accent: 'amber', font: '', mic: '', touch_calibration: null,
@@ -755,6 +755,22 @@ wss.on('connection', (ws, req) => {
         world.settings = { ...world.settings, ...(m.changes || {}) }
         out({ type: 'settings', settings: world.settings })
         return reply(m, { settings: world.settings })
+      case 'settings.reset': {
+        // Back to the defaults: named ones, or every one but the touch calibration.
+        const keys = m.all ? Object.keys(SETTINGS).filter((k) => k !== 'touch_calibration') : m.keys || []
+        for (const k of keys) if (k in SETTINGS) world.settings[k] = SETTINGS[k]
+        out({ type: 'settings', settings: world.settings })
+        return reply(m, { settings: world.settings })
+      }
+      case 'settings.describe': {
+        // A plain description (the service's has labels, choices and sections): every setting shown.
+        const settings = Object.entries(world.settings).map(([key, value]) => ({
+          key, section: 'screen', label: key, about: '', takes: '', kind: 'fixed', value, shown: String(value),
+          default: SETTINGS[key] ?? null, default_shown: String(SETTINGS[key] ?? ''), choices: [], free: false,
+          screen: true, hermes: false,
+        }))
+        return reply(m, { sections: [{ name: 'screen', about: 'How the desk looks' }], settings })
+      }
       case 'screen':
         return reply(m)
       case 'widgets.clear':

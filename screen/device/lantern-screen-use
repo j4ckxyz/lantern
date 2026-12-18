@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Which screen the desk shows: the native one (lantern-screen) or the text display
+# (lantern-display). Run as root.
+#
+#   lantern-screen-use native         the native screen now; the text display again after a reboot
+#   lantern-screen-use native --boot  the native screen now and at every boot
+#   lantern-screen-use text           the text display now and at every boot
+#   lantern-screen-use status         which one is running, and which starts at boot
+set -eu
+
+case "${1:-status}" in
+    native)
+        systemctl reset-failed lantern-screen.service 2>/dev/null || true
+        systemctl start lantern-screen.service
+        if [ "${2:-}" = --boot ]; then
+            systemctl disable lantern-display.service 2>/dev/null || true
+            systemctl enable lantern-screen.service
+        fi
+        ;;
+    text)
+        systemctl disable lantern-screen.service 2>/dev/null || true
+        systemctl stop lantern-screen.service
+        systemctl enable lantern-display.service
+        systemctl start lantern-display.service
+        ;;
+    status) ;;
+    *)
+        echo "usage: lantern-screen-use native [--boot] | text | status" >&2
+        exit 2
+        ;;
+esac
+for unit in lantern-screen lantern-display; do
+    printf '%-16s %-9s at boot: %s\n' "$unit" "$(systemctl is-active "$unit.service" || true)" \
+        "$(systemctl is-enabled "$unit.service" 2>/dev/null || true)"
+done

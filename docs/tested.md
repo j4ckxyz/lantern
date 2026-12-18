@@ -564,7 +564,104 @@ Pi.
 - **Not run against a real Hermes:** whether the model keeps to its budget. The stand-in only reads
   the note. Hermes 0.14.0's source (read, on this machine) has no per-client length setting.
 
+## The native screen prototype, on a development machine (17 December 2026)
+
+`screen/` (docs/native-ui.md), on an x86-64 laptop, against the stand-in Hermes through the real
+service (`lantern run --dev`).
+
+| Check | Result |
+|---|---|
+| `cargo fmt --check`, `clippy -D warnings` (with and without the window), `cargo test` | Clean; 38 tests: the model and turns, approvals offering only Deny and Allow once, Markdown escaping (HTML stays text, links only http, https and mailto), the button's rules, sleep's rules, the light, the dither, the scaler, the picture cache, the backlight's files |
+| The screenshot tour (`screen/shots.sh`), headless | Ran to the end at 320x240 and 240x320 in RGB565 and at 1280x720 and 720x1280 at scale 2, from a fresh home with the stand-in started by the script: a new side chat, tools at work, a reply, an approval, a part-held Allow once that sent nothing, pictures from `/media`, a long reply in Markdown, the lock screen with the stand-in's widgets set over MCP, the light theme |
+| Sleep | The tour put the screen off with an approval open (no backlight, so it drew black and stopped drawing), then held the button 1.5 s: the screen woke, nothing was answered, and the card was back on Deny |
+| Memory and frame times | Peak 20.9 MB at 320x240 and 37.3 MB at 1280x720; the worst frame 6.5 ms and 29.6 ms (laptop; docs/native-ui.md section 5) |
+| The desktop window | Ran under Xvfb at 640x360 against the service and drew the chat |
+| The build for the Pi | `cargo zigbuild` for aarch64 with glibc 2.36: 12.4 MB (12.8 MB with keys and voice), needing only `libc` and `libm`. Not run on a Pi or under QEMU |
+| Looked at by eye | Every tour screen at all four sizes, dark and light |
+
+## The native screen with keys and voice, on a development machine (17 December 2026, night)
+
+`screen/` again, on the laptop, headless at 320x240 in RGB565, against the stand-in Hermes and a
+stand-in OpenRouter through the real service. Keys were written into `--keys-from` (a named pipe,
+in the kernel's `input_event` format, through the same decoder as a keyboard, gb layout), and a
+stand-in `arecord` played a tone in bursts. Pictures from `--snapshot`, looked at by eye.
+
+| Check | Result |
+|---|---|
+| `make screen-test` | Clean; 66 tests, now with the key rules, the evdev decoder (US and GB, AltGr, held keys, a keyboard's and a button's capabilities from the desk's own K380 and USB microphone), recording and sending voice (with stand-in `arecord` scripts), the settings file reader, finding the framebuffer and the backlight |
+| Typing, Enter | "What is on today?" typed, sent on Enter, the reply drawn, the box empty again |
+| Hold Space to talk | 2.0 s held with nothing typed: "Listening 0:01, Let go to send. Esc to cancel", then "Transcribing", then the transcript as your message and the reply. The microphone opened 17 ms after the press; the stand-in OpenRouter got 2.00 s at -18 dBFS |
+| Esc while recording | The recording cancelled, nothing sent, the message box back |
+| An approval | The card began on Deny; Right moved to Allow once; Left and Enter answered deny, as the key was let go |
+| Esc | Cleared a typed draft; with nothing typed during a reply, stopped it (the service ended the turn as `cancelled`) |
+| Ctrl+N, then Left | A fresh chat with the earlier one as a card; Left went back to it |
+| Ctrl+O | The earlier chats as a sheet; Down and Esc worked; the stand-in has only one main chat, so opening another was not tried |
+| Ctrl+L | After a short answer, the longer one came |
+| Settings | `off_during_quiet` and `display_backlight` in `settings.toml`, checked, documented and tested (`make test`) |
+
+## The native screen's menu, pictures and what Hermes changes, on a development machine (17 December 2026, late night)
+
+`screen/` again, on the laptop, headless at 320x240 and 240x320 in RGB565, against the stand-in
+Hermes through the real service. Keys went in through `--keys-from` as before, and the one button
+through the new `--button-from`; Hermes's side was the desk's own MCP server, called as Hermes
+calls it. Pictures from `--snapshot`, looked at by eye.
+
+| Check | Result |
+|---|---|
+| `make screen-test` | Clean, with and without the window feature; 79 tests, now with the menu (its rows, a setting's page, its default, what only you or only the file can change, restoring all, a refused value), the button in a list, the keys for the menu and a picture, and the sleep Hermes holds off |
+| The menu | Ctrl+, opened it on "Back to the chat"; Down, Page Down, Home and End moved, skipping the section names; Esc went back a step at a time and closed it. With a picture near the end, "See the picture" is the second row |
+| A setting's page | Text size: its choices with the one in use marked "Now". Large chosen: written to `settings.toml` and the text changed at once. "Restore default: Comfortable" put it back, its line commented out again |
+| A value of one's own | Highlight colour, "Type another...": the old value chosen, so typing replaced it; "#3fa7d6" saved and the highlight changed at once. "purple": the service refused it, and the page came back with its reason in red and the text still there to put right; "#c38fff" then saved |
+| Restore all | Asked first, with "Keep them as they are" in focus. Confirmed: `settings.toml` back to its layout number alone, and the theme back to dark at once |
+| Pictures | The stand-in's 320x200 picture drew at 172x108 in the chat at 320x240, its shape kept. Enter with nothing typed showed it whole; Esc closed it |
+| Hermes locking the desk | `lock_screen`: the lock screen at once |
+| Widgets in their colours | `set_widgets` with a stat in its own colours, then `set_theme` with `forest` and a clock accent: the cards changed at once on the lock screen, as the web lock screen draws them |
+| A typeface | Lato's files put in `fonts/Lato/`, then `change_settings` with `font: Lato`: the lock screen in Lato at once, and still locked |
+| Hermes and the lock | `change_settings` with `lock_after_s: 0` refused: "The lock is the owner's" |
+| Only a button | No keyboard: the message box no longer takes the focus. A tap opened the menu, taps moved round, a hold chose. Earlier chats: taps moved round to "Back to the chat", which a hold chose. "See the picture" showed it whole, and a press closed it |
+| The screenshot tour | `screen/shots.sh` at 320x240, 240x320, 1280x720 and 720x1280, now with a picture seen whole, the menu and a setting's page. Looked at; long values are cut before the setting's name |
+| `make test` | 300 Python tests and 31 Vitest pass. A test from #16 (the small display's lock screen) failed between 23:00 and 07:00: it used the real clock, and the default quiet hours switch the screen off instead. It no longer depends on the time |
+| Playwright | 172 run, 170 passed. The landscape QR dialog differed once in both themes (the link's title had not arrived when the picture was taken, with Rust building alongside); both passed twice when run again alone |
+
+Not tried here: tapping the menu, a picture or the header's dots with a mouse or a finger (the
+panel has no touch input in the native screen yet); `install_font` fetching from Google Fonts
+(the family was put in the folder by hand); and reading aloud, which the native screen does not
+do yet.
+
+## The one button's gestures, on a development machine (18 December 2026)
+
+`screen/` and the service, on the laptop, for a one-key pad: a press, two presses and a hold,
+each set in `settings.toml` (`button_press`, `button_double`, `button_hold`). Headless at 320x240
+and 240x320 in RGB565, against the stand-in Hermes through the real service; the button came in
+through `--button-from` (as a pad sending F13 would), Hermes's side through the desk's own MCP
+server. Pictures from `--snapshot`, looked at by eye. No pad was plugged in: none has arrived yet.
+
+| Check | Result |
+|---|---|
+| `make screen-test` | Clean, with and without the window feature; 87 tests. The button's: every setting of the three gestures, from a fresh approval, with a press, two presses and holds of 0.1 to 3 s, never answers Allow once; two presses on Deny deny; Allow once chosen by OK waits for a whole hold, and a short press, a move, the keyboard or five seconds let it go; a press waiting for a second never acts on a card that appeared meanwhile; the waking press does nothing else, whatever the gestures. And a keyboard that has only sent the button's key counts as the button |
+| Pad gestures from Hermes | `change_settings` with a press = back, two presses = ok, a hold = the menu: saved, and the screen said "Hermes changed button press, button double, button hold" |
+| In the chat and the menu | Two presses opened the menu; a hold moved down a row; a press went back to the chat. The hint said "Hold: next. Twice: choose. Tap: back", and the chats list "Twice: open" |
+| An approval | A hold moved to Allow once; two presses turned it into "Hold to allow"; a press then let it go, with nothing answered. Two presses and a whole hold: the ring filled and the stand-in said "You chose once". A hold let go at 0.6 s answered nothing |
+| Stuck gestures | Hermes's `restore_defaults` of the hold alone, and the menu's "Restore default: Talk", were refused ("The button would be stuck, with nothing to move through a list..."); the menu came back to the setting's page with the reason in red. All three restored together: accepted, and back to a tap and a hold |
+| The defaults | A tap moved between Deny and Allow once, and a hold on Deny filled the ring in red. A hold in the chat began a recording |
+| The ring | It did not show on Allow once before (its fill was the pill's own colour), for the button or a finger. It is drawn in the label's colour now, and Deny's in red; seen in the tour at all four sizes |
+| Narrow screens | At 240x320 the menu's and the chats list's hints went under their titles, whole |
+| The screenshot tour | `screen/shots.sh` at all four sizes, now with "Hold to allow" (`approval-confirm`). 320x240: 21 MB, frames 0.8 ms on average, 6.4 ms at worst; 1280x720: 39 MB, 2.1 ms and 29.6 ms |
+| `make test` | 301 Python tests and 31 Vitest pass; on Python 3.11, pyflakes and the settings tests too |
+
+Not tried: a real one-key pad (none has arrived), so not whether it shows up as a keyboard, what
+it sends, or how two presses feel at 0.3 s; recording audio after a hold (the laptop's sound card
+was not there at the time, so the screen said it could not open the microphone, which shows the
+hold reached the recording); and the small display, which keeps its own tap and hold.
+
 ## Not run yet
+
+- **The native screen on the Pi.** Not run yet: the desk went offline before the build reached
+  it, and stayed offline through the menu work. So not on the panel: the framebuffer (`/dev/fb0`
+  there, found by its driver's name), the backlight through `bl_power` and the udev rule, the
+  K380 through evdev and its grab, the USB microphone, `screen/device/install.sh` and
+  `lantern-screen-use`, frame times and memory on a Pi 4, and the menu, pictures and fonts on
+  the panel. Touch and the GPIO button are not written yet.
 
 - **Hermes looking at the screen with a real Hermes.** Not run: a live Hermes calling
   `look_at_screen`, what its newer MCP client does with the picture, and its vision model reading

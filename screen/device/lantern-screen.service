@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[Unit]
+Description=Lantern: the native screen (a prototype; screen/README.md)
+After=lantern.service
+Wants=lantern.service
+# One screen at a time. Starting this stops the text display (and the touch screen's kiosk).
+Conflicts=lantern-display.service lantern-kiosk.service
+# If it keeps failing, give up and bring the text display back.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+OnFailure=lantern-display.service
+
+[Service]
+Type=simple
+# The screen's account, as for the text display: it can draw, read keys, record from the
+# microphone while a key is held, and read this boot's screen address, but not the sign-in or the
+# OpenRouter key.
+User=kiosk
+Group=kiosk
+SupplementaryGroups=video input audio lantern
+Environment=LANTERN_URL_FILE=/run/lantern/start-url
+Environment="LANTERN_SCREEN_ARGS=--fb auto"
+# Its arguments, which its owner may change without root (screen/device/README.md).
+EnvironmentFile=-/opt/lantern-screen/args
+# When the panel is the text console's own framebuffer, keep the console from drawing over it.
+ExecStartPre=+-/opt/lantern/current/device/console.sh release
+ExecStart=/opt/lantern-screen/lantern-screen $LANTERN_SCREEN_ARGS
+ExecStopPost=+-/opt/lantern/current/device/console.sh restore
+# The backlight on again, whatever state the screen left it in.
+ExecStopPost=+-/bin/sh -c 'for f in /sys/class/backlight/*/bl_power; do echo 0 >"$f"; done'
+# It exits by itself when a new build is copied in (--restart-on-update): start that one.
+Restart=always
+RestartSec=2
+
+# It needs the framebuffer, keys, the microphone and 127.0.0.1, nothing else. Unlike the text
+# display's unit, not ProtectKernelTunables: that makes /sys read-only, and sleep switches the
+# backlight in /sys/class/backlight (writable by the video group: 99-lantern-backlight.rules).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=char-fb rw
+DeviceAllow=char-input r
+DeviceAllow=char-alsa rw
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target

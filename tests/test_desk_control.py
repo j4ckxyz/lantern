@@ -74,6 +74,19 @@ def test_hermes_changes_what_it_may_and_puts_it_back(run, short_tmp, desk_ctx):
             assert service.settings["theme"] == "light" and service.settings["lock_after_s"] == 120
             assert config.settings_path(service.home).read_text() == text
 
+            # The button's gestures are Hermes's to change, but never so the button is stuck.
+            pad = {"button_press": "back", "button_double": "ok", "button_hold": "menu"}
+            done = _value(await fake.mcp_call("change_settings", {"changes": pad}))
+            assert done["changed"]["button_hold"] == {"from": "talk", "to": "menu"}
+            for call, args in (("change_settings", {"changes": {"button_hold": "none"}}),
+                               ("restore_defaults", {"settings": ["button_hold"]})):
+                refused = await fake.mcp_call(call, args)
+                assert refused["isError"] and "would be stuck" in _text(refused), _text(refused)
+                assert "Nothing was changed" in _text(refused)
+            assert service.settings["button_hold"] == "menu"
+            _value(await fake.mcp_call("restore_defaults", {"settings": list(pad)}))
+            assert service.settings["button_press"] == "next"
+
             # A look by name; then back to the desk's defaults, one setting and then everything.
             _value(await fake.mcp_call("change_settings", {"changes": {"colours": "ember"}}))
             await until(lambda: service.desk.theme.get("from") == "settings", what="the look")

@@ -35,6 +35,17 @@ Bundled with the service, under its own licence
   console-setup, unchanged, used by the small display. The licence is in
   src/lantern/fonts/LICENSE.txt.
 
+The native screen (screen/), a separate program under its own licence
+---------------------------------------------------------------------
+
+* screen/ is GPL-3.0-only (screen/LICENSE), not MIT like the rest of this
+  repository, because it is built with Slint (https://slint.dev), which it
+  uses under the GNU General Public License version 3. Its other Rust crates
+  are listed in screen/Cargo.lock, each under its own licence (MIT, Apache 2.0
+  or similar).
+* Inter and JetBrains Mono NL fonts, SIL Open Font License 1.1, built into the
+  binary. The licences are in screen/fonts/.
+
 Installed on the device from Raspberry Pi OS, each under its own licence
 ------------------------------------------------------------------------
 

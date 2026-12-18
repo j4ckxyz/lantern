@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Every colour, size and duration the screen uses, in one place. Rust sets them from the
+// service's `theme` and `settings` events (bind.rs); nothing else hard-codes a colour.
+// The defaults are the dark theme of ui/src/styles/tokens.css.
+
+export global Palette {
+    in-out property <bool> dark: true;
+    in-out property <color> bg: #000000;
+    in-out property <color> surface: #0f1130;
+    in-out property <color> surface-2: #181b45;
+    in-out property <color> surface-3: #232860;
+    in-out property <color> line: #96a0ff1f;
+    in-out property <color> line-strong: #96a0ff3d;
+    in-out property <color> text: #f2f3fb;
+    in-out property <color> text-2: #aab0d6;
+    in-out property <color> text-3: #858bb6;
+    in-out property <color> accent: #6f93ff;
+    in-out property <color> accent-fill: #2f58d6;
+    in-out property <color> accent-soft: #6f93ff29;
+    in-out property <color> on-accent: #ffffff;
+    in-out property <color> user-bubble: #1c2160;
+    in-out property <color> code-bg: #07081c;
+    in-out property <color> code-head: #0d0f2e;
+    in-out property <color> danger: #ff8a8a;
+    in-out property <color> danger-soft: #ff6e6e1f;
+    in-out property <color> success: #5fd6a4;
+    in-out property <color> warning: #f5bd64;
+}
+
+// The type scale and spacing for the panel's size class and the text size setting.
+export global Metrics {
+    // "mini" (320x240 and other panels up to 480 a side), "wide" (landscape) or "tall" (portrait)
+    in-out property <string> layout: "mini";
+    in-out property <length> fs-body: 16px;
+    in-out property <length> lh-body: 22px;
+    in-out property <length> fs-code: 12px;
+    in-out property <length> fs-meta: 12px;
+    in-out property <length> fs-small: 13px;
+    in-out property <length> fs-name: 14px;
+    in-out property <length> gutter: 12px;
+    in-out property <length> bar: 40px;
+    in-out property <length> hit: 36px;
+    in-out property <length> radius: 14px;
+    in-out property <length> panel: 0px;
+    // Taller than wide (240x320, the Touch Display upright)
+    in-out property <bool> portrait;
+    // The width a message's column may use, from the window's size rather than the layout's
+    in-out property <length> chat-width: 296px;
+    // The window's size, for things sized by the screen rather than by their layout
+    in-out property <length> screen-width: 320px;
+}
+
+// How much may move. Rust lowers it on panels that cannot afford whole-screen motion (SPI),
+// and to nothing when motion is turned off or the screen is dim.
+export global Motion {
+    // Multiplies the duration of small, local motion (a message arriving, a card rising).
+    in-out property <float> local: 1;
+    // Multiplies the duration of whole-screen motion (lock screen to chat). 0 on SPI panels.
+    in-out property <float> screen: 1;
+    // Interval for effects that tick (the hold-to-allow fill).
+    in-out property <duration> tick: 16ms;
+}

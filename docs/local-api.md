@@ -197,7 +197,9 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `link.preview` | `url` | `preview` | `{url, title, description, site, favicon, image}`; the pictures are `/proxy/image` paths or null |
 | `speak` | `message_id` | `id` | Read a message aloud; `speech.*` events follow |
 | `speak.stop` | | | Stop speaking |
-| `settings.set` | `changes` | `settings` | Change settings (keys below) |
+| `settings.set` | `changes` | `settings` | Change settings (keys below), and `colours`, the look. Values that will not do are dropped and the rest kept; when none will do, it is refused with what each takes, in a sentence a screen can show |
+| `settings.describe` | | `sections`, `settings` | Every setting in `settings.toml`, with what it takes and its choices, for a settings screen ([below](#a-settings-screen)) |
+| `settings.reset` | `keys`, or `all: true` | `settings` | Settings back to their defaults: their lines in `settings.toml` are commented out again, so the shipped values apply. `all` is every setting a screen may change except `touch_calibration`, and it also takes Hermes's colours away |
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. The small display says `lock` while it rests or is off |
 | `widgets.clear` | | Remove every lock-screen widget |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
@@ -218,6 +220,35 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display says so when it connects |
 | `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
 
+### A settings screen
+
+`settings.describe` answers with every setting the file holds, in the file's order and sections,
+so that a screen can show them all and change those it may:
+
+```json
+{"sections": [{"name": "screen", "about": "How the desk looks"}],
+ "settings": [{"key": "text_size", "section": "screen", "label": "Text size", "about": "How big the text is",
+               "takes": "\"compact\", \"comfortable\" or \"large\"", "kind": "choice",
+               "value": "comfortable", "shown": "Comfortable", "default": "comfortable", "default_shown": "Comfortable",
+               "choices": [{"value": "compact", "label": "Compact"}, {"value": "comfortable", "label": "Comfortable"},
+                           {"value": "large", "label": "Large"}],
+               "free": false, "screen": true, "hermes": true}]}
+```
+
+- `kind` is `choice` (one of `choices`), `bool`, `number` or `time` (`choices` are steps to pick
+  from, and the value now is among them), `text` (`choices` are suggestions; with `free`, anything
+  `takes` describes may be typed instead), or `fixed` (shown, not changed from a screen).
+- `shown` and `default_shown` are the value now and the default as a person reads them ("2 min",
+  "Never", "Lantern's own").
+- `screen` is false for the settings only `settings.toml` changes (speech to text, the panel,
+  `hermes_screenshots`) and for `touch_calibration`, which calibrating sets; a screen shows them as
+  `fixed` and says where they are changed. `colours` is one a screen may change, with
+  `settings.set`, though it is not in `hello.settings`.
+- `hermes` says whether Hermes may change it too ([configuration.md](configuration.md#what-hermes-may-change)).
+
+A screen asks when its settings open; `settings` and `theme` events keep the values current
+after that, and it may ask again.
+
 ### Settings
 
 Kept in `settings.toml` ([configuration.md](configuration.md)), so they survive restarts and updates.
@@ -237,6 +268,7 @@ screen can change.
 | `brightness` | 0.05 to 1 | `0.8` |
 | `dim_after_s`, `off_after_s` | seconds; 0 never | `120`, `600` |
 | `quiet_start`, `quiet_end` | `"HH:MM"` | `"23:00"`, `"07:00"` |
+| `off_during_quiet` | bool: the screen stays off for the whole of quiet hours, even with a prompt waiting; nothing from Hermes lights it, and a touch, key or press lights it for 30 s. The native screen reads it | `false` |
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
 | `new_chat_after_s` | seconds of quiet before the desk shows a fresh chat, from 0 (never) to 604800 (a week) ([above](#a-new-chat-after-a-quiet-spell)) | `14400` |
@@ -250,7 +282,10 @@ screen can change.
 | `mic` | an ALSA capture device such as `plughw:CARD=Device,DEV=0`, or `""` for the first USB microphone | `""` |
 | `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
 | `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
-| `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies) | `hold` |
+| `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies). The small display's; the native screen always asks for a hold | `hold` |
+| `button_press` | what a press of the one button does on the native screen: `next`, `ok`, `back`, `menu` or `none` (docs/configuration.md, "The one button's gestures") | `next` |
+| `button_double` | what two quick presses do: `none` (a press acts at once), `ok`, `next`, `back` or `menu` | `none` |
+| `button_hold` | what a long hold does: `talk` (push to talk), `ok`, `next`, `back`, `menu` or `none`. One of the three must be `next` or `menu`, and one `ok` (or this `talk`); `settings.set` and `settings.reset` refuse a change that breaks that. Allow once always takes a whole hold, whatever these are | `talk` |
 | `display_font` | the small display's lettering: a folder of PSF fonts in `/etc/lantern/fonts/`, or `""` for Terminus. The display follows it as it changes | `""` |
 
 ## Voice messages
