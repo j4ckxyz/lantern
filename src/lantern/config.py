@@ -87,7 +87,7 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # approval ("tap": a tap allows once and a hold denies; "hold": a tap moves between the two and
     # a hold answers with the one shown).
     "button": "",
-    "button_approval": "tap",
+    "button_approval": "hold",
 }
 
 def home() -> Path:
@@ -256,8 +256,9 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "stt_language": ("voice", "The language you speak. Empty: detected, which is a little slower"),
     "button": ("keys", "The key that is the one button, everywhere: a key that never types. Empty: the "
                        "usual ones (the button on the header, a mouse's left button, a small pad's keys)"),
-    "button_approval": ("keys", "What the button does on an approval. tap: a tap allows once and a hold denies. "
-                                "hold: a press moves between Deny and Allow once, and a hold answers"),
+    "button_approval": ("keys", "What the button does on an approval. hold: a press moves between Deny and "
+                                "Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a "
+                                "hold denies"),
     "touch_calibration": ("display", "Six numbers lining the touch panel up with the picture, from lantern "
                                      "display --calibrate. [] or not set: not calibrated"),
     "display_fb": ("display", "Which framebuffer is the panel: a driver's name such as fb_ili9341, or a "

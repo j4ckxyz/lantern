@@ -1437,7 +1437,7 @@ def tap_allows(model: Model) -> bool:
     """Whether the one button answers an approval with a tap for Allow once and a hold for Deny
     (the ``button_approval`` setting's ``tap``): the button alone, with no touch, or a key the
     ``button`` setting names. Otherwise a press of it moves between the two."""
-    if model.settings.get("button_approval", "tap") != "tap":
+    if model.settings.get("button_approval", "hold") != "tap":
         return False
     return model.controls == "button" or button_code(model.settings.get("button")) is not None
 

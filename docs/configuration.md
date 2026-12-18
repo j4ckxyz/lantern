@@ -347,7 +347,7 @@ The small display without touch: a button or a keyboard.
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
 | `button` | a key that never types: "f13" to "f24", "f1" to "f12", "pause", "scrolllock", "insert", "menu", "home", "end", "printscreen", "compose", "playpause", "mute", "ok", "select", "voice", a key's number, or "" | `""` | The key that is the one button, everywhere: a key that never types. Empty: the usual ones (the button on the header, a mouse's left button, a small pad's keys) |
-| `button_approval` | "tap" or "hold" | `"tap"` | What the button does on an approval. tap: a tap allows once and a hold denies. hold: a press moves between Deny and Allow once, and a hold answers |
+| `button_approval` | "tap" or "hold" | `"hold"` | What the button does on an approval. hold: a press moves between Deny and Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a hold denies |
 
 ### `[display]`
 
