@@ -129,9 +129,12 @@ function isTyping(el: Element | null): boolean {
   return !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'checkbox'))
 }
 
-function useKeys(s: AppState) {
+function useKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The state as it is now, not as it was when this effect last ran: effects run a frame after
+      // a render, and Esc pressed as Stop appears would otherwise not know a turn had started.
+      const s = client().store.state
       const top = overlays.top
       const mod = e.ctrlKey || e.metaKey
       if (e.key === 'Escape') {
@@ -207,7 +210,7 @@ function useKeys(s: AppState) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [s.turn, s.link, s.prompt, s.settings.conversations])
+  }, [])
 }
 
 function OverlayView({ o, s }: { o: Overlay; s: AppState }) {
@@ -244,7 +247,7 @@ export function App() {
     const root = document.documentElement
     root.dataset.layout = layout
   }, [layout])
-  useKeys(s)
+  useKeys()
   useEffect(() => {
     if (s.link !== 'signin') setChangingAddress(false)
   }, [s.link])
