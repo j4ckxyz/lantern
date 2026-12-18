@@ -77,9 +77,11 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # The desk offers itself to Hermes as an MCP server, so Hermes can set lock-screen widgets and
     # the desk's colours. Turning it off removes the desk from Hermes's MCP servers.
     "hermes_tools": True,
-    # Messages typed on the desk ask Hermes for short (but complete) answers; the chat itself, which
-    # the phone and computer share, is never changed.
+    # Messages typed or spoken on the desk ask Hermes for short (but complete) answers; the chat
+    # itself, which the phone and computer share, is never changed.
     "short_replies": True,
+    # The word budget that note gives Hermes; 0 works it out from the screen that sent the message.
+    "short_reply_words": 0,
     # The lock screen (clock and widgets) after this long without use; 0 never.
     "lock_after_s": 120,
     # The small display without touch: the key that is the one button ("" for the usual ones: the
@@ -159,6 +161,7 @@ _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": 
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
 WEEK_S = 7 * 24 * 3600
+REPLY_WORDS = (20, 400)  # short_reply_words: the least and most a person may set
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to arecord -D, never a shell
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$")
@@ -238,6 +241,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                "compaction. Off, the desk is one conversation with the default bot"),
     "short_replies": ("chats", "Ask Hermes for short but complete answers to what is sent from the desk. The "
                                "chat itself, shared with the phone and computer, is not changed"),
+    "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen that "
+                                   "sent the message shows at once (about 55 on the 2.8 inch panel)"),
     "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its clock. 0: never"),
     "off_after_s": ("sleep", "Seconds with nothing new before the small display switches off. 0: never"),
     "lock_after_s": ("sleep", "Seconds without use before the touch screen shows its lock screen (the clock "
@@ -313,6 +318,8 @@ def allowed(key: str) -> str:
         return "seconds, from 0 to 86400"
     if key == "new_chat_after_s":
         return f"seconds, from 0 (never) to {WEEK_S} (a week)"
+    if key == "short_reply_words":
+        return f"0 (from the screen), or {REPLY_WORDS[0]} to {REPLY_WORDS[1]}"
     if key in _TIMES:
         return 'a time, "HH:MM"'
     if key == "accent":
@@ -365,6 +372,11 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
         if not _number(value) or (not clamp and not 0 <= value <= WEEK_S):
             raise bad
         return int(min(max(value, 0), WEEK_S))
+    if key == "short_reply_words":
+        low, high = REPLY_WORDS
+        if not _number(value) or (not clamp and value != 0 and not low <= value <= high):
+            raise bad
+        return 0 if value <= 0 else int(min(max(value, low), high))
     if key in _TIMES:
         if not isinstance(value, str) or not _TIME_RE.match(value):
             raise bad
@@ -427,7 +439,7 @@ def parse_setting(key: str, text: str) -> Any:
         if key in _BOOLS:
             value = (True if lowered in ("true", "on", "yes", "1") else False if lowered in ("false", "off", "no", "0")
                      else text)
-        elif key in _UNIT or key in _SECONDS or key in ("display_rotate", "new_chat_after_s"):
+        elif key in _UNIT or key in _SECONDS or key in ("display_rotate", "new_chat_after_s", "short_reply_words"):
             with contextlib.suppress(ValueError):
                 value = float(text)
                 if value.is_integer():

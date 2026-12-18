@@ -55,6 +55,7 @@ KEY_OK, KEY_SELECT, KEY_NEXT, KEY_PREVIOUS = 0x160, 0x161, 0x197, 0x19C
 KEY_VOICECOMMAND = 0x246  # what the docs give the button on the header: no console or desktop uses it
 KEY_U = 22
 KEY_O = 24
+KEY_L = 38
 KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_RIGHTSHIFT, KEY_LEFTALT, KEY_CAPSLOCK = 29, 42, 54, 56, 58
 KEY_RIGHTCTRL, KEY_RIGHTALT, KEY_LEFTMETA, KEY_RIGHTMETA = 97, 100, 125, 126
 _SHIFTS = (KEY_LEFTSHIFT, KEY_RIGHTSHIFT)
@@ -256,8 +257,8 @@ class Reader:
 
     A keyboard's keys come out as what they type as well: ``("text", ord(character))`` for a key
     that types (Space included, whose release is ``("select", 0)``), ``("enter", 1)``, ``("esc", 1)``,
-    ``("backspace", 1)`` (and ``2`` as it repeats), ``("clear", 1)`` for Ctrl+U, and ``("chats", 1)``
-    and ``("new", 1)`` for Ctrl+O and Ctrl+N. :class:`Keys` decides whether they type or do what
+    ``("backspace", 1)`` (and ``2`` as it repeats), ``("clear", 1)`` for Ctrl+U, ``("chats", 1)``
+    and ``("new", 1)`` for Ctrl+O and Ctrl+N, and ``("more", 1)`` for Ctrl+L. :class:`Keys` decides whether they type or do what
     their role says."""
 
     def __init__(self, kind: str, layout: str = "us", button: Optional[int] = None):
@@ -304,7 +305,8 @@ class Reader:
         if self._held & set(_CTRLS):  # nothing with Ctrl types; Ctrl+U clears the line, as in a shell
             if value != 1:
                 return []
-            return {KEY_U: [("clear", 1)], KEY_O: [("chats", 1)], KEY_N: [("new", 1)]}.get(code, [])
+            return {KEY_U: [("clear", 1)], KEY_O: [("chats", 1)], KEY_N: [("new", 1)],
+                    KEY_L: [("more", 1)]}.get(code, [])
         ch = self.character(code)
         if ch is None:
             found = ROLES.get(code)
@@ -384,7 +386,7 @@ class Keys:
         out: List[Action] = []
         for name, value in events:
             out += self.tick(now)
-            if name in ("chats", "new"):
+            if name in ("chats", "new", "more"):
                 out += self._chats(name, now, screen)
                 continue
             if name in ("text", "enter", "backspace", "esc", "clear"):
@@ -436,7 +438,8 @@ class Keys:
 
     @staticmethod
     def _chats(name: str, now: float, screen: Screen) -> List[Action]:
-        """Ctrl+O (the list of chats) and Ctrl+N (a new chat), wherever the conversation is shown."""
+        """Ctrl+O (the list of chats), Ctrl+N (a new chat) and Ctrl+L (the longer answer, to the
+        newest reply), wherever the conversation is shown."""
         if now < screen.armed_at or screen.voice:
             return []
         if screen.mode in ("rest", "off"):
@@ -445,6 +448,8 @@ class Keys:
             return []
         if name == "new":
             return [("chats.close",), ("new",)] if screen.chats >= 0 else [("new",)]
+        if name == "more":
+            return [] if screen.chats >= 0 else [("more",)]
         return [("chats.close",)] if screen.chats >= 0 else [("chats",)]
 
     def _down(self, name: str, now: float, screen: Screen) -> List[Action]:

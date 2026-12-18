@@ -507,6 +507,19 @@ Pi.
   `MEDIA:` path, which its `vision_analyze` tool can open; the cache is cleared after 24 hours.
 - The Python suite (280), Vitest (31) and Playwright (171) pass.
 
+## Short answers sized to the screen, on a development machine (17 December 2026, late)
+
+- **Against the stand-in Hermes:** a screen that says `screen.size` 30 by 8 sends the note "Its
+  screen shows 30 characters by 8 lines. Answer in at most 50 words", hidden again when the desk
+  shows the message; `short_reply_words` 30 asks for 30; Longer answer (`expand`) carries no
+  budget; nonsense sizes are refused. A screen that never says its size keeps the old note.
+- **Voice:** a spoken message now carries the note (it did not before), and the small display's
+  hold-Space message asks for its own screen's 30 by 9 (55 words).
+- **Ctrl+L** on the small display asks for the full version of the newest reply, and says so when
+  there is none.
+- **Not run against a real Hermes:** whether the model keeps to its budget. The stand-in only reads
+  the note. Hermes 0.14.0's source (read, on this machine) has no per-client length setting.
+
 ## Not run yet
 
 - **Hermes looking at the screen with a real Hermes.** Not run: a live Hermes calling

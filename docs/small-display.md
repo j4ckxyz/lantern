@@ -65,6 +65,10 @@ the panel's size (`make display-shots` draws them).
   while you talk, "Let go to send" and a track that fills as you slide away to cancel; "Tap to
   cancel" while the words come back; or why voice is off (no microphone, or no OpenRouter key
   yet).
+- **Answers sized for the screen:** what you type or say here asks Hermes to answer in about a
+  screenful and a quarter (55 words on this panel, from its 30 columns and 9 lines), the answer
+  first. **Ctrl+L** asks for the longer version of the newest reply
+  ([configuration.md](configuration.md#short-answers)).
 - **Long replies page themselves:** each page stays up long enough to read (3 seconds and a third
   of a second a word, between 6 and 45 seconds), and the last page stays. Pages end between
   paragraphs or list items where they can, or at least after a sentence, and a heading always
@@ -367,6 +371,7 @@ empty screen says to plug in a keyboard or a button to talk.
 | Back to the earlier chat, on a new one | Tap | ← |
 | Earlier chats | | Ctrl+O, then ↑ ↓ and Enter (Esc closes) |
 | A new chat | | Ctrl+N |
+| The longer answer, to the newest reply | | Ctrl+L |
 | Wake the screen | Any press (it does nothing else) | Any key (it does nothing else) |
 
 A press is anything shorter than 0.4 seconds; a hold records from the moment the key went down,

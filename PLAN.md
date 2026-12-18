@@ -91,6 +91,18 @@ Asked for on 19 November 2026, after the first build:
   the `lantern` source. Hold Send or `Ctrl+Enter` sends with a note that a full answer is fine;
   **Longer answer** on a reply (`expand`) asks for the full version of that answer. Settings can
   turn the short note off (`short_replies`).
+- **Short answers sized to the screen** (17 December 2026). On the 2.8 inch panel "a few short
+  lines" still gave several pages. Hermes 0.14.0 offers a client nothing better: `prompt.submit`
+  takes only the text, `session.create` only `cols`, the gateway's platform is `tui` (no hint),
+  and personalities change Hermes's global config. A Hermes plugin could register a `lantern`
+  platform with a `platform_hint`, but only side chats use that source, and it means installing
+  code into Hermes. So the note stays per message and gets a number: a client says how much of a
+  reply it shows at once (`screen.size`, the small display's columns and lines), and the note
+  asks for at most that many words (a screenful and a quarter), in plain sentences with the
+  answer first, as voice assistants' guidance does (lead with the answer, offer more): 55
+  words on the panel's 30 by 9.
+  `short_reply_words` overrides it. Spoken messages now carry the note too (they did not), and
+  **Ctrl+L** on the small display asks for the longer answer to the newest reply.
 - **A message's menu** (19 November 2026). Hold a message (480 ms) or right-click it: six emoji
   reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
   only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply

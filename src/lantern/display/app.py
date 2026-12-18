@@ -80,6 +80,7 @@ class Display:
         self.url_file = url_file
         self.mic_device = mic_device  # LANTERN_DISPLAY_MIC: overrides the setting
         self.link: Optional[Link] = None
+        self._told_page: Optional[Tuple[int, int]] = None  # the size of a page last told to this link
         self.wake = asyncio.Event()
         self._off = False
         # Touch: the panel's file, its reader, and how raw readings become pixels.
@@ -104,7 +105,7 @@ class Display:
         while True:
             try:
                 async with Link(self.socket_path, self.url_file) as link:
-                    self.link = link
+                    self.link, self._told_page = link, None
                     await link.send("capture.able")  # Hermes may ask to see the screen, if allowed
                     async for msg in link.events():
                         if not self.model.service:
@@ -176,6 +177,7 @@ class Display:
             for _, reader, _ in self._keyboards.values():
                 reader.button = button
         wait = self.painter.paint(self.model, now, wall)
+        self._tell_page()
         off = self.painter.mode == "off"
         if not off and self._off:
             self.output.sleep(False)
@@ -184,6 +186,16 @@ class Display:
             self.output.sleep(True)
         self._off = off
         return wait
+
+    def _tell_page(self) -> None:
+        """Tell the service how much of a reply fits on a page here, so short answers fit it: when
+        connected, and again whenever the text size changes it."""
+        lay, link = self.painter.lay, self.link
+        page = (lay.cols, lay.rows)
+        if link is None or page == self._told_page:
+            return
+        self._told_page = page
+        self._spawn(link.send("screen.size", cols=page[0], rows=page[1]))
 
     def _look_for_mic(self, now: float) -> None:
         if now - self._mic_checked < MIC_CHECK_S:
@@ -429,6 +441,8 @@ class Display:
         elif name == "new":
             log.info("a new chat from the keyboard")
             self._spawn(self._open(new=True))
+        elif name == "more":
+            self._spawn(self._more())
         elif name == "earlier" and model.earlier:
             log.info("back to the earlier chat")
             self._spawn(self._open(session_id=str(model.earlier.get("session_id") or "")))
@@ -465,6 +479,20 @@ class Display:
                                    **({"session_id": session_id} if session_id else {}))
         except (LanternError, asyncio.TimeoutError) as exc:
             self.model.notice = (str(exc) or "That chat could not be opened.", "error", time.monotonic() + 10)
+            self.wake.set()
+
+    async def _more(self) -> None:
+        """Ctrl+L: ask Hermes for the full version of its newest reply (the desk asked for a short one)."""
+        reply = next((m for m in reversed(self.model.messages)
+                      if m.get("role") == "assistant" and m.get("id") and m.get("text")), None)
+        try:
+            if self.link is None:
+                raise LanternError("Not connected to Lantern.")
+            if reply is None:
+                raise LanternError("There is no answer here to make longer yet.")
+            await self.link.request("expand", message_id=str(reply["id"]), timeout=60)
+        except (LanternError, asyncio.TimeoutError) as exc:
+            self.model.notice = (str(exc) or "That did not reach Hermes.", "error", time.monotonic() + 10)
             self.wake.set()
 
     async def _submit(self, text: str, choice: str = "", prompt: str = "") -> None:
