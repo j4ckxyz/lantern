@@ -400,9 +400,16 @@ def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, 
                     "id": "bins", "type": "text", "title": "Reminder", "data": {"text": "Bins out tonight"}}})
                 assert not error
                 await until(lambda: display.model.widgets, what="the widget on the display")
-                display.model.activity_at = time.monotonic() - 200  # two minutes and more without use
-                display.wake.set()
-                await until(lambda: display.painter.mode == "rest", what="the lock screen")
+
+                def unused() -> bool:
+                    # Two minutes and more without use, however late the chat's own events (the
+                    # history, a page turning by itself) arrive on a slow machine.
+                    display.model.activity_at = min(display.model.activity_at, time.monotonic() - 200)
+                    display.painter._turned_at = 0.0
+                    display.wake.set()
+                    return display.painter.mode == "rest"
+
+                await until(unused, what="the lock screen")
                 assert "Bins out tonight" in " ".join(display.painter.shown)  # a small card: two lines
                 await until(lambda: service.desk.screen == "lock", what="the service told")
                 status, _ = await service.desk.call("desk_status", {})
