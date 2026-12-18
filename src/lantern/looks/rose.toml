@@ -1,0 +1,13 @@
+# Pink, with a dark rose light behind the panel.
+#
+# A look that ships with Lantern, replaced by each update. To change it, copy it to
+# /etc/lantern/themes/ (lantern config look rose > /etc/lantern/themes/mine.toml), edit the copy
+# and choose it: lantern config set colours=mine. A file there named rose.toml
+# replaces this one. docs/configuration.md has every key.
+
+accent = "#ff6f9c"
+
+[aura]
+idle = "#4d1630"
+working = "#ff5a8a"
+waiting = "#ffb84d"

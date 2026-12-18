@@ -326,6 +326,141 @@ def _settings_now() -> tuple:
         return path, {}, [str(exc)], False
 
 
+def _looks(chosen: str, name: str, show: bool, as_json: bool) -> int:
+    """lantern config looks: every look and where it comes from. look NAME: its file, to copy."""
+    from . import theme
+
+    if show:
+        name = name or chosen
+        path = theme.look_file(name)
+        if path is None:
+            return fail(f"there is no look called {name}. lantern config looks lists them.")
+        sys.stdout.write(path.read_text(encoding="utf-8"))
+        return 0
+    rows = [{"name": n, "from": theme.look_source(n), "chosen": n == chosen,
+             "file": str(theme.look_file(n) or ""), "problem": theme.load_look(n)[1]} for n in theme.look_names()]
+    if as_json:
+        say(json.dumps(rows, indent=2))
+        return 0
+    for r in rows:
+        say(f" {'*' if r['chosen'] else ' '} {r['name']:<16} {r['from']}" + ("  (can't be used: lantern config check)"
+                                                                              if r["problem"] else ""))
+    say(f"\nYours go in {config.themes_dir()}. Start from one: lantern config look ocean > mine.toml")
+    return 0
+
+
+# What `lantern config export` packs and `import` takes: your files, never a secret (those live in
+# the desk's own folder, /var/lib/lantern, and are never part of this).
+_PACK_MAX_FILE = 8 * 1024 * 1024
+_PACK_MAX_TOTAL = 32 * 1024 * 1024
+_PACK_MAX_FILES = 200
+_FONT_SUFFIXES = (".ttf", ".otf", ".ttc", ".psf", ".psf.gz")
+
+
+def _pack_name_ok(name: str) -> bool:
+    """A path inside the pack that import may write: settings.toml, themes/NAME.toml, or a font
+    file in fonts/ (or one folder below it)."""
+    parts = name.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
+        return False
+    if parts == [config.SETTINGS_FILE]:
+        return True
+    if len(parts) == 2 and parts[0] == config.THEMES_DIR:
+        return parts[1].endswith(".toml") and bool(config.LOOK_RE.match(parts[1][:-5]))
+    if parts[0] == config.FONTS_DIR and len(parts) in (2, 3):
+        return parts[-1].lower().endswith(_FONT_SUFFIXES) and all(config.FONT_DIR_RE.match(p) for p in parts[1:])
+    return False
+
+
+def _export(target: str) -> int:
+    """settings.toml, your looks and your fonts, as one .tar.gz: your desk's dotfiles."""
+    import io
+    import tarfile
+
+    root = config.config_dir()
+    names = [config.SETTINGS_FILE] if (root / config.SETTINGS_FILE).is_file() else []
+    for folder in (config.THEMES_DIR, config.FONTS_DIR):
+        base = root / folder
+        if base.is_dir():
+            names += sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file() and not p.is_symlink())
+    names = [n for n in names if _pack_name_ok(n)]
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name in names:
+            data = (root / name).read_bytes()
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(data), 0o644, int((root / name).stat().st_mtime)
+            tar.addfile(info, io.BytesIO(data))
+    if target == "-":
+        if sys.stdout.isatty():
+            return fail("that would print the archive here. Send it to a file: lantern config export > desk.tar.gz")
+        sys.stdout.buffer.write(buffer.getvalue())
+    else:
+        Path(target).write_bytes(buffer.getvalue())
+        say(f"{target}: {len(names)} files from {root}")
+    return 0
+
+
+def _import(source: str) -> int:
+    """A pack from lantern config export (another desk's, or yours from git): checked whole first,
+    then written; nothing is written if any of it is wrong."""
+    import io
+    import tarfile
+    import tomllib
+
+    from . import theme
+
+    data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+    files: Dict[str, bytes] = {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
+            for member in tar.getmembers():
+                if member.isdir():
+                    continue
+                if not member.isfile() or not _pack_name_ok(member.name):
+                    return fail(f"{member.name} is not something a desk's pack holds (settings.toml, themes/NAME.toml, "
+                                "fonts/...), so nothing was imported.")
+                if member.size > _PACK_MAX_FILE or len(files) >= _PACK_MAX_FILES:
+                    return fail(f"{member.name} is too big, or there are too many files; nothing was imported.")
+                files[member.name] = tar.extractfile(member).read()  # type: ignore[union-attr]
+                if sum(len(v) for v in files.values()) > _PACK_MAX_TOTAL:
+                    return fail("the pack is too big; nothing was imported.")
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        return fail(f"that is not a pack from lantern config export ({exc}).")
+    problems: List[str] = []
+    if config.SETTINGS_FILE in files:
+        try:
+            _, said = config.parse_settings_strict(files[config.SETTINGS_FILE].decode("utf-8"))
+            problems += [p for p in said if "key or a token" in p]
+        except (config.SettingsFileError, UnicodeDecodeError) as exc:
+            problems.append(f"settings.toml: {exc}")
+    for name, body in files.items():
+        if name.startswith(config.THEMES_DIR + "/"):
+            try:
+                raw = tomllib.loads(body.decode("utf-8"))
+                raw.pop("schema", None)
+                theme.clean_theme(raw)
+            except Exception as exc:  # noqa: BLE001 - any reason is the file's
+                problems.append(f"{name}: {exc}")
+    if problems:
+        return fail("nothing was imported:\n  " + "\n  ".join(problems))
+    root = config.config_dir()
+    for name, body in sorted(files.items()):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name == config.SETTINGS_FILE and path.exists():
+            config.write_file(path.with_name(path.name + ".before-import"), path.read_text(encoding="utf-8"), 0o644)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(body)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        say(f"  {name}")
+    say(f"Imported {len(files)} files into {root}. The desk picks them up within a few seconds"
+        + ("; new fonts once the screen restarts (docs/configuration.md)." if any(
+            n.startswith(config.FONTS_DIR) for n in files) else "."))
+    return 0
+
+
 def _beside_problems(values: Dict[str, Any]) -> List[str]:
     """What is wrong with the files settings.toml names: the look in themes/, the small display's
     font folder in fonts/."""
@@ -352,12 +487,17 @@ def cmd_config(args: argparse.Namespace) -> int:
     items = [i for i in args.items if i != "--json"]
     as_json = args.json or len(items) != len(args.items)  # --json may come after the keys too
     action = args.action
+    if action in ("export", "import"):
+        return _export(items[0] if items else "-") if action == "export" else _import(items[0] if items else "-")
     path, values, problems, usable = _settings_now()
     current = {**config.ALL_DEFAULTS, **values}
 
     if action == "path":
         say(str(path))
         return 0
+    if action in ("looks", "look"):
+        return _looks(str(current.get("colours") or "lantern"), items[0] if action == "look" and items else "",
+                      action == "look", as_json)
     if action == "check":
         if as_json:
             say(json.dumps({"path": str(path), "usable": usable, "problems": problems, "set": values}, indent=2))
@@ -699,9 +839,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                        description="Every setting the desk keeps in settings.toml: what it does, what it takes, and its "
                                    "value. The desk picks up a change within a few seconds. No secret is ever here: "
                                    "see lantern signin and lantern stt-key.")
-    p.add_argument("action", nargs="?", choices=("list", "get", "set", "unset", "reset", "check", "path"), default="list",
+    p.add_argument("action", nargs="?", choices=("list", "get", "set", "unset", "reset", "check", "path", "looks", "look",
+                                               "export", "import"), default="list",
                    help="list (the default): every setting; get KEY...; set KEY=VALUE...; unset KEY... (back to the "
-                        "default; reset is the same); check: what is wrong in the file; path: where it is")
+                        "default; reset is the same); check: what is wrong in the file; path: where it is; looks: "
+                        "every look and where it comes from; look NAME: its file, to copy; export [FILE]: your "
+                        "settings, looks and fonts as one .tar.gz (no secret is ever in it); import FILE|-: the same "
+                        "back, checked first")
     p.add_argument("--json", action="store_true", help="as JSON, for scripts and agents")
     p.add_argument("items", nargs=argparse.REMAINDER, metavar="KEY[=VALUE]")
     p.set_defaults(fn=cmd_config)

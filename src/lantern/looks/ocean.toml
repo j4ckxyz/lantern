@@ -1,0 +1,13 @@
+# Sky blue, with a deep blue light behind the panel.
+#
+# A look that ships with Lantern, replaced by each update. To change it, copy it to
+# /etc/lantern/themes/ (lantern config look ocean > /etc/lantern/themes/mine.toml), edit the copy
+# and choose it: lantern config set colours=mine. A file there named ocean.toml
+# replaces this one. docs/configuration.md has every key.
+
+accent = "#3fb6ff"
+
+[aura]
+idle = "#0b3550"
+working = "#2aa0f0"
+waiting = "#f5a640"

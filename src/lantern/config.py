@@ -30,7 +30,7 @@ import re
 import socket
 import tomllib
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 log = logging.getLogger("lantern.config")
 
@@ -508,15 +508,27 @@ HEADER = """\
 # left out and its default used instead. A setting still commented out has its default, which a
 # later version of Lantern may improve. docs/configuration.md describes every one.
 #
-# No secret is kept here: the sign-in is `lantern signin`, the OpenRouter key `lantern stt-key`.
+# Updates never change this file, except to bring it up to a new layout (schema, below), and then
+# the old file is kept beside it. No secret is kept here: the sign-in is `lantern signin`, the
+# OpenRouter key `lantern stt-key`.
 """
+
+# The file's layout. A later Lantern that renames or reshapes a setting raises it, and moves a
+# file written for an older one across (MIGRATIONS), keeping the old file beside it.
+SCHEMA = 1
+# From each layout to the next: the settings a file sets (name: value, before checking) in, the
+# same in the new layout out, with a sentence for each change. Empty until a setting changes.
+MIGRATIONS: Dict[int, Callable[[Dict[str, Any]], Tuple[Dict[str, Any], List[str]]]] = {}
+# What someone may paste here by mistake: a key or a token. The file is readable by everyone.
+_SECRET_RE = re.compile(r"(sk-or-v1-|sk-ant-|sk-[A-Za-z0-9]{20,}|ghp_|github_pat_|xox[bap]-|tskey-|"
+                        r"-----BEGIN [A-Z ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{20,}\.)")
 
 
 def template(values: Optional[Dict[str, Any]] = None) -> str:
     """A whole settings.toml: every setting under its section, with what it does and what it takes.
     Those in ``values`` are set; the rest are commented out at their default."""
     values = values or {}
-    out = [HEADER.rstrip("\n")]
+    out = [HEADER.rstrip("\n"), "", f"schema = {SCHEMA}"]
     for section, about in SECTIONS.items():
         out += ["", ""] + _wrap(about) + [f"[{section}]"]
         for key, (where, text) in SETTINGS_INFO.items():
@@ -562,11 +574,33 @@ def parse_settings_strict(text: str, name: str = SETTINGS_FILE) -> Tuple[Dict[st
                                 "fixed.") from None
     values: Dict[str, Any] = {}
     problems: List[str] = []
+    schema = data.pop("schema", 1)  # a file from before there was a layout number is the first
+    if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
+        problems.append(f"schema must be a whole number, such as {SCHEMA}; this is read as {SCHEMA}.")
+        schema = SCHEMA
+    newer = schema > SCHEMA
+    entries = list(_flatten(data))
+    if schema < SCHEMA:  # an older layout: read through the migrations, in memory
+        first: Dict[str, Any] = {}
+        where_of: Dict[str, str] = {}
+        for where, key, value in entries:
+            if key not in first:
+                first[key], where_of[key] = value, where
+        moved, _ = migrate(first, schema)
+        entries = [(where_of.get(key, key), key, value) for key, value in moved.items()]
     seen: Dict[str, str] = {}
-    for where, key, value in _flatten(data):
+    for where, key, value in entries:
+        if isinstance(value, str) and _SECRET_RE.search(value):
+            problems.append(f"{where} looks like a key or a token. Everyone on the desk can read this file: take "
+                            "it out, and give a key with lantern stt-key (the sign-in with lantern signin).")
+            continue
         if key not in ALL_DEFAULTS:
-            problems.append(f"{where}: there is no setting called {key}" +
-                            (f" (the sections are {', '.join(SECTIONS)})." if isinstance(value, dict) else "."))
+            if newer:
+                problems.append(f"{where} is from a newer Lantern (this file's layout is {schema}; this version "
+                                f"reads {SCHEMA}), so it is left as it is.")
+            else:
+                problems.append(f"{where}: there is no setting called {key}" +
+                                (f" (the sections are {', '.join(SECTIONS)})." if isinstance(value, dict) else "."))
             continue
         if key in seen:
             problems.append(f"{where}: {key} is set twice (first as {seen[key]}); the first is used.")
@@ -577,6 +611,58 @@ def parse_settings_strict(text: str, name: str = SETTINGS_FILE) -> Tuple[Dict[st
         except ValueError as exc:
             problems.append(f"{where}: {exc} Its default is used.")
     return values, problems
+
+
+def migrate(raw: Dict[str, Any], schema: int) -> Tuple[Dict[str, Any], List[str]]:
+    """Settings written for layout ``schema`` (name: value), in this version's layout, with a
+    sentence for each change. A file from a newer layout is left as it is."""
+    notes: List[str] = []
+    while schema < SCHEMA and schema in MIGRATIONS:
+        raw, said = MIGRATIONS[schema](dict(raw))
+        notes += said
+        schema += 1
+    return raw, notes
+
+
+def file_schema(text: str) -> int:
+    """The layout a settings.toml says it is written for (1 when it does not say)."""
+    try:
+        schema = tomllib.loads(text).get("schema", 1)
+    except tomllib.TOMLDecodeError:
+        return SCHEMA
+    return schema if isinstance(schema, int) and not isinstance(schema, bool) and schema >= 1 else SCHEMA
+
+
+def migrate_settings_file(base: Optional[Path] = None) -> List[str]:
+    """Bring settings.toml up to this version's layout, if it is older: the old file is kept beside
+    it (settings.toml.schema-N), every comment and value kept, only the moved settings changed.
+    Returns what changed, in sentences; nothing when the file is current, newer, or broken."""
+    path = settings_path(base)
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = tomllib.loads(text)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return []
+    schema = file_schema(text)
+    if schema >= SCHEMA:
+        return []
+    data.pop("schema", None)
+    before = {key: value for _, key, value in _flatten(data)}
+    after, notes = migrate(before, schema)
+    changes: Dict[str, Any] = {k: None for k in before if k not in after}
+    changes.update({k: v for k, v in after.items() if before.get(k) != v and k in ALL_DEFAULTS})
+    write_file(path.with_name(f"{path.name}.schema-{schema}"), text, 0o644)
+    new = edit_settings_text(text, changes)
+    line = f"schema = {SCHEMA}"
+    if re.search(r"^schema\s*=", new, flags=re.M):
+        new = re.sub(r"^schema\s*=.*$", line, new, count=1, flags=re.M)
+    else:  # before the first section, after the opening comments
+        lines = new.splitlines()
+        at = next((i for i, row in enumerate(lines) if row.strip() and not row.lstrip().startswith("#")), len(lines))
+        lines[at:at] = [line, ""]
+        new = "\n".join(lines) + "\n"
+    write_file(path, new, 0o644)
+    return notes or [f"settings.toml moved from layout {schema} to {SCHEMA}."]
 
 
 def read_settings_file(path: Path) -> Tuple[Dict[str, Any], List[str]]:

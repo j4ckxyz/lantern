@@ -508,7 +508,13 @@ def test_typing_on_the_display_talks_to_hermes(run, short_tmp, desk_ctx, monkeyp
 
 
 def test_the_keyboard_answers_an_approval_and_a_question(run, short_tmp, desk_ctx, monkeypatch):
+    from lantern.display import painter as painter_mod
     from test_voice import FakeRecorder, pressed
+
+    # Buttons answer nothing for a moment after they appear. Longer here than on the desk, so
+    # "too soon" still is on a busy test machine.
+    arm_s = painter_mod.ARM_S
+    monkeypatch.setattr(painter_mod, "ARM_S", 1.5)
 
     async def main():
         async with pressed(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen_, display, board):
@@ -521,6 +527,8 @@ def test_the_keyboard_answers_an_approval_and_a_question(run, short_tmp, desk_ct
             board.press(keys.key(KEY_ENTER, 0))
             await asyncio.sleep(0.5)
             assert display.model.prompt is not None
+            await asyncio.sleep(1.1)
+            monkeypatch.setattr(painter_mod, "ARM_S", arm_s)
             board.press(keys.key(KEY_RIGHT, 1) + keys.key(KEY_RIGHT, 0))
             await until(lambda: display.painter.focus == "once", what="Allow once chosen")
             board.press(keys.key(KEY_ENTER, 1) + keys.key(KEY_ENTER, 0))

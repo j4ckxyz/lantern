@@ -32,7 +32,8 @@ hardware.
 | Path | What it is |
 |---|---|
 | `src/lantern/dashboard.py` | **The only file that speaks Hermes's dashboard API**. It covers the WebSocket (mode detection, refused-key retry, heartbeat), the per-mode request shapes, history, speech |
-| `src/lantern/config.py` | Where things are kept; every setting (`SETTINGS_INFO`), how each is checked, and `settings.toml`: written with comments, edited line by line, read again when it changes. `docs/configuration.md` is the reference, and a test keeps it in step |
+| `src/lantern/config.py` | Where things are kept; every setting (`SETTINGS_INFO`), how each is checked, and `settings.toml`: written with comments, edited line by line, read again when it changes. `docs/configuration.md` is the reference, and a test keeps it in step; its layout number (`SCHEMA`) and the `MIGRATIONS` that move an older file across |
+| `src/lantern/looks/` | The looks that ship, as files; `/etc/lantern/themes/` goes over them |
 | `src/lantern/auth.py` | Native sign-in (PKCE, bearer tokens), refresh, the saved password, a tiny HTTP client |
 | `src/lantern/conversation.py` | Profiles, main chats, the open chat, turn assembly from Hermes's events, prompts |
 | `src/lantern/media.py` | `MEDIA:` tags (Hermes's own rules), media ids, fetching and caching the bytes |
