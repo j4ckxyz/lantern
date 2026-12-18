@@ -18,9 +18,11 @@ cargo run --release -- --url 'ws://127.0.0.1:8765/ws?t=dev' --window 320x240    
 cargo run --release -- --url 'ws://127.0.0.1:8765/ws?t=dev' --window 640x360    # the Touch Display 2's, at scale 1
 ```
 
-F8 stands in for the one button: tap to move between Deny and Allow once on an approval, hold
-to answer the one in focus. With nothing typed, Space and Enter are the button too, so holding
-Space talks; Ctrl+, opens the menu and every setting. `docs/native-ui.md` section 8 lists the
+F8 stands in for the one button. As it comes, a tap moves (between Deny and Allow once on an
+approval) and a hold talks or answers the one in focus; what a press, two presses and a hold do
+are settings (`button_press`, `button_double`, `button_hold`). With nothing typed, Space and Enter
+are the button too, with a tap and a hold of their own, so holding Space talks; Ctrl+, opens the
+menu and every setting. `docs/native-ui.md` section 8 lists the
 keys. `--help` lists the options, among them `--fb auto` for the panel's framebuffer,
 `--headless WxH` for drawing in memory, `--keys-from PATH` for keys from a named pipe, and
 `--button-from PATH` for a pipe read as the one button alone (to try a desk with no keyboard).
@@ -53,7 +55,7 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/fonts.rs` | A family from the fonts folder (`font`), loaded into the font collection while running |
 | `src/platform.rs` | Slint's platform: event loop, frame pacing, dirty regions to memory or a framebuffer |
 | `src/light.rs`, `src/dither.rs` | The state light as a picture; ordered dither for 16-bit panels |
-| `src/button.rs`, `src/sleep.rs`, `src/backlight.rs` | The one button's rules; dim, off, lock and waking; the backlight |
+| `src/button.rs`, `src/sleep.rs`, `src/backlight.rs` | The one button's gestures and rules (Allow once only with a whole hold); dim, off, lock and waking; the backlight |
 | `src/keys.rs` | What each key does where: typing, the button (Space or Enter with nothing typed), approvals, the chats sheet, the menu, a picture, shortcuts |
 | `src/evdev.rs` | Keyboards and buttons from `/dev/input`, grabbed, in the gb or us layout; found again when they reconnect |
 | `src/voice.rs` | The microphone: `arecord` while the button is held, sent to the service as `voice.audio` |

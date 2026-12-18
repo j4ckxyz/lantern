@@ -127,6 +127,38 @@ impl Tour {
                     tour.capture("woken");
                 },
             ),
+            // Gestures for a pad where a press cancels: a hold moves to Allow once, and two presses
+            // choose it, which only asks for the whole hold that allows.
+            step(
+                "",
+                |_| true,
+                0,
+                |app, _| {
+                    let pad = json!({"button_press": "back", "button_double": "ok", "button_hold": "menu"});
+                    app.borrow_mut().fire("settings.set", json!({ "changes": pad }));
+                },
+            ),
+            step(
+                "the gestures",
+                |a| a.model.setting_str("button_hold", "talk") == "menu",
+                0,
+                |app, _| App::button_event(app, true),
+            ),
+            step("", |_| true, 600, |app, _| App::button_event(app, false)),
+            step("", |_| true, 200, |app, _| App::button_event(app, true)),
+            step("", |_| true, 80, |app, _| App::button_event(app, false)),
+            step("", |_| true, 100, |app, _| App::button_event(app, true)),
+            step("", |_| true, 80, |app, _| App::button_event(app, false)),
+            step("Allow once asking for a hold", |a| a.button.confirming(), 250, shot("approval-confirm")),
+            step(
+                "",
+                |_| true,
+                0,
+                |app, _| {
+                    let keys = json!(["button_press", "button_double", "button_hold"]);
+                    app.borrow_mut().fire("settings.reset", json!({ "keys": keys }));
+                },
+            ),
             step(
                 "",
                 |_| true,

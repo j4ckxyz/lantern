@@ -628,6 +628,32 @@ panel has no touch input in the native screen yet); `install_font` fetching from
 (the family was put in the folder by hand); and reading aloud, which the native screen does not
 do yet.
 
+## The one button's gestures, on a development machine (18 December 2026)
+
+`screen/` and the service, on the laptop, for a one-key pad: a press, two presses and a hold,
+each set in `settings.toml` (`button_press`, `button_double`, `button_hold`). Headless at 320x240
+and 240x320 in RGB565, against the stand-in Hermes through the real service; the button came in
+through `--button-from` (as a pad sending F13 would), Hermes's side through the desk's own MCP
+server. Pictures from `--snapshot`, looked at by eye. No pad was plugged in: none has arrived yet.
+
+| Check | Result |
+|---|---|
+| `make screen-test` | Clean, with and without the window feature; 87 tests. The button's: every setting of the three gestures, from a fresh approval, with a press, two presses and holds of 0.1 to 3 s, never answers Allow once; two presses on Deny deny; Allow once chosen by OK waits for a whole hold, and a short press, a move, the keyboard or five seconds let it go; a press waiting for a second never acts on a card that appeared meanwhile; the waking press does nothing else, whatever the gestures. And a keyboard that has only sent the button's key counts as the button |
+| Pad gestures from Hermes | `change_settings` with a press = back, two presses = ok, a hold = the menu: saved, and the screen said "Hermes changed button press, button double, button hold" |
+| In the chat and the menu | Two presses opened the menu; a hold moved down a row; a press went back to the chat. The hint said "Hold: next. Twice: choose. Tap: back", and the chats list "Twice: open" |
+| An approval | A hold moved to Allow once; two presses turned it into "Hold to allow"; a press then let it go, with nothing answered. Two presses and a whole hold: the ring filled and the stand-in said "You chose once". A hold let go at 0.6 s answered nothing |
+| Stuck gestures | Hermes's `restore_defaults` of the hold alone, and the menu's "Restore default: Talk", were refused ("The button would be stuck, with nothing to move through a list..."); the menu came back to the setting's page with the reason in red. All three restored together: accepted, and back to a tap and a hold |
+| The defaults | A tap moved between Deny and Allow once, and a hold on Deny filled the ring in red. A hold in the chat began a recording |
+| The ring | It did not show on Allow once before (its fill was the pill's own colour), for the button or a finger. It is drawn in the label's colour now, and Deny's in red; seen in the tour at all four sizes |
+| Narrow screens | At 240x320 the menu's and the chats list's hints went under their titles, whole |
+| The screenshot tour | `screen/shots.sh` at all four sizes, now with "Hold to allow" (`approval-confirm`). 320x240: 21 MB, frames 0.8 ms on average, 6.4 ms at worst; 1280x720: 39 MB, 2.1 ms and 29.6 ms |
+| `make test` | 301 Python tests and 31 Vitest pass; on Python 3.11, pyflakes and the settings tests too |
+
+Not tried: a real one-key pad (none has arrived), so not whether it shows up as a keyboard, what
+it sends, or how two presses feel at 0.3 s; recording audio after a hold (the laptop's sound card
+was not there at the time, so the screen said it could not open the microphone, which shows the
+hold reached the recording); and the small display, which keeps its own tap and hold.
+
 ## Not run yet
 
 - **The native screen on the Pi.** Not run yet: the desk went offline before the build reached

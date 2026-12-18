@@ -3,8 +3,9 @@
 //! a development machine). The same rules as the small display's (src/lantern/display/keys.py):
 //!
 //! - Typing writes the message; Enter sends it; Esc clears it, or with nothing typed stops Hermes.
-//! - With nothing typed, Space (or Enter) works like the one button: a tap does nothing much, a hold
-//!   talks, and letting go sends what was said. Esc cancels a recording.
+//! - With nothing typed, Space (or Enter) works like the one button: a tap shows the picture just
+//!   sent (if there is one), a hold talks, and letting go sends what was said. Esc cancels a
+//!   recording. These two keep a tap and a hold whatever the button's gestures are set to do.
 //! - On an approval, Left and Right (and Tab) choose, starting on Deny; Space or Enter answers with
 //!   the choice shown as it is let go; Esc denies.
 //! - Ctrl+O lists the chats (Up and Down move, Enter opens, Esc closes), Ctrl+N starts a new one,
@@ -128,8 +129,12 @@ pub enum Act {
     Answer(u64),
     /// Deny the prompt.
     Deny(u64),
+    /// The one button.
     ButtonDown,
     ButtonUp,
+    /// Space or Enter with nothing typed: the button's gestures, as Space and Enter keep them.
+    SpaceDown,
+    SpaceUp,
     Chats,
     ChatsMove(i32),
     ChatsPick,
@@ -159,6 +164,8 @@ enum Began {
     Pass,
     Swallow,
     Button,
+    /// Space or Enter with nothing typed, working like the button.
+    Space,
     /// Space or Enter on a prompt: answers as it is let go, if the same prompt is still there.
     Select(u64),
     /// A key that acts again as it repeats (scrolling, moving in a list).
@@ -198,6 +205,7 @@ impl Keys {
         match self.held.remove(&key) {
             Some(Began::Pass) => (vec![Act::Pass], false),
             Some(Began::Button) => (vec![Act::ButtonUp], true),
+            Some(Began::Space) => (vec![Act::SpaceUp], true),
             Some(Began::Select(id)) => {
                 if s.prompt == Some(id) && s.armed && !s.asleep {
                     (vec![Act::Answer(id)], true)
@@ -306,8 +314,8 @@ fn decide(key: Key, mods: Mods, s: &Screen) -> (Began, Vec<Act>) {
     }
     let typing = s.can_type && !s.draft_empty;
     match key {
-        // With nothing typed, Space and Enter are the button: hold to talk.
-        Key::Char(' ') | Key::Enter if !typing => (Button, vec![Act::ButtonDown]),
+        // With nothing typed, Space and Enter are the button: a tap for the picture, hold to talk.
+        Key::Char(' ') | Key::Enter if !typing => (Space, vec![Act::SpaceDown]),
         Key::Esc if !s.draft_empty => (Swallow, vec![Act::Clear]),
         Key::Esc if s.working && !s.free_text => (Swallow, vec![Act::Stop]),
         Key::Esc => (Swallow, Vec::new()),
@@ -357,11 +365,11 @@ mod tests {
         assert_eq!(k.press(Key::Char('h'), NONE, false, &s), (vec![Act::Pass], false));
         assert_eq!(k.release(Key::Char('h'), &s), (vec![Act::Pass], false));
         // Space with nothing typed is the button, its repeats are swallowed, and its release ends it.
-        assert_eq!(k.press(Key::Char(' '), NONE, false, &s), (vec![Act::ButtonDown], true));
+        assert_eq!(k.press(Key::Char(' '), NONE, false, &s), (vec![Act::SpaceDown], true));
         assert_eq!(k.press(Key::Char(' '), NONE, true, &s), (vec![], true));
         // Even if something changed under it, the release goes the way the press went.
         let typed = Screen { draft_empty: false, ..s };
-        assert_eq!(k.release(Key::Char(' '), &typed), (vec![Act::ButtonUp], true));
+        assert_eq!(k.release(Key::Char(' '), &typed), (vec![Act::SpaceUp], true));
         // With something typed, Space and Enter type and send.
         assert_eq!(k.press(Key::Char(' '), NONE, false, &typed), (vec![Act::Pass], false));
         assert_eq!(k.press(Key::Enter, NONE, false, &typed), (vec![Act::Pass], false));

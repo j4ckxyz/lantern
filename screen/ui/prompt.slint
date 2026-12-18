@@ -3,8 +3,9 @@
 //
 // Allowing a command always takes two deliberate acts. Focus starts on Deny. By touch, Deny is a
 // tap and Allow once must be held until its fill completes; by keyboard, an arrow then Enter; with
-// the one button, a tap moves the focus and a whole hold answers. Nothing listens until the card
-// is armed, a moment after it appears or the screen wakes.
+// the one button, something moves the focus and then a whole hold answers (when OK is a press or
+// two, choosing Allow once asks for that hold: "Hold to allow"). Nothing listens until the card is
+// armed, a moment after it appears or the screen wakes.
 import { Palette, Metrics, Motion } from "theme.slint";
 import { PromptData } from "types.slint";
 import { Pill, ShieldIcon, QuestionIcon } from "parts.slint";
@@ -106,7 +107,7 @@ export component PromptCard inherits Rectangle {
             if root.approval: Pill {
                 horizontal-stretch: 1;
                 primary: true;
-                label: root.holding ? "Keep holding" : "Allow once";
+                label: root.holding ? "Keep holding" : root.p.confirm && root.p.focus == 1 ? "Hold to allow" : "Allow once";
                 focused: root.p.focus == 1;
                 hold: max(root.touch-hold, root.p.focus == 1 ? root.p.hold : 0);
                 enabled: root.p.armed;

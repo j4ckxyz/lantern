@@ -477,26 +477,40 @@ export component ChatsSheet inherits Rectangle {
     property <length> back-height: Metrics.fs-small * 1.45 + 12px;
     // The list, then "Back to the chat" (at == rows.length) once it has loaded.
     property <int> count: root.loading && root.rows.length == 0 ? 0 : root.rows.length + 1;
+    // The hint goes under the title when the two do not fit side by side.
+    property <bool> hint-below: root.hint != "" && title-t.preferred-width + 8px + hint-m.preferred-width > root.width - 2 * Metrics.gutter;
     background: Palette.bg;
+    hint-m := Text {
+        text: root.hint;
+        font-size: Metrics.fs-meta;
+        visible: false;
+    }
     VerticalLayout {
         padding-left: Metrics.gutter;
         padding-right: Metrics.gutter;
         padding-top: 6px;
         spacing: 6px;
         HorizontalLayout {
-            Text {
+            spacing: 8px;
+            title-t := Text {
                 text: "Earlier chats";
                 color: Palette.text;
                 font-size: Metrics.fs-name;
                 font-weight: 600;
                 horizontal-stretch: 1;
             }
-            Text {
+            if !root.hint-below: Text {
                 text: root.hint;
                 color: Palette.text-3;
                 font-size: Metrics.fs-meta;
                 vertical-alignment: center;
             }
+        }
+        if root.hint-below: Text {
+            text: root.hint;
+            color: Palette.text-3;
+            font-size: Metrics.fs-meta;
+            overflow: elide;
         }
         if root.rows.length == 0: Text {
             text: root.loading ? "Looking…" : "No earlier chats yet.";

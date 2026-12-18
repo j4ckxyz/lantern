@@ -259,7 +259,7 @@ conversation does not jump when it arrives, and it fades in where motion allows.
 screen allows with its shape kept, on black, with its description underneath. With a keyboard,
 Space or Enter with nothing typed does the same for the newest picture in the last few
 messages; Left and Right step through the chat's pictures, and any other key closes it. With
-only the button, the menu offers "See the picture"; a press closes it.
+only the button, the menu offers "See the picture"; any gesture closes it.
 
 ## 7. Animation
 
@@ -311,7 +311,7 @@ prototype has them (`screen/src/keys.rs`):
 | Key | In a chat |
 |---|---|
 | Typing, Enter | Into the message box, which keeps the focus; Enter sends |
-| Space or Enter with nothing typed | The one button: hold to talk, let go to send. A tap shows the newest picture whole (section 6), or opens the menu |
+| Space or Enter with nothing typed | Like the one button, with a tap and a hold of their own: hold to talk, let go to send. A tap shows the newest picture whole (section 6), if there is one |
 | Ctrl+, | The menu, and every setting (section 10). Up and Down move, Enter or Right chooses, Esc or Left goes back |
 | Esc | Clears what is typed; with nothing typed, stops Hermes. While recording, cancels |
 | Up, Down, Page Up, Page Down | Scroll the conversation a page |
@@ -323,20 +323,59 @@ prototype has them (`screen/src/keys.rs`):
 
 Any key wakes a sleeping screen or opens the lock screen and does nothing else.
 
-**One button** (a `gpio-key` on GPIO 26, or the `button` setting's key):
+**One button** (a `gpio-key` on GPIO 26, a one-key USB pad, or the `button` setting's key) has
+three gestures: a press, two quick presses (the second within 0.3 s of letting go of the first),
+and a hold (0.4 s). What each does is a setting, `button_press`, `button_double` and
+`button_hold` (`[keys]`), which the owner, the menu and Hermes may change; each is one of `ok`,
+`next`, `back`, `menu`, `none`, and the hold may also be `talk`. What those mean depends on
+where you are (`screen/src/button.rs`):
 
-| Where | Tap | Hold (0.4 s) |
-|---|---|---|
-| Chat | The menu; on a fresh chat, back to the earlier chat | Push to talk while held; let go to send |
-| The menu, a setting's page, earlier chats | The next row, round to the first | Chooses the one in focus, once: let go before the next |
-| A picture seen whole | Closes it | Closes it |
-| Approval | Move between **Deny** and **Allow once**. It starts on Deny | Fills a ring over 1 s, then answers the one in focus. Let go early and nothing happens |
-| Question with choices | Next choice | Answer the one in focus |
-| Lock screen | Back to the chat | Push to talk |
+| | Chat | Lock screen | Menu, a setting's page, earlier chats | Question | Approval |
+|---|---|---|---|---|---|
+| `ok` | The menu | Opens it | Chooses the row in focus | Answers with the choice in focus | Deny answers; Allow once asks for a hold |
+| `next` | The menu | Opens it | The next row, round to the first | The next choice | Moves between Deny and Allow once |
+| `back` | Stops the reply; on a fresh chat, back to the earlier one | Opens it | Back a step, or closes | Nothing | Deny |
+| `menu` | The menu | Opens it, then the menu | The next row | The next choice | Moves between Deny and Allow once |
+| `talk` (the hold) | Push to talk while held; let go to send | Push to talk | Chooses, once: let go before the next | Fills a ring over 1 s, then answers | Fills a ring over 1 s, then answers the one in focus |
 
-So allowing a command always takes two deliberate acts (a tap to reach Allow once, then a whole
-hold), an accidental tap never answers, and a stray hold on the first card can only deny. The
-same rule holds for the other inputs:
+A picture seen whole closes with any of them but `none`. As it comes, a press is `next`, two
+presses are `none` and the hold is `talk`, which is the button as it was: a tap opens the menu
+and moves, a hold talks and chooses. With `button_double` at `none` a press acts at once; with it
+set, a press waits 0.3 s to see whether a second follows. The hints on the empty chat, in the menu
+and in the chats list follow the settings ("Hold: next. Twice: choose. Tap: back").
+
+Jack's one-key pad, where a press cancels, two presses are OK and a hold is the settings:
+
+```toml
+[keys]
+button = "f13"          # the key the pad sends, one that never types
+button_press = "back"
+button_double = "ok"
+button_hold = "menu"
+```
+
+![At 320x240, with those gestures: a hold moved the focus to Allow once, and two presses chose it, which only asks for the hold that allows](images/native/320x240-approval-confirm.png)
+
+**Allow once is never one gesture.** The card starts on Deny, so something must move the focus
+across first, and then a whole hold answers: one second, with the ring filling. When the hold is
+`ok` or `talk`, that hold is the hold itself, as before. When `ok` is a press or two presses,
+choosing Allow once turns its label to **Hold to allow** and waits five seconds for a whole
+hold of the button; a shorter press, a move, or the time running out lets it go, and nothing is
+answered. So an accidental press never answers anything but Deny, a stray hold on the first card
+can only deny, and a press (or the first of two) that began before the card appeared answers
+nothing. `button.rs` tests every setting of the three gestures for that.
+
+**The button cannot be locked out.** One gesture must move through a list (`next` or `menu`)
+and one must choose (`ok`, or `talk` on the hold), and every page of the menu has a **Back**
+row. The service refuses a change that breaks that, from the menu, `lantern config` or Hermes;
+a file edited by hand that breaks it gives the three their defaults, and so does the screen.
+
+Space and Enter with nothing typed keep a tap (the picture just sent, section 6) and a hold
+(push to talk), whatever the button's gestures are. A one-key USB pad usually shows up as a
+whole keyboard: program it to send a key that never types, such as F13, and set `button` to
+that, so its presses are the button and never typing.
+
+The same rule holds for the other inputs:
 
 - **Touch**: Deny is a tap. **Allow once must be held** for 0.6 s while its fill runs; let go
   early and nothing is sent. Neither button listens for 0.3 s after the card appears or the
@@ -347,7 +386,8 @@ same rule holds for the other inputs:
 
 PR #5 made the small display's button **tap = allow once** by default (`button_approval =
 "tap"`). That does not meet the rule above, so the native screen has only the hold behaviour,
-and the stack's default is `hold` now (PR #14); `tap` stays for the Python display alone.
+and the stack's default is `hold` now (PR #14); `tap` stays for the Python display alone. The
+small display keeps its own tap and hold for now and does not read the three gesture settings.
 
 ## 9. Sleep
 
@@ -455,7 +495,8 @@ the clock and the widgets, and a person's touch, key or press opens it.
 
 ![At 320x240: the menu, a setting's page, a typed value the service refused, a picture in the chat and seen whole, and the lock screen with Hermes's widget colours in the typeface Hermes chose](images/native/320x240-menu.png)
 
-Ctrl+, (or a tap of the button, or the dots in the header) opens a menu over the chat. It starts
+Ctrl+, (or the button: a tap, as it comes, or the gesture set to `ok`, `next` or `menu`; or the
+dots in the header) opens a menu over the chat. It starts
 with what is done often, then has every setting in `settings.toml`, grouped as the file is:
 
 - **Back to the chat, See the picture** (when there is one near the end), **Earlier chats, New

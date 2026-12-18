@@ -130,6 +130,37 @@ def test_a_broken_file_is_left_for_a_person_to_fix(tmp_path, monkeypatch):
     assert path.read_text() == 'text_size = "large\n'
 
 
+def test_the_button_s_gestures_can_never_leave_it_stuck(tmp_path, monkeypatch):
+    """docs/configuration.md, "The one button's gestures": something moves and something chooses."""
+    pad = {"button_press": "back", "button_double": "ok", "button_hold": "menu"}
+    assert config.gestures_problem({}) == "" and config.gestures_problem(pad) == ""
+    assert "nothing to move through a list" in config.gestures_problem({"button_press": "back"})
+    assert "nothing to choose" in config.gestures_problem({"button_hold": "next"})
+    assert config.gestures_problem({"button_press": "menu", "button_hold": "talk"}) == ""
+    with pytest.raises(ValueError, match="takes"):
+        config.check_setting("button_press", "talk")  # push to talk is the hold's alone
+    # By hand in the file: the three are at their defaults, and the file says why.
+    values, problems = config.parse_settings('[keys]\nbutton_press = "back"\nbutton_hold = "none"\nbutton = "f13"\n')
+    assert values == {"button": "f13"}
+    assert problems == ["The button would be stuck, with nothing to move through a list: one of button_press, "
+                        "button_double and button_hold must be next or menu. The button's gestures are at their "
+                        "defaults until that is fixed."]
+    # Written: refused, the file as it was; together they may move.
+    monkeypatch.setenv("LANTERN_HOME", str(tmp_path))
+    path = config.ensure_settings_file()
+    config.write_settings(pad)
+    text = path.read_text()
+    for changes in ({"button_hold": None}, {"button_double": "none"}, {"button_press": "none", "button_hold": "back"}):
+        with pytest.raises(ValueError, match="would be stuck.*Nothing was changed"):
+            config.write_settings(changes)
+        assert path.read_text() == text
+    config.write_settings({"button_press": "next", "button_double": None, "button_hold": None})
+    assert config.read_settings_file(path) == ({"button_press": "next"}, [])
+    labels = {r["key"]: r for r in config.describe({}, [], [], {})["settings"]}
+    assert labels["button_hold"]["shown"] == "Talk" and labels["button_hold"]["hermes"]
+    assert [c["label"] for c in labels["button_double"]["choices"]] == ["Nothing", "OK", "Next", "Back", "The menu"]
+
+
 def test_what_a_desk_set_before_is_carried_over_once(tmp_path, monkeypatch):
     monkeypatch.setenv("LANTERN_HOME", str(tmp_path))
     (tmp_path / "settings.json").write_text(json.dumps({"theme": "light", "dim_after_s": 300, "bogus": 1}))
@@ -350,7 +381,8 @@ def test_a_settings_screen_sees_every_setting_and_puts_them_back(run, short_tmp,
             assert not refused["ok"] and "no look" in refused["error"]
             # A value typed on the screen that will not do: refused, saying what it takes.
             for changes, says in (({"accent": "purple"}, 'accent takes "amber"'), ({"nope": 1}, "no setting called nope"),
-                                  ({"stt_model": "x"}, "settings.toml only")):
+                                  ({"stt_model": "x"}, "settings.toml only"),
+                                  ({"button_press": "none"}, "The button would be stuck")):
                 refused = await screen.op("settings.set", changes=changes)
                 assert not refused["ok"] and says in refused["error"], changes
 

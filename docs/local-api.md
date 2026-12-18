@@ -282,7 +282,10 @@ screen can change.
 | `mic` | an ALSA capture device such as `plughw:CARD=Device,DEV=0`, or `""` for the first USB microphone | `""` |
 | `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
 | `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
-| `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies) | `hold` |
+| `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies). The small display's; the native screen always asks for a hold | `hold` |
+| `button_press` | what a press of the one button does on the native screen: `next`, `ok`, `back`, `menu` or `none` (docs/configuration.md, "The one button's gestures") | `next` |
+| `button_double` | what two quick presses do: `none` (a press acts at once), `ok`, `next`, `back` or `menu` | `none` |
+| `button_hold` | what a long hold does: `talk` (push to talk), `ok`, `next`, `back`, `menu` or `none`. One of the three must be `next` or `menu`, and one `ok` (or this `talk`); `settings.set` and `settings.reset` refuse a change that breaks that. Allow once always takes a whole hold, whatever these are | `talk` |
 | `display_font` | the small display's lettering: a folder of PSF fonts in `/etc/lantern/fonts/`, or `""` for Terminus. The display follows it as it changes | `""` |
 
 ## Voice messages

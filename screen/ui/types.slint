@@ -55,6 +55,8 @@ export struct PromptData {
     hold: float,
     // The buttons ignore presses for a moment after the card appears or the screen wakes
     armed: bool,
+    // Allow once waits for a whole hold of the button (the button's OK chose it)
+    confirm: bool,
     // A question answered in the message box rather than with buttons
     free-text: bool,
 }

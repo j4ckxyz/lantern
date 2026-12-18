@@ -93,7 +93,15 @@ export component MenuSheet inherits Rectangle {
 
     property <length> row-h: Metrics.fs-small * 1.45 + 12px;
     property <length> step: root.row-h + 3px;
+    // The hint goes under the title when the two do not fit side by side.
+    property <bool> hint-below: root.hint != "" && title-t.preferred-width + 8px + hint-m.preferred-width > root.width - 2 * Metrics.gutter;
     background: Palette.bg;
+
+    hint-m := Text {
+        text: root.hint;
+        font-size: Metrics.fs-meta;
+        visible: false;
+    }
 
     VerticalLayout {
         padding-left: Metrics.gutter;
@@ -103,7 +111,7 @@ export component MenuSheet inherits Rectangle {
         spacing: 5px;
         HorizontalLayout {
             spacing: 8px;
-            Text {
+            title-t := Text {
                 text: root.detail ? root.detail-title : root.title;
                 color: Palette.text;
                 font-size: Metrics.fs-name;
@@ -111,12 +119,18 @@ export component MenuSheet inherits Rectangle {
                 overflow: elide;
                 horizontal-stretch: 1;
             }
-            Text {
+            if !root.hint-below: Text {
                 text: root.hint;
                 color: Palette.text-3;
                 font-size: Metrics.fs-meta;
                 vertical-alignment: center;
             }
+        }
+        if root.hint-below: Text {
+            text: root.hint;
+            color: Palette.text-3;
+            font-size: Metrics.fs-meta;
+            overflow: elide;
         }
         // A setting's page: what it does, where it is changed, its choices.
         if root.detail && root.detail-about != "": Text {

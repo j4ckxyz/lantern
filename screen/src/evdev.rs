@@ -8,6 +8,8 @@
 //! - A device with a handful of keys and no space bar (the button on the header, a presenter
 //!   remote) is the one button: any of its keys is the button.
 //! - The key the `button` setting names, and `KEY_VOICECOMMAND`, are the button on any device.
+//!   A keyboard that has only ever sent that key (a one-key pad that calls itself a keyboard)
+//!   counts as the button, not a keyboard, for what the screen says to do, until it types.
 //! - Never the touch panel or HDMI's remote control (CEC).
 //! - Devices come and go (a Bluetooth keyboard sleeps and wakes): they are looked for every 2 s.
 //!
@@ -242,11 +244,32 @@ pub struct Decoder {
     caps: bool,
     /// What each key down said, so its repeats and release say the same.
     said: HashMap<u16, String>,
+    /// It has sent the button's key, and it has sent another.
+    sent_button: bool,
+    typed: bool,
 }
 
 impl Decoder {
     pub fn new(kind: Kind, layout: &str) -> Decoder {
-        Decoder { kind, layout: Layout::new(layout), held: HashSet::new(), caps: false, said: HashMap::new() }
+        Decoder {
+            kind,
+            layout: Layout::new(layout),
+            held: HashSet::new(),
+            caps: false,
+            said: HashMap::new(),
+            sent_button: false,
+            typed: false,
+        }
+    }
+
+    /// What the device counts as for the screen's hints: a keyboard that has only ever sent the
+    /// button's key is a one-key pad, so the button.
+    pub fn seen_as(&self) -> Kind {
+        if self.kind == Kind::Keyboard && self.sent_button && !self.typed {
+            Kind::Button
+        } else {
+            self.kind
+        }
     }
 
     /// One key report (`value` 1 down, 2 repeating, 0 up). `button` is the `button` setting's key.
@@ -263,6 +286,11 @@ impl Decoder {
         }
         if value != 1 {
             return None;
+        }
+        if Some(code) == button || code == KEY_VOICECOMMAND {
+            self.sent_button = true;
+        } else {
+            self.typed = true;
         }
         self.held.insert(code);
         let text = self.text(code, button)?;
@@ -454,13 +482,7 @@ fn run(cfg: Config, deliver: impl Fn(Event)) {
             for p in gone {
                 close(&mut open, &p, &deliver);
             }
-            let mut now: Vec<Kind> = open.values().map(|o| o.decoder.kind).collect();
-            now.sort_by_key(|k| *k as u8);
-            now.dedup();
-            if kinds.as_ref() != Some(&now) {
-                deliver(Event::Devices(now.clone()));
-                kinds = Some(now);
-            }
+            report(&open, &mut kinds, &deliver);
         }
         if open.is_empty() {
             std::thread::sleep(Duration::from_millis(500));
@@ -507,6 +529,18 @@ fn run(cfg: Config, deliver: impl Fn(Event)) {
                 }
             }
         }
+        report(&open, &mut kinds, &deliver); // a pad's first press shows it is the button
+    }
+}
+
+/// Say what kinds of device there are, when that changes.
+fn report(open: &HashMap<PathBuf, Open>, kinds: &mut Option<Vec<Kind>>, deliver: &impl Fn(Event)) {
+    let mut now: Vec<Kind> = open.values().map(|o| o.decoder.seen_as()).collect();
+    now.sort_by_key(|k| *k as u8);
+    now.dedup();
+    if kinds.as_ref() != Some(&now) {
+        deliver(Event::Devices(now.clone()));
+        *kinds = Some(now);
     }
 }
 
@@ -635,6 +669,18 @@ mod tests {
         let mut b = Decoder::new(Kind::Button, "us");
         assert_eq!(b.key(KEY_ENTER, 1, None), Some(p("\u{F70B}")), "any key of a button device");
         assert_eq!(b.release_all(), vec![r("\u{F70B}")]);
+    }
+
+    #[test]
+    fn a_one_key_pad_that_calls_itself_a_keyboard_is_the_button() {
+        let mut pad = Decoder::new(Kind::Keyboard, "us");
+        assert_eq!(pad.seen_as(), Kind::Keyboard, "until it is pressed, it is what it says");
+        assert_eq!(pad.key(183, 1, Some(183)), Some(p("\u{F70B}")));
+        pad.key(183, 0, Some(183));
+        assert_eq!(pad.seen_as(), Kind::Button);
+        // It types: a keyboard after all (a keyboard with F13 as the button).
+        pad.key(30, 1, Some(183));
+        assert_eq!(pad.seen_as(), Kind::Keyboard);
     }
 
     #[test]

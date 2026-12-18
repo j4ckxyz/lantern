@@ -237,11 +237,12 @@ export component Pill inherits Rectangle {
         border-width: root.primary ? 0px : 1px;
         border-color: Palette.line-strong;
         clip: true;
+        // The fill: in the label's colour over a primary pill, so it shows whatever the accent is.
         Rectangle {
             x: 0;
             width: parent.width * clamp(root.hold, 0, 1);
             height: 100%;
-            background: root.primary ? Palette.accent : Palette.danger-soft;
+            background: root.primary ? Palette.on-accent.with-alpha(0.3) : Palette.danger.with-alpha(0.35);
             opacity: root.hold > 0 ? 1 : 0;
         }
         Text {

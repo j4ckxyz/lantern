@@ -93,6 +93,12 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # a hold answers with the one shown).
     "button": "",
     "button_approval": "hold",
+    # What the button's three gestures do on the native screen: a press, two presses, a long hold.
+    # Allow once always takes a whole hold, whatever they are (docs/configuration.md, "The one
+    # button's gestures").
+    "button_press": "next",
+    "button_double": "none",
+    "button_hold": "talk",
     # The small display's lettering: a folder in fonts/ ("" for Terminus, built in). A screen
     # setting, unlike the other display_ ones, because the display follows it while it runs.
     "display_font": "",
@@ -158,6 +164,9 @@ _CHOICES = {
     "theme": ("dark", "light", "auto"),
     "touch_keyboard": ("auto", "always"),
     "button_approval": ("tap", "hold"),
+    "button_press": ("next", "ok", "back", "menu", "none"),
+    "button_double": ("none", "ok", "next", "back", "menu"),
+    "button_hold": ("talk", "ok", "next", "back", "menu", "none"),
     "display_theme": ("", "dark", "light", "mono"),
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
@@ -218,7 +227,7 @@ ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
 HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "sounds", "sound_volume", "speech_volume",
                    "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
                    "off_during_quiet", "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
-                   "short_reply_words", "display_font")
+                   "short_reply_words", "display_font", "button_press", "button_double", "button_hold")
 _HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
 OWNER_ONLY: Dict[str, str] = {
     "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
@@ -256,7 +265,7 @@ SECTIONS: Dict[str, str] = {
     "sleep": "Resting, switching off and quiet hours",
     "sound": "Sounds, and replies read aloud",
     "voice": "Voice messages, turned into text through OpenRouter. The key is never here: lantern stt-key",
-    "keys": "The small display without touch: a button or a keyboard",
+    "keys": "A button or a keyboard, for a screen without touch",
     "display": "The small display's panel. Read as it starts: sudo systemctl restart lantern-display",
     "hermes": "What the desk offers Hermes",
 }
@@ -309,7 +318,13 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                        "usual ones (the button on the header, a mouse's left button, a small pad's keys)"),
     "button_approval": ("keys", "What the button does on an approval. hold: a press moves between Deny and "
                                 "Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a "
-                                "hold denies"),
+                                "hold denies. The small display's; the native screen always asks for a hold"),
+    "button_press": ("keys", "The native screen: what a press of the button does. ok chooses, next moves on, "
+                             "back goes back, menu opens the menu, none does nothing"),
+    "button_double": ("keys", "What two quick presses do, as for a press. none: a press acts at once, not "
+                              "waiting for a second"),
+    "button_hold": ("keys", "What a long hold does, as for a press, or talk: push to talk. One gesture must move "
+                            "on and one must choose; Allow once always takes a whole hold"),
     "touch_calibration": ("display", "Six numbers lining the touch panel up with the picture, from lantern "
                                      "display --calibrate. [] or not set: not calibrated"),
     "display_fb": ("display", "Which framebuffer is the panel: a driver's name such as fb_ili9341, or a "
@@ -342,6 +357,23 @@ def button_ok(name: str) -> bool:
 
     name = name.strip().lower()
     return not name or button_code(name) is not None
+
+
+GESTURES = ("button_press", "button_double", "button_hold")
+
+
+def gestures_problem(values: Dict[str, Any]) -> str:
+    """Why the button's gestures in ``values`` (any not there at their defaults) would leave the
+    button stuck, in a sentence, or "" when they would not. One gesture must move through a list
+    and one must choose, or a desk with only the button could not get about."""
+    does = {key: values.get(key, SETTINGS_DEFAULTS[key]) for key in GESTURES}
+    if not any(v in ("next", "menu") for v in does.values()):
+        return ("The button would be stuck, with nothing to move through a list: one of button_press, "
+                "button_double and button_hold must be next or menu.")
+    if "ok" not in does.values() and does["button_hold"] != "talk":
+        return ("The button would be stuck, with nothing to choose: one of button_press, button_double and "
+                "button_hold must be ok, or button_hold talk.")
+    return ""
 
 
 # -- checking values ------------------------------------------------------------------------------
@@ -533,6 +565,7 @@ LABELS: Dict[str, str] = {
     "speech_volume": "Reading volume", "sounds": "Thinking sounds", "sound_volume": "Sounds volume",
     "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",
     "stt_language": "Language you speak", "button": "The one button", "button_approval": "Button on approvals",
+    "button_press": "Button: a press", "button_double": "Button: two presses", "button_hold": "Button: a hold",
     "touch_calibration": "Touch calibration", "display_fb": "Panel", "display_rotate": "Turn the picture",
     "display_theme": "Small display's colours", "display_touch": "Touch panel", "display_keys": "Keyboards",
     "display_keymap": "Keyboard layout", "display_backlight": "Backlight", "display_font": "Small display's lettering",
@@ -544,6 +577,8 @@ _STEP_WORDS = (0, 20, 30, 40, 55, 80, 120, 200, 400)
 _CHOICE_LABELS: Dict[str, Dict[Any, str]] = {
     "theme": {"auto": "Auto (light by day)"},
     "button_approval": {"hold": "Hold to answer", "tap": "A tap allows once"},
+    **{key: {"ok": "OK", "next": "Next", "back": "Back", "menu": "The menu", "talk": "Talk", "none": "Nothing"}
+       for key in ("button_press", "button_double", "button_hold")},
     "touch_keyboard": {"auto": "When no keyboard is plugged in", "always": "Always"},
     "display_theme": {"": "As the theme"},
     "display_keys": {"": "Every one plugged in", "off": "None"},
@@ -815,6 +850,11 @@ def parse_settings_strict(text: str, name: str = SETTINGS_FILE) -> Tuple[Dict[st
             values[key] = check_setting(key, value)
         except ValueError as exc:
             problems.append(f"{where}: {exc} Its default is used.")
+    stuck = gestures_problem(values) if any(k in values for k in GESTURES) else ""
+    if stuck:
+        for key in GESTURES:
+            values.pop(key, None)
+        problems.append(f"{stuck} The button's gestures are at their defaults until that is fixed.")
     return values, problems
 
 
@@ -997,6 +1037,12 @@ def write_settings(changes: Dict[str, Any], base: Optional[Path] = None) -> Path
         tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} has a mistake in it ({exc}). Fix it first: lantern config check.") from None
+    if any(k in changes for k in GESTURES):
+        after, _ = parse_settings(text)
+        after.update(changes)
+        stuck = gestures_problem({k: v for k, v in after.items() if v is not None})
+        if stuck:
+            raise ValueError(f"{stuck} Nothing was changed.")
     new = edit_settings_text(text, changes)
     got, _ = parse_settings(new)
     if any(got.get(k) != v for k, v in changes.items() if v is not None) or any(

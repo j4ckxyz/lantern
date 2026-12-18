@@ -184,6 +184,7 @@ Nothing is lost. The earlier chat is a step away:
 | Touch screen | **Earlier chat** on the empty chat | Menu, then **Earlier chats** (or **Conversations**, with side chats on) |
 | Small display, keyboard | `Ctrl`+`O`, or `←` on the empty chat | `Ctrl`+`O`, then `↑` `↓` and `Enter` |
 | Small display, one button | A tap on the empty chat | |
+| Native screen, one button | The gesture set to `back`, or the menu's **Back to the earlier chat** | The menu's **Earlier chats** |
 | Command line, over SSH | `lantern chats open 1` | `lantern chats` lists them, newest first; `*` marks the open one |
 
 ```sh
@@ -387,12 +388,61 @@ Voice messages, turned into text through OpenRouter. The key is never here: lant
 
 ### `[keys]`
 
-The small display without touch: a button or a keyboard.
+A button or a keyboard, for a screen without touch.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
 | `button` | a key that never types: "f13" to "f24", "f1" to "f12", "pause", "scrolllock", "insert", "menu", "home", "end", "printscreen", "compose", "playpause", "mute", "ok", "select", "voice", a key's number, or "" | `""` | The key that is the one button, everywhere: a key that never types. Empty: the usual ones (the button on the header, a mouse's left button, a small pad's keys) |
-| `button_approval` | "tap" or "hold" | `"hold"` | What the button does on an approval. hold: a press moves between Deny and Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a hold denies |
+| `button_approval` | "tap" or "hold" | `"hold"` | What the button does on an approval. hold: a press moves between Deny and Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a hold denies. The small display's; the native screen always asks for a hold |
+| `button_press` | "next", "ok", "back", "menu" or "none" | `"next"` | The native screen: what a press of the button does. ok chooses, next moves on, back goes back, menu opens the menu, none does nothing |
+| `button_double` | "none", "ok", "next", "back" or "menu" | `"none"` | What two quick presses do, as for a press. none: a press acts at once, not waiting for a second |
+| `button_hold` | "talk", "ok", "next", "back", "menu" or "none" | `"talk"` | What a long hold does, as for a press, or talk: push to talk. One gesture must move on and one must choose; Allow once always takes a whole hold |
+
+#### The one button's gestures
+
+On the native screen (`docs/native-ui.md`) the one button has three gestures: a press, two
+quick presses (the second within 0.3 s of letting go of the first), and a hold (0.4 s). Each does
+one of five things, and what that means depends on where you are:
+
+| | Chat | Lock screen | Menu and chats | A question | An approval |
+|---|---|---|---|---|---|
+| `ok` | The menu | Opens it | Chooses | Answers | Answers; Allow once then waits for a hold |
+| `next` | The menu | Opens it | The next row | The next choice | The next choice |
+| `back` | Stops the reply; on a new chat, the earlier one | Opens it | Back a step | Nothing | Deny |
+| `menu` | The menu | Opens it, then the menu | The next row | The next choice | The next choice |
+| `talk` (hold only) | Push to talk | Push to talk | Chooses | The answering hold | The answering hold |
+| `none` | Nothing | Nothing | Nothing | Nothing | Nothing |
+
+A picture shown whole closes with any of them but `none`. As it comes, a press moves on and a hold talks (and chooses in a list). For a pad where a press
+cancels, two presses are OK and a hold opens the menu:
+
+```toml
+[keys]
+button = "f13"          # the key the pad sends; one that never types
+button_press = "back"
+button_double = "ok"
+button_hold = "menu"
+```
+
+With `button_double` set, a single press waits 0.3 s to see whether a second follows; with it
+`"none"`, a press acts at once.
+
+**Allow once is never one gesture.** An approval starts on Deny, so something must move the
+focus across first. Then a whole hold answers: one second, with a ring filling on the choice. If
+`button_hold` is `ok` or `talk`, that hold is the hold itself; if `ok` is on a press or two
+presses, choosing Allow once turns it into **Hold to allow** and waits five seconds for that hold,
+and anything else lets it go. A stray press or hold on a new card can only ever deny.
+
+**The button cannot be locked out.** One gesture must move through a list (`next` or `menu`) and
+one must choose (`ok`, or `talk` on the hold); the menu's own **Back** rows lead out of every
+page. A change that would break that is refused, whoever makes it (`lantern config`, the menu, or
+Hermes), and a file edited by hand that breaks it gives the three their defaults, with a warning in
+`lantern config check`.
+
+Space and Enter, with nothing typed, keep a tap (the picture just sent) and a hold (push to
+talk), whatever the button does. A one-key USB pad usually shows up as a whole keyboard: set it to
+send a key that never types, such as F13, and put that in `button`. The small display
+(`lantern display`) keeps its own tap and hold for now, with `button_approval`.
 
 ### `[display]`
 
@@ -463,7 +513,8 @@ value now and its default.
 The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`, `sounds`,
 `sound_volume`, `speech_volume`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
 `quiet_start`, `quiet_end`, `off_during_quiet`, `touch_keyboard`, `default_profile`, `new_chat_after_s`,
-`conversations`, `short_replies`, `short_reply_words` and `display_font`. It can also add a
+`conversations`, `short_replies`, `short_reply_words`, `display_font`, and what the button's
+gestures do (`button_press`, `button_double`, `button_hold`). It can also add a
 typeface from a few trusted places (`list_fonts`, `install_font`; [typefaces](#looks-colours-and-typefaces)).
 
 **What stays yours.** Hermes can reach your email and the rest of your life, so the desk keeps a
@@ -474,7 +525,9 @@ told the reason when it tries:
   (Hermes can make the small display rest sooner with `dim_after_s`, never later than
   `lock_after_s`.) The lock is a clock and widgets, not a password: see [the lock](#secrets).
 - **Approvals.** No tool answers one, and `button` and `button_approval`, which decide how they
-  are answered, are yours. Approvals from the desk are "once" or "deny" in any case.
+  are answered, are yours. Hermes may change what the button's gestures do, but Allow once takes a
+  whole hold of the button whatever they are, and a change that would leave the button stuck is
+  refused. Approvals from the desk are "once" or "deny" in any case.
 - **Its own reach.** `hermes_tools` and `hermes_screenshots` are yours; the second only in this
   file.
 - **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.

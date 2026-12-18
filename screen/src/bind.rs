@@ -4,7 +4,7 @@
 //! Everything here runs on the UI thread. The link and picture threads hand their results over
 //! with `slint::invoke_from_event_loop`.
 
-use crate::button::{self, Button, Context};
+use crate::button::{self, Button, Context, Gestures};
 use crate::keys::{self, Act, Key, Keys, Mods};
 use crate::light::{self, Lights, Mix, Rgb, Shape};
 use crate::link::{self, Endpoint, Ops};
@@ -577,6 +577,9 @@ impl App {
             let code = crate::evdev::button_code(&self.model.setting_str("button", "")).unwrap_or(0);
             self.button_code.store(code as u32, Ordering::Relaxed);
             self.tell_size();
+            if self.chats.is_some() {
+                self.refresh_chats(); // its hint follows the button's gestures
+            }
         }
         if c.voice {
             self.voice_event();
@@ -1122,6 +1125,7 @@ impl App {
             Some(p) => Some(Context::Prompt {
                 id: key_of(&p.id),
                 answers: if p.free_text && p.choices.is_empty() { 0 } else { p.answers().len() },
+                approval: p.kind == "approval",
             }),
             None => Some(Context::Chat),
         }
@@ -1166,6 +1170,7 @@ impl App {
             focus: self.button.focus() as i32,
             hold: self.prompt_hold as f32,
             armed: self.armed(),
+            confirm: self.button.confirming(),
             free_text: p.free_text && p.choices.is_empty(),
         });
     }
@@ -1423,24 +1428,45 @@ impl App {
     // -- the one button ---------------------------------------------------------------------------
 
     pub fn button_event(app: &Rc<RefCell<App>>, down: bool) {
-        app.borrow_mut().button(down);
+        app.borrow_mut().button(down, false);
     }
 
-    fn button(&mut self, down: bool) {
+    /// What the button's gestures do, from the settings (`button_press`, `button_double`,
+    /// `button_hold`).
+    pub fn gestures(&self) -> Gestures {
+        let m = &self.model;
+        Gestures::from_settings(
+            &m.setting_str("button_press", "next"),
+            &m.setting_str("button_double", "none"),
+            &m.setting_str("button_hold", "talk"),
+        )
+    }
+
+    /// The button went down or up; `keys`: it was Space or Enter, which keep their own gestures.
+    fn button(&mut self, down: bool, keys: bool) {
         let now = self.now();
         let Some(ctx) = self.context() else { return };
+        let gestures = if keys { Gestures::KEYS } else { self.gestures() };
         let actions = if down {
             self.button_down = true;
             let waking = self.input().swallow;
-            if !waking && matches!(ctx, Context::Chat | Context::Lock) {
+            if !waking
+                && gestures.hold == button::Does::Talk
+                && matches!(ctx, Context::Chat | Context::Lock)
+                && !self.button.second(now, ctx, keys)
+            {
                 // Recording starts as the button goes down, so the first word is not clipped; a
                 // tap throws it away.
                 self.voice_begin();
             }
-            self.button.press(now, ctx, waking)
+            self.button.press(now, ctx, waking, gestures, keys)
         } else {
             self.button_down = false;
-            self.button.release(now, ctx)
+            let actions = self.button.release(now, ctx);
+            if !actions.contains(&button::Action::TalkEnd) {
+                self.voice_drop(); // not a hold to talk after all
+            }
+            actions
         };
         self.button_actions(actions);
         self.kick();
@@ -1451,19 +1477,43 @@ impl App {
             match action {
                 button::Action::Ok => {
                     self.voice_drop();
-                    if self.model.going_back().is_some() && !self.controls.keyboard {
-                        // On a fresh chat, a tap of the button goes back to the earlier one.
-                        self.earlier();
-                    } else if self.controls.keyboard {
+                    if self.button.keys() {
                         // Enter or Space, with nothing typed: the picture just sent, whole.
                         if self.recent_picture() {
                             self.viewer_open(None);
                         }
                     } else {
-                        // The button alone: its tap is the menu (pictures, chats, every setting).
+                        // The button: the menu (pictures, chats, every setting).
                         self.menu_open();
                     }
                 }
+                button::Action::Menu => {
+                    self.voice_drop();
+                    self.menu_open();
+                }
+                button::Action::Back => {
+                    self.voice_drop();
+                    if self.model.mood() == Mood::Working {
+                        self.ops.fire("stop", json!({}));
+                    } else if self.model.going_back().is_some() {
+                        self.earlier();
+                    }
+                }
+                button::Action::Up => {
+                    if self.viewer.is_some() {
+                        self.viewer_close();
+                    } else if let Some(o) = self.menu.as_mut().map(Menu::back) {
+                        self.menu_outcome(o);
+                    } else if self.chats.is_some() {
+                        self.chats_close();
+                    }
+                }
+                button::Action::Deny => {
+                    if self.model.prompt.as_ref().is_some_and(|p| p.kind == "approval") {
+                        self.answer("deny");
+                    }
+                }
+                button::Action::Confirm(_) => self.refresh_prompt(),
                 button::Action::Next => {
                     if self.viewer.is_some() {
                         self.viewer_close();
@@ -1546,6 +1596,7 @@ impl App {
             || self.model.mood() == Mood::Working
             || !self.pacer.done()
             || self.button_down
+            || self.button.busy()
             || self.voice_ui.state == "listening"
     }
 
@@ -1577,7 +1628,7 @@ impl App {
         if !self.pacer.done() && self.pacer.step(dt as f64) {
             self.refresh_messages();
         }
-        if self.button_down {
+        if self.button.busy() {
             let now = self.now();
             if let Some(ctx) = self.context() {
                 let actions = self.button.tick(now, ctx);
@@ -1668,8 +1719,10 @@ impl App {
                     self.answer("deny");
                 }
             }
-            Act::ButtonDown => self.button(true),
-            Act::ButtonUp => self.button(false),
+            Act::ButtonDown => self.button(true, false),
+            Act::ButtonUp => self.button(false, false),
+            Act::SpaceDown => self.button(true, true),
+            Act::SpaceUp => self.button(false, true),
             Act::Chats => self.chats_open(),
             Act::ChatsMove(d) => {
                 if let Some(c) = self.chats.as_mut() {
@@ -1940,7 +1993,8 @@ impl App {
             }
             MenuOutcome::Reset(key) => {
                 link::log::info(&format!("settings: {key} back to its default"));
-                self.op("settings.reset", json!({ "keys": [key] }), Pending::Say);
+                // Refused (it would leave the button stuck): its page again, saying why.
+                self.op("settings.reset", json!({ "keys": [key.clone()] }), Pending::Setting(key, None));
             }
             MenuOutcome::ResetAll => {
                 link::log::info("settings: every one back to its default");
@@ -1984,11 +2038,11 @@ impl App {
         ui.set_menu_detail(m.page.is_some());
         let (keyboard, button) = (self.controls.keyboard, self.controls.button);
         let hint = match (&m.page, keyboard) {
-            (Some(p), true) if p.editing => "Enter saves. Esc: back",
-            (Some(_), true) => "Esc: back",
-            (None, true) => "Esc closes",
-            _ if button => "Tap: next. Hold: choose",
-            _ => "",
+            (Some(p), true) if p.editing => "Enter saves. Esc: back".to_string(),
+            (Some(_), true) => "Esc: back".to_string(),
+            (None, true) => "Esc closes".to_string(),
+            _ if button => self.gestures().list_hint("choose"),
+            _ => String::new(),
         };
         ui.set_menu_hint(hint.into());
         match &m.page {
@@ -2163,11 +2217,11 @@ impl App {
         };
         ui.set_chats_loading(c.rows.is_none());
         let hint = if self.controls.keyboard {
-            "Esc closes"
+            "Esc closes".to_string()
         } else if self.controls.button {
-            "Tap: next. Hold: open"
+            self.gestures().list_hint("open")
         } else {
-            ""
+            String::new()
         };
         ui.set_chats_hint(hint.into());
         let now = chrono::Utc::now().timestamp() as f64;
@@ -2204,15 +2258,11 @@ impl App {
         let c = self.controls;
         if let Some(e) = self.model.going_back() {
             let hint = if c.keyboard {
-                "Type to start it. ← goes back to the earlier chat, and Ctrl+O lists them all."
+                "Type to start it. ← goes back to the earlier chat, and Ctrl+O lists them all.".to_string()
             } else if c.button {
-                if talk {
-                    "Tap the button for the earlier chat, or hold it to talk."
-                } else {
-                    "Tap the button for the earlier chat."
-                }
+                self.gestures().chat_hint(talk, true)
             } else {
-                "The next message starts it."
+                "The next message starts it.".to_string()
             };
             let when = e.last_active.map(|ts| ago(ts, chrono::Utc::now().timestamp() as f64)).unwrap_or_default();
             let preview = if e.preview.is_empty() { e.title.clone() } else { e.preview.clone() };
@@ -2227,11 +2277,10 @@ impl App {
             return;
         }
         let hint = match (c.keyboard, c.button, talk) {
-            (true, _, true) => "Type, or hold Space to talk.",
-            (true, _, false) => "Type a message to Hermes.",
-            (false, true, true) => "Hold the button to talk. A tap opens the menu.",
-            (false, true, false) => "Tap the button for the menu.",
-            _ => "Type, or hold the button to talk.",
+            (true, _, true) => "Type, or hold Space to talk.".to_string(),
+            (true, _, false) => "Type a message to Hermes.".to_string(),
+            (false, true, _) => self.gestures().chat_hint(talk, false),
+            _ => "Type, or hold the button to talk.".to_string(),
         };
         ui.set_empty_title(self.model.name().into());
         ui.set_empty_text(hint.into());
@@ -2306,10 +2355,13 @@ impl App {
         }
     }
 
-    /// A tap: whatever was recorded never leaves the screen.
+    /// A tap: whatever was recorded never leaves the screen. A recording already held to talk
+    /// (or let go and on its way) is left to finish.
     fn voice_drop(&mut self) {
-        if let Some(r) = self.voice.take() {
-            r.drop_it();
+        if self.voice.as_ref().is_some_and(|r| !matches!(r.phase(), Phase::Holding | Phase::Released)) {
+            if let Some(r) = self.voice.take() {
+                r.drop_it();
+            }
         }
     }
 

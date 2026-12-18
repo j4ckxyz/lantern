@@ -587,6 +587,9 @@ class Service:
             log.warning("can't save the settings in %s: %s", config.settings_path(self.home), exc)
             if any(v is None for v in changes.values()) or "colours" in changes:
                 raise LanternError(f"The desk could not save its settings: {exc.strerror or exc}") from None
+            stuck = config.gestures_problem({**self.settings, **changes})
+            if stuck:
+                raise LanternError(f"{stuck} Nothing was changed.") from None
             await self._apply_settings(changes)
             return
         await self.reload_settings()
