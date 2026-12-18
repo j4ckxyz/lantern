@@ -239,7 +239,9 @@ class Painter:
         self._page = 0
         self._page_at = 0.0
         self._paused = False  # a touch on this page stopped it turning by itself
-        self._turned_at = 0.0  # when a page last turned by itself: that counts as activity
+        # When a page last turned by itself, which counts as activity: never yet. Not 0.0, which on
+        # the monotonic clock is when the machine started, only minutes ago just after a boot.
+        self._turned_at = -math.inf
         self._pages = 1
         self._slide: Optional[Tuple[int, float]] = None  # a page sliding in: which way, and since when
         self._rise_at = -math.inf  # a new exchange rising into place: since when
