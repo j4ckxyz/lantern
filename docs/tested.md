@@ -477,6 +477,18 @@ Pi.
 - The Python suite (275) and Vitest (31) pass. The keyboard's approval test had the same "too
   soon" timing as the touch one, and now widens that moment for itself too.
 
+## Widgets of their own colour, on a development machine (17 December 2026, at the end)
+
+- **Checks:** an accent that would not read on its card, a background too light for the words, a
+  key that is not a colour, and a look's `[widgets]` with a bad name or too many entries, refused.
+- **Against the service and the stand-in Hermes:** a look's colours for a widget's type and for
+  its id, and Hermes's for one widget going over them; Reset colours taking Hermes's away (the
+  look's stay); editing the look going over what Hermes chose since.
+- **The touch screen**, against its mock: the lock screen with a red weather card, a blue inbox
+  and a tinted email list, in landscape, dark and light, looked at by eye. The small display has
+  no widgets.
+- The Python suite (277), Vitest (31) and Playwright (171) pass.
+
 ## Not run yet
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk

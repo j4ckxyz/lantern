@@ -164,6 +164,16 @@ test('lock screen in a theme Hermes chose', async ({ page }) => {
   await expect(page).toHaveScreenshot('l-lock-ember.png')
 })
 
+for (const theme of ['dark', 'light'] as const) {
+  test(`lock screen with widgets of their own colour (${theme})`, async ({ page }) => {
+    await openChat(page, { widgets: 'styled', theme })
+    await page.evaluate(() => window.dispatchEvent(new Event('lantern:lock')))
+    await expect(page.locator('.lock .widget')).toHaveCount(6)
+    await page.waitForTimeout(500)
+    await expect(page).toHaveScreenshot(`l-lock-styled-${theme}.png`)
+  })
+}
+
 test('landscape, large text', async ({ page }) => {
   await openChat(page, { size: 'large' })
   await settle(page)

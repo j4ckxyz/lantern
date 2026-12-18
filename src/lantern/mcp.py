@@ -50,7 +50,9 @@ _WIDGET_HELP = (
     "progress: data {value 0 to 1, caption}. "
     "Optional source {url: an https JSON address, fields: {widget field: path such as 'price.gbp' or "
     "'items[0].name'}, every_s: seconds, at least 300} makes the desk fetch the values itself. "
-    "Optional stale_after_s marks pushed data as out of date after that long.")
+    "Optional stale_after_s marks pushed data as out of date after that long. "
+    "Optional style {accent, background} as '#rrggbb' gives the widget its own colours (a red weather card, "
+    "say): accent colours its title and big number and must read on the card; background must stay dark.")
 
 TOOLS: List[Dict[str, Any]] = [
     {"name": "desk_status",
@@ -76,12 +78,15 @@ TOOLS: List[Dict[str, Any]] = [
      "description": "Change the desk's colours. Either preset (lantern, ember, forest, ocean, rose, mono) or "
                     "colours as '#rrggbb': accent (buttons and highlights; must read well on the background), "
                     "background (must stay near black), aura {idle, working, waiting} (the soft light behind "
-                    "the panel in each state). Text colours are worked out by the desk.",
+                    "the panel in each state), widgets {a widget's id or type: {accent, background}} (colours "
+                    "for lock-screen widgets; a widget's own style goes over these). Text colours are worked "
+                    "out by the desk.",
      "inputSchema": {"type": "object", "properties": {
          "preset": {"type": "string", "enum": ["lantern", "ember", "forest", "ocean", "rose", "mono"]},
          "accent": {"type": "string"}, "background": {"type": "string"},
          "aura": {"type": "object", "properties": {"idle": {"type": "string"}, "working": {"type": "string"},
-                                                   "waiting": {"type": "string"}}}}}},
+                                                   "waiting": {"type": "string"}}},
+         "widgets": {"type": "object"}}}},
     {"name": "reset_theme",
      "description": "Put the desk's colours back to the look its owner chose in its settings.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},

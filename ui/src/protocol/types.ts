@@ -183,6 +183,9 @@ export interface Widget {
   from?: string
   error?: string
   stale?: boolean
+  /** Its own colours (the look's for its type or id, then Hermes's for it), checked by the service:
+   *  accent for its title and big number, background for its card in the dark theme. */
+  style?: { accent?: string; background?: string }
 }
 
 export interface Theme {
@@ -193,6 +196,8 @@ export interface Theme {
   on_accent?: string
   background?: string
   aura?: { idle?: string; working?: string; waiting?: string }
+  /** Colours for widgets by id or type. The service applies them to each widget's style. */
+  widgets?: Record<string, { accent?: string; background?: string }>
 }
 
 export interface McpStatus {

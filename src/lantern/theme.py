@@ -77,6 +77,55 @@ def contrast(a: tuple, b: tuple) -> float:
     return (la + 0.05) / (lb + 0.05)
 
 
+WIDGET_TEXT = (236, 236, 242)  # a widget's words, on the dark theme
+WIDGET_NAME_RE = re.compile(r"^[a-z0-9_-]{1,32}$")  # a widget's id, or a type (clock, weather, ...)
+MAX_WIDGET_STYLES = 16
+
+
+def clean_widget_style(raw: Any, field: str = "style") -> Dict[str, str]:
+    """A widget's own colours, checked: an accent (its big number and title) that reads on its
+    card, and a background that stays dark enough for its words. ``{}`` is the desk's look."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ThemeError(f"{field} must be an object with accent and background.")
+    unknown = set(raw) - {"accent", "background"}
+    if unknown:
+        raise ThemeError(f"{field} takes accent and background, not {', '.join(sorted(unknown))}.")
+    out: Dict[str, str] = {}
+    background = (5, 5, 10)
+    if raw.get("background") is not None:
+        background = _rgb(raw["background"], f"{field}.background")
+        if contrast(WIDGET_TEXT, background) < 7:
+            raise ThemeError(f"{field}.background must stay dark, so the widget's words still read. Try something "
+                             "like #2a0a0a.")
+        out["background"] = _hex(background)
+    if raw.get("accent") is not None:
+        accent = _rgb(raw["accent"], f"{field}.accent")
+        if contrast(accent, background) < 4.5:
+            raise ThemeError(f"{field}.accent is too dark to read on "
+                             f"{'its background' if 'background' in out else 'the screen'}; pick a brighter colour.")
+        out["accent"] = _hex(accent)
+    return out
+
+
+def clean_widget_styles(raw: Any) -> Dict[str, Dict[str, str]]:
+    """Colours for widgets by id or by type ({"weather": {"accent": "#ff5c5c"}}), each checked."""
+    if not isinstance(raw, dict):
+        raise ThemeError("widgets must map a widget's id or type to its colours, like {\"weather\": {\"accent\": "
+                         "\"#ff5c5c\"}}.")
+    if len(raw) > MAX_WIDGET_STYLES:
+        raise ThemeError(f"widgets takes at most {MAX_WIDGET_STYLES} entries.")
+    out: Dict[str, Dict[str, str]] = {}
+    for name, style in raw.items():
+        if not isinstance(name, str) or not WIDGET_NAME_RE.match(name):
+            raise ThemeError(f"widgets: {name!r} is not a widget's id or type.")
+        cleaned = clean_widget_style(style, f"widgets.{name}")
+        if cleaned:
+            out[name] = cleaned
+    return out
+
+
 def clean_theme(raw: Any) -> Dict[str, Any]:
     """A theme as Hermes sent it, checked. ``{}`` is the desk's own look."""
     if raw is None:
@@ -119,9 +168,14 @@ def clean_theme(raw: Any) -> Dict[str, Any]:
         unknown = set(aura) - {"idle", "working", "waiting"}
         if unknown:
             raise ThemeError("aura takes idle, working and waiting.")
-    unknown = set(raw) - {"preset", "accent", "background", "aura"}
+    if merged.get("widgets") is not None:
+        styles = clean_widget_styles(merged["widgets"])
+        if styles:
+            out["widgets"] = styles
+    unknown = set(raw) - {"preset", "accent", "background", "aura", "widgets"}
     if unknown:
-        raise ThemeError(f"A theme takes preset, accent, background and aura, not {', '.join(sorted(unknown))}.")
+        raise ThemeError(f"A theme takes preset, accent, background, aura and widgets, not "
+                         f"{', '.join(sorted(unknown))}.")
     return out
 
 

@@ -120,8 +120,11 @@ when it cannot, `error` says what to do, in a sentence.
 
 `widgets` are the lock screen's, set by Hermes through the desk's MCP tools (`src/lantern/widgets.py`
 has the format): `{id, type: clock|weather|stat|text|list|progress, title, size: small|wide,
-zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?}`. `theme` is
-`{from?, preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}}` (colours as
+zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?, style?: {accent?,
+background?}}`. `style` is the widget's own colours, already worked out by the service: the look's
+for its type, then for its id, then those Hermes gave it; each checked to read (the background
+stays dark). `theme` is
+`{from?, preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}, widgets?}` (colours as
 `#rrggbb`; `{}` is the desk's own look). It is the look `colours` names in settings.toml
 (`from: "settings"`), or the colours Hermes chose over it (`from: "hermes"`); whichever was chosen
 last wins, and `theme.reset` takes Hermes's away. The small display uses only its `accent`. `mcp` is the desk's standing with Hermes as an MCP server:

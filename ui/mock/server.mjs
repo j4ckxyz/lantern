@@ -61,6 +61,16 @@ const DEMO_WIDGETS = [
   { id: 'mail', type: 'list', title: 'Latest email', size: 'wide', data: { items: [{ text: 'Sam Patel', detail: 'Website copy, final draft' }, { text: 'Parcelforce', detail: 'Your parcel is at the depot' }, { text: 'School office', detail: "Parents' evening slots" }] } },
   { id: 'steps', type: 'progress', title: 'Steps today', size: 'wide', data: { value: 0.62, caption: '6,200 of 10,000' } },
 ]
+// The same, with colours of their own: from a look's [widgets.weather] and [widgets.list], and
+// one Hermes gave the inbox (the service works each widget's style out; the screen only draws it).
+const STYLED_WIDGETS = DEMO_WIDGETS.map((w) => ({
+  ...w,
+  ...(w.type === 'weather' ? { style: { accent: '#ff5c5c', background: '#2a0a0a' } } : {}),
+  ...(w.id === 'inbox' ? { style: { accent: '#7ad7ff' } } : {}),
+  ...(w.type === 'list' ? { style: { background: '#0a1a2a' } } : {}),
+  ...(w.type === 'progress' ? { style: { accent: '#4fd18b' } } : {}),
+}))
+
 const THEMES = {
   forest: { from: 'hermes', preset: 'forest', accent: '#4fd18b', on_accent: '#05050a', aura: { idle: '#0f4a2c', working: '#36c47a', waiting: '#e0b84a' } },
   rose: { from: 'hermes', preset: 'rose', accent: '#ff6f9c', on_accent: '#05050a', aura: { idle: '#4d1630', working: '#ff5a8a', waiting: '#ffb84d' } },
@@ -274,7 +284,7 @@ wss.on('connection', (ws, req) => {
   const world = {
     state: q.get('mock') === 'setup' ? 'setup' : q.get('mock') === 'signin' ? 'signin' : q.get('mock') === 'offline' ? 'offline' : q.get('mock') === 'connecting' ? 'connecting' : 'ready',
     settings: { ...SETTINGS, ...(q.get('theme') ? { theme: q.get('theme') } : {}), ...(q.get('size') ? { text_size: q.get('size') } : {}), ...(q.get('conversations') ? { conversations: true } : {}), ...(q.get('lock') ? { lock_after_s: Number(q.get('lock')) } : {}), ...(q.get('font') ? { font: q.get('font') } : {}) },
-    widgets: q.get('widgets') === 'demo' ? DEMO_WIDGETS : [],
+    widgets: q.get('widgets') === 'demo' ? DEMO_WIDGETS : q.get('widgets') === 'styled' ? STYLED_WIDGETS : [],
     reactionsSeen: false,
     style: 'brief',
     topic: 'long',
