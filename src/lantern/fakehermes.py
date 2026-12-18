@@ -300,7 +300,9 @@ class FakeHermes:
         app.router.add_get("/api/sessions/{sid}", self._session)
         app.router.add_get("/api/sessions/{sid}/messages", self._messages)
         app.router.add_get("/api/files/download", self._download)
-        self._runner = web.AppRunner(app, access_log=None)
+        # A request still running when it stops (an MCP check the desk never answered) is cut off
+        # after a moment rather than aiohttp's minute, longer than a test may take.
+        self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
         await self._runner.setup()
         site = web.TCPSite(self._runner, self.host, self.port)
         await site.start()

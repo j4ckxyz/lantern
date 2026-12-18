@@ -932,7 +932,7 @@ def read_settings_strict(path: Path) -> Tuple[Dict[str, Any], List[str]]:
 
 
 def _key_line(key: str, commented: bool) -> re.Pattern:
-    lead = r"#+[ \t]*" if commented else ""  # outside the f-string: Python 3.11 allows no backslash there
+    lead = r"#+[ \t]*" if commented else ""  # no backslash inside an f-string's braces before Python 3.12
     return re.compile(rf"^\s*{lead}{re.escape(key)}\s*=")
 
 

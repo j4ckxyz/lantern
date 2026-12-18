@@ -370,6 +370,12 @@ def test_the_screen_rests_at_the_sooner_of_lock_after_and_dim_after():
     model.activity_at = demo.NOW - 61
     painter.paint(model, demo.NOW, demo.WALL)
     assert painter.mode == "rest"
+    # Just after the machine starts the monotonic clock is small; no page has turned, so it rests
+    # all the same (a fresh CI runner showed this).
+    painter, model = paint("reply")
+    model.activity_at = -100.0
+    painter.paint(model, 100.0, demo.WALL)
+    assert painter.mode == "rest"
 
 
 def test_widget_values_read_as_a_person_writes_them():
@@ -381,10 +387,10 @@ def test_widget_values_read_as_a_person_writes_them():
 
 
 def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, short_tmp, desk_ctx, monkeypatch):
-    # Whatever the time: in the quiet hours (23:00 to 07:00 by default) it would go dark instead.
-    from lantern.display import model as model_mod
-    monkeypatch.setattr(model_mod, "quiet_hours", lambda settings, wall: False)
-    monkeypatch.setattr(painter_mod, "quiet_hours", lambda settings, wall: False)
+    # The real clock: between 23:00 and 07:00 the default quiet hours would switch the screen off
+    # instead of resting, so they are kept out of this test.
+    monkeypatch.setattr("lantern.display.model.quiet_hours", lambda *a: False)
+    monkeypatch.setattr("lantern.display.painter.quiet_hours", lambda *a: False)
 
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):
@@ -401,15 +407,22 @@ def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, 
                 assert not error
                 await until(lambda: display.model.widgets, what="the widget on the display")
 
-                def unused() -> bool:
-                    # Two minutes and more without use, however late the chat's own events (the
-                    # history, a page turning by itself) arrive on a slow machine.
+                def resting():
+                    # Two minutes and more without use, whatever arrives meanwhile: on a slow machine
+                    # an event that counts as use can land after the widget.
                     display.model.activity_at = min(display.model.activity_at, time.monotonic() - 200)
-                    display.painter._turned_at = 0.0
                     display.wake.set()
                     return display.painter.mode == "rest"
-
-                await until(unused, what="the lock screen")
+                try:
+                    await until(resting, what="the lock screen")
+                except AssertionError:
+                    m, p, now = display.model, display.painter, time.monotonic()
+                    timing = {k: m.settings.get(k) for k in ("lock_after_s", "dim_after_s", "off_after_s")}
+                    raise AssertionError(
+                        f"no lock screen: mode {p.mode}, state {m.state}, turn {m.turn}, prompt {m.prompt}, "
+                        f"pairing {m.pairing}, voice {m.voice}, rests after {painter_mod.rest_after(m.settings)} s, "
+                        f"idle {p._idle_for(m, now):.0f} s, a page turned {now - p._turned_at:.1f} s ago, "
+                        f"{len(m.messages)} messages, {timing}")
                 assert "Bins out tonight" in " ".join(display.painter.shown)  # a small card: two lines
                 await until(lambda: service.desk.screen == "lock", what="the service told")
                 status, _ = await service.desk.call("desk_status", {})
