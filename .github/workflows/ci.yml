@@ -66,6 +66,8 @@ jobs:
   bundle:
     needs: [service, ui, real-stack]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write  # to publish a release on a version tag
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -75,6 +77,14 @@ jobs:
         with:
           node-version: "22"
       - run: sudo apt-get install -y zstd minisign
+      - name: A version tag must match the version being built
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -n1)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME but pyproject.toml says $version." >&2
+            exit 1
+          fi
       - name: Build the release bundle
         env:
           MINISIGN_SECRET: ${{ secrets.MINISIGN_SECRET_KEY }}
@@ -87,9 +97,19 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bundle
-          path: dist/*.tar.zst
+          path: |
+            dist/*.tar.zst
+            dist/*.sha256
       - name: Publish on a version tag
+        # The bundle, its checksum (install.sh --latest checks it) and the installer itself, so a
+        # fresh Pi can start from the release page. A version with a letter in it (0.3.0rc1) is a
+        # pre-release, which --latest passes over.
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.tar.zst
+          files: |
+            dist/*.tar.zst
+            dist/*.sha256
+            device/install.sh
+          prerelease: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc') || contains(github.ref_name, 'dev') }}
+          generate_release_notes: true

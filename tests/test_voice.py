@@ -731,6 +731,10 @@ def test_a_quick_tap_on_the_display_records_nothing_that_leaves_it(run, short_tm
 
 
 def test_the_display_answers_an_approval_with_its_buttons(run, short_tmp, desk_ctx, monkeypatch):
+    # Buttons answer nothing for a moment after they appear. Longer here than on the desk, so
+    # "straight away" still is on a busy test machine.
+    monkeypatch.setattr("lantern.display.painter.ARM_S", 1.5)
+
     async def main():
         async with touched(short_tmp, desk_ctx, monkeypatch) as (fake, service, screen, display, finger):
             start = len(screen.events)
@@ -740,6 +744,7 @@ def test_the_display_answers_an_approval_with_its_buttons(run, short_tmp, desk_c
             await finger.hold(x + w // 2, y + h // 2, 0.1)  # straight away: too soon to count
             await asyncio.sleep(0.4)
             assert display.model.prompt is not None
+            await asyncio.sleep(1.2)
             await finger.hold(x + w // 2, y + h // 2, 0.1)
             await screen.wait("turn.end", after=start)
             assert screen.last("message")["message"]["text"] == "You chose **once**."

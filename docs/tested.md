@@ -443,6 +443,19 @@ Pi.
   reaching Chromium; `display_font` under the `lantern-display` unit.
 - The Python suite (257), Vitest (31) and Playwright (169) pass.
 
+## Releases and updates, on a development machine (17 December 2026, at the end)
+
+- **The download:** `install.sh`'s `fetch_release` against a stand-in for GitHub on this machine:
+  the newest release found through the API and fetched, a tag asked for by name, and refusals for
+  a checksum that does not match, a release without one, a tag that is not one and a release that
+  is not there. `--check` saying what is newer. ShellCheck is clean.
+- **Not run:** the GitHub Actions release job (it runs on a version tag); `install.sh --latest`
+  and `sudo lantern update` on a Pi, including the health check and going back to the old
+  version; signature checking, since the repository has no release key yet.
+- The Python suite (260) and Vitest (31) pass. One older test (the small display's approval
+  buttons) tapped "too soon" by assuming it saw the buttons within 0.3 s, and on a busy machine
+  it did not; it now widens that moment for itself.
+
 ## Not run yet
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk

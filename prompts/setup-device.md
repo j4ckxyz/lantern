@@ -11,10 +11,11 @@ give.
 1. **Look first.** `cat /proc/device-tree/model`, `cat /etc/os-release`, `uname -m`, `free -m`,
    `python3 --version`. The desk expects a Raspberry Pi 4 or 5, Raspberry Pi OS Lite 64-bit
    (Trixie), `aarch64` and Python 3.11 or later. Tell me if anything differs before going on.
-2. **The release.** I will give you a bundle (`lantern-<version>-arm64.tar.zst`) or tell you
-   which GitHub release to download. Check it with `tar --zstd -tf` before using it.
-3. **Install.** `sudo bash install.sh --bundle <the bundle>` (the installer is inside the bundle
-   under `device/` and in the repository). It installs packages, makes the `lantern` and `kiosk`
+2. **The release.** Unless I give you a bundle (`lantern-<version>-arm64.tar.zst`), fetch the
+   installer from the newest release:
+   `curl -fsSLO https://github.com/j4ckxyz/lantern/releases/latest/download/install.sh`.
+3. **Install.** `sudo bash install.sh --latest` (or `--bundle <the bundle>`; the installer checks
+   either against its checksums). It installs packages, makes the `lantern` and `kiosk`
    accounts, edits `config.txt` and `cmdline.txt` (backing both up), turns the screen and touch to
    landscape, and enables the service and the screen. Show me the summary it prints.
 4. **Tailscale.** `tailscale status`. If it is not logged in, run `sudo tailscale up --ssh` and give
