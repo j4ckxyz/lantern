@@ -133,6 +133,25 @@ def test_hermes_starts_and_opens_chats_once_its_reply_is_done(run, short_tmp, de
     run(main())
 
 
+def test_a_new_chat_hermes_asks_for_in_its_reply_stays_once_the_reply_is_done(run, short_tmp, desk_ctx):
+    # The reply's own change to the main chat comes after the fresh chat, and is not someone
+    # carrying on with it elsewhere.
+    async def main():
+        async with desk_ctx(short_tmp, word_delay=0.1) as (fake, service, screen):
+            await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
+            start = len(screen.events)
+            await screen.op("send", text="hello there")
+            await screen.wait("turn.start", after=start)
+            assert _value(await fake.mcp_call("new_chat", {})) == {"new_chat": "once this reply is finished"}
+            await screen.wait("turn.end", after=start)
+            fresh = await screen.wait("view", after=start)
+            assert fresh["view"]["fresh"]
+            await asyncio.sleep(2)  # the refresh after the reply's change has been and gone
+            assert [e for e in screen.events[start:] if e["type"] == "view"] == [fresh]
+            assert service.conversation.view.get("fresh")
+    run(main())
+
+
 def test_hermes_locks_the_screen_and_only_a_person_unlocks_it(run, short_tmp, desk_ctx):
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):
