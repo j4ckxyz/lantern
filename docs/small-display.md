@@ -102,7 +102,8 @@ the panel's size (`make display-shots` draws them).
 - **Resting:** after two minutes with nothing new, it shows its lock screen: a large clock, or,
   once Hermes has set some widgets (its `put_widget` tool), a smaller clock above them. Two small
   widgets sit side by side and a wide one goes across; more than fit take turns every 8 seconds.
-  After ten minutes the panel goes off. Between 23:00 and 07:00 it goes off at two minutes instead of resting. A new message
+  After ten minutes the panel goes off. Hermes can lock it at once when you ask ("lock the desk",
+  or "turn the screen off" for a dark panel); then only a touch or a key wakes it. Between 23:00 and 07:00 it goes off at two minutes instead of resting. A new message
   or a touch (or a key) wakes it, and **the touch that wakes it does nothing else**: touches and
   keys are ignored for 0.3 seconds after waking, so a tap on a dark screen can never answer an
   approval. These are

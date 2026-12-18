@@ -161,6 +161,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `prompt.close` | `id` | That prompt was answered or withdrawn |
 | `attention` | `profile`, `session_id`, `preview` | A new message arrived in a main chat the screen is not showing (a routine, your phone). Wakes the screen outside quiet hours |
 | `notice` | `text`, `level` (`info`, `warning`, `error`), `ttl_s` | A short message to show for a while |
+| `lock` | `off` | Hermes asked for the lock screen (`lock_screen`): show it now, or with `off` switch the screen off (a screen that cannot shows its lock screen). Only a person's touch or key ends it, not anything that arrives meanwhile, though a question or an approval for them still shows |
 | `settings` | `settings` | Settings changed |
 | `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM |
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |

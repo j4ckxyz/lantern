@@ -103,6 +103,15 @@ Asked for on 19 November 2026, after the first build:
   words on the panel's 30 by 9.
   `short_reply_words` overrides it. Spoken messages now carry the note too (they did not), and
   **Ctrl+L** on the small display asks for the longer answer to the newest reply.
+- **Hermes does what the keyboard can, and no more** (17 December 2026). Asked by voice, Hermes
+  can lock the desk, start or open a chat, and change and restore the settings that shape how the
+  desk looks, sounds and rests (`config.HERMES_SETTINGS`), through the desk's MCP tools. Since
+  Hermes can also read the owner's email, the service enforces a line Hermes cannot cross,
+  whatever a tool is sent: it never unlocks the desk, answers an approval, changes the lock's
+  timing, its own reach (`hermes_tools`, `hermes_screenshots`), where voice goes, or the hardware
+  set-up, and never sees a secret (`config.OWNER_ONLY`, each with its reason). Every setting is
+  in one list or the other, which a test checks, so a new one has to be placed. A chat Hermes
+  asks for waits for the reply it is writing, and every change shows on the screen.
 - **A message's menu** (19 November 2026). Hold a message (480 ms) or right-click it: six emoji
   reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
   only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply

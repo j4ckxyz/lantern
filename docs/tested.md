@@ -507,6 +507,21 @@ Pi.
   `MEDIA:` path, which its `vision_analyze` tool can open; the cache is cleared after 24 hours.
 - The Python suite (280), Vitest (31) and Playwright (171) pass.
 
+## Hermes doing what the keyboard can, on a development machine (17 December 2026, night)
+
+- Run here, against the fake Hermes through the desk's real MCP server: `lock_screen` (the event
+  reaches the screen; on the small display it rests through Hermes's own reply, goes dark when
+  asked, still shows an approval, and only a person's wake ends it), `change_settings` (written
+  to `settings.toml`, applied, shown on the screen, the value before given back), every owner-only
+  setting refused with nothing in the same call changed, a look by name, `restore_defaults` for
+  one setting and for all (lines commented out, Hermes's colours dropped), `new_chat` waiting
+  for a reply being written, `list_chats` and `open_chat`, and `desk_status` describing the small
+  display with no secret in it.
+- The touch screen locks on the `lock` event through the lock it already had (`lantern:lock`),
+  and a Playwright flow checks it in the browser against the mock: Hermes locks it, its reply
+  arriving underneath does not wake it, a touch does.
+- Not yet run against a real Hermes: whether Hermes picks these tools when asked by voice.
+
 ## Widgets on the small display's lock screen, on a development machine (17 December 2026, night)
 
 - Found on the Pi: Hermes's widgets never showed on the 2.8 inch panel, because the small display

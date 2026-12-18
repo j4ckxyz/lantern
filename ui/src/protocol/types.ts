@@ -303,6 +303,7 @@ export type ServerEvent =
   | { type: 'attention'; profile: string; session_id: string; preview: string }
   | { type: 'notice'; text: string; level: 'info' | 'warning' | 'error'; ttl_s: number }
   | { type: 'settings'; settings: Partial<Settings> }
+  | { type: 'lock'; off?: boolean }
   | { type: 'speech.start'; id: string; message_id: string; sample_rate: number }
   | { type: 'speech.end'; id: string; reason: 'done' | 'stopped' | 'error'; error?: string }
   | { type: 'speech.clip'; id: string; message_id: string; url: string }

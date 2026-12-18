@@ -364,6 +364,7 @@ class Display:
             if name in ("hold", "drop", "send", "cancel") and self.painter.pressed == "talk":
                 self.painter.pressed = ""  # the dock's pill was lit while the hold began
             if name == "wake":
+                self.model.locked = self.model.locked_off = False  # a person, so Hermes's lock is over
                 self.model.activity_at = now
                 self.painter.armed_at = now + ARM_S  # the touch that woke it answers nothing
             elif name == "press":

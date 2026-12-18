@@ -29,6 +29,9 @@ log = logging.getLogger("lantern.conversation")
 PAGE = 120  # stored rows per page; tool calls are rows too, so a page shows fewer messages
 # After a command Hermes did not finish in time, how long the desk waits before sending another.
 COMMAND_COOL_DOWN_S = 180
+# A fresh chat shown this soon after a reply ends (Hermes asked for it in that reply): a change to
+# the main chat reaching the desk up to this long after it is that reply's, not someone carrying on.
+FRESH_SETTLE_S = 2.0
 
 # The desk's style, carried by the desk's own messages (never by the chat itself, which the phone
 # and computer share): short but complete answers on a small screen, or the full answer when asked.
@@ -125,6 +128,8 @@ class Conversation:
         self._used = 0.0  # when someone last opened or used the open chat, for the quiet spell
         self._mains: Dict[str, float] = {}  # profile -> last_active of its main chat, for "attention"
         self._refresh_task: Optional[asyncio.Task] = None
+        self._turn_ended_at = float("-inf")  # on the monotonic clock, like _news_from
+        self._news_from = float("-inf")  # a change reaching the desk before this is no news for a fresh chat
         self._open_lock = asyncio.Lock()
         self.on_reply: Optional[Callable[[Dict[str, Any]], None]] = None
         self._commands: Dict[str, List[Dict[str, Any]]] = {}
@@ -176,6 +181,9 @@ class Conversation:
                 self.view["earlier"] = earlier  # its profile is the desk's own note: public_view drops it
             self._loaded = 0
             self._used = time.time()
+            now = time.monotonic()
+            settle = FRESH_SETTLE_S if now - self._turn_ended_at < FRESH_SETTLE_S else 0.0
+            self._news_from = now + settle
             self._save_state()
             self.emit({"type": "view", "view": self.public_view()})
             return self.public_view()
@@ -782,6 +790,7 @@ class Conversation:
         items = turn["media"] + [self.media.add(self.view["profile"], p, v) for p, v in found]
         own = self._own_turn
         self.turn, self._own_turn = None, False
+        self._turn_ended_at = time.monotonic()
         if own:
             self._quiet_until = time.time() + 6  # the change notice for our own turn is not news
         last = self.view["messages"][-1] if self.view["messages"] else None
@@ -806,16 +815,16 @@ class Conversation:
     def _schedule_refresh(self, reload_view: bool = False) -> None:
         if self._refresh_task and not self._refresh_task.done():
             self._refresh_task.cancel()
-        self._refresh_task = asyncio.ensure_future(self._refresh_later(reload_view))
+        self._refresh_task = asyncio.ensure_future(self._refresh_later(reload_view, time.monotonic()))
 
-    async def _refresh_later(self, reload_view: bool) -> None:
+    async def _refresh_later(self, reload_view: bool, changed_at: float) -> None:
         await asyncio.sleep(0.8)  # a burst of changes becomes one refresh
         try:
             before = self._mains.get(self.view["profile"])
             await self.refresh_profiles()
             mine = self._mains.get(self.view["profile"])
             if (self.view.get("fresh") and before is not None and mine is not None and mine > before + 0.5
-                    and self.hermes is not None):
+                    and changed_at > self._news_from and self.hermes is not None):
                 # The phone or a routine carried on with the main chat: it is not quiet any more.
                 log.info("the main chat carried on elsewhere; opening it again")
                 await self.open(self.view["profile"], None)
