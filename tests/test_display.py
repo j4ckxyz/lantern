@@ -410,9 +410,13 @@ def test_the_display_shows_a_widget_hermes_sets_and_says_when_it_is_locked(run, 
                 try:
                     await until(resting, what="the lock screen")
                 except AssertionError:
-                    m = display.model
-                    raise AssertionError(f"no lock screen: mode {display.painter.mode}, state {m.state}, "
-                                         f"turn {m.turn}, prompt {m.prompt}, pairing {m.pairing}, voice {m.voice}")
+                    m, p, now = display.model, display.painter, time.monotonic()
+                    timing = {k: m.settings.get(k) for k in ("lock_after_s", "dim_after_s", "off_after_s")}
+                    raise AssertionError(
+                        f"no lock screen: mode {p.mode}, state {m.state}, turn {m.turn}, prompt {m.prompt}, "
+                        f"pairing {m.pairing}, voice {m.voice}, rests after {painter_mod.rest_after(m.settings)} s, "
+                        f"idle {p._idle_for(m, now):.0f} s, a page turned {now - p._turned_at:.1f} s ago, "
+                        f"{len(m.messages)} messages, {timing}")
                 assert "Bins out tonight" in " ".join(display.painter.shown)  # a small card: two lines
                 await until(lambda: service.desk.screen == "lock", what="the service told")
                 status, _ = await service.desk.call("desk_status", {})
