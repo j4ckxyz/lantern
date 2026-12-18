@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -25,6 +26,7 @@ from typing import Any, Dict, Optional, Set, Tuple
 
 from . import __version__, config
 from . import address
+from . import mcp
 from . import theme as theme_mod
 from .auth import Auth
 from .bridge import Bridge
@@ -41,6 +43,12 @@ log = logging.getLogger("lantern.service")
 SETUP, SIGNIN, CONNECTING, OFFLINE, READY = "setup", "signin", "connecting", "offline", "ready"
 SOCKET_LIMIT = 4 * 1024 * 1024
 NO_VOICE_KEY = "Voice needs an OpenRouter key. Over SSH, run: lantern stt-key"
+# Hermes looking at the screen (look_at_screen): at most one picture this often, the screen's
+# answer waited for this long, and no bigger than this.
+CAPTURE_EVERY_S = 10.0
+CAPTURE_WAIT_S = 5.0
+CAPTURE_MAX = 2 * 1024 * 1024
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 class _Client:
@@ -50,6 +58,7 @@ class _Client:
         self.kind = kind
         self._send_text, self._send_bytes, self._close = send_text, send_bytes, close
         self.queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=2000)
+        self.captures = False  # it said capture.able: it can draw what it shows as a picture
 
     def send(self, msg: Dict[str, Any]) -> None:
         self._put(json.dumps(msg, separators=(",", ":"), ensure_ascii=False))
@@ -149,6 +158,9 @@ class Service:
         self._voice_sent_at = 0.0  # when a transcript went to Hermes, to time its first words
         self._voice_available = False  # as the last hello said
         self.desk = DeskHost(self.home, self.broadcast)
+        self.desk.screen_picture = self.picture_for_hermes
+        self._captures: Dict[str, Tuple[_Client, "asyncio.Future[Dict[str, Any]]"]] = {}
+        self._captured_at = -1e9  # when Hermes last asked to see the screen (monotonic)
         self.reactions_seen: Optional[bool] = None  # Hermes's display.message_reactions, once known
         self._settings_seen: Optional[Tuple[int, int, int]] = None  # settings.toml as last read
         self._look_seen: Optional[Tuple[str, Any]] = None  # the look's name and its file, as last read
@@ -557,6 +569,55 @@ class Service:
         if req is not None:
             client.send({"type": "result", "req": req, "op": op, "ok": True, **(result or {})})
 
+    # -- Hermes looking at the screen ----------------------------------------------------------
+
+    async def picture_for_hermes(self) -> mcp.Picture:
+        """A PNG of what the screen shows, for Hermes's look_at_screen. Only when the person
+        turned hermes_screenshots on in settings.toml (a file-only setting), never of the lock
+        screen or while the desk is being set up, at most one every CAPTURE_EVERY_S, and only from
+        a client that can draw itself, which refuses too when resting, dark or half typed. Every
+        picture shows a notice on the screen and leaves a line in the log; none is kept."""
+        values, _ = config.read_settings_file(config.settings_path(self.home))
+        if values.get("hermes_screenshots") is not True:
+            raise LanternError("The desk's owner has not let Hermes see the screen. They can turn on "
+                               "hermes_screenshots in the desk's settings.toml.")
+        if self.state != READY or (self.pairing is not None and self.pairing.state in ("waiting", "working")):
+            raise LanternError("The desk is being set up, so it shows nothing to Hermes.")
+        if self.desk.screen == "lock":
+            raise LanternError("The desk is locked. Hermes never sees the lock screen.")
+        now = time.monotonic()
+        if now - self._captured_at < CAPTURE_EVERY_S:
+            wait = int(CAPTURE_EVERY_S - (now - self._captured_at)) + 1
+            raise LanternError(f"One picture every {int(CAPTURE_EVERY_S)} seconds. Try again in {wait} s.")
+        client = next((c for c in self.clients if c.captures), None)
+        if client is None:
+            raise LanternError("No screen here can take a picture of itself. Only the small display can, for now.")
+        self._captured_at = now
+        cid = f"c{uuid.uuid4().hex[:10]}"
+        future: "asyncio.Future[Dict[str, Any]]" = asyncio.get_running_loop().create_future()
+        self._captures[cid] = (client, future)
+        try:
+            client.send({"type": "capture", "id": cid})
+            answer = await asyncio.wait_for(future, CAPTURE_WAIT_S)
+        except asyncio.TimeoutError:
+            raise LanternError("The screen did not answer.") from None
+        finally:
+            self._captures.pop(cid, None)
+        if answer.get("error"):
+            log.info("Hermes asked to see the screen; it said no: %s", str(answer["error"])[:200])
+            raise LanternError(str(answer["error"])[:200])
+        try:
+            data = base64.b64decode(str(answer.get("png") or ""), validate=True)
+        except (ValueError, binascii.Error):
+            data = b""
+        if not data.startswith(PNG_MAGIC) or len(data) > CAPTURE_MAX:
+            raise LanternError("The screen did not send a picture.")
+        self.broadcast({"type": "notice", "text": "Hermes looked at the screen.", "level": "info", "ttl_s": 8})
+        log.info("Hermes looked at the screen (%d bytes)", len(data))
+        width, height = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        return mcp.Picture(data, note=f"The desk's screen as it is now, {width}x{height} pixels. To see it, "
+                                      "look at the picture (vision_analyze takes its MEDIA path).")
+
     # -- operations ---------------------------------------------------------------------------
 
     def _ready(self) -> None:
@@ -614,6 +675,15 @@ class Service:
             return await self.conversation.run_command(text)
         if op == "screen":
             self.desk.screen = "lock" if msg.get("view") == "lock" else "chat"
+            return None
+        if op == "capture.able":
+            if client is not None:
+                client.captures = True
+            return None
+        if op == "capture.done":
+            asked = self._captures.get(str(msg.get("id") or ""))
+            if asked is not None and asked[0] is client and not asked[1].done():
+                asked[1].set_result(msg)
             return None
         if op == "widgets.clear":
             self.desk.widgets.set_all([])

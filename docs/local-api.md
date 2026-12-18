@@ -171,6 +171,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `features` | `features` | What the connected Hermes can do changed (an older Hermes showed it lacks something). The screen hides what is false |
 | `speech.clip` | `id`, `message_id`, `url` | The whole reply as one clip (`/media/<id>`), for a Hermes voice that cannot stream; play it instead of PCM frames. `speech.end` follows straight away |
 | `voice` | `id`, `state`, `text?`, `message_id?`, `error?` | Where a voice message is (below). `state` is `listening`, `transcribing`, `transcript` (with `text` and the `message_id` it was sent as), `cancelled` or `error` (with `error`, a sentence) |
+| `capture` | `id` | Hermes asked to see the screen ([below](#hermes-looking-at-the-screen)). Sent only to a client that said `capture.able`, and only after the service's own checks. Answer with `capture.done` |
 
 A turn reads `turn.start` → (`turn.delta` | `turn.activity` | `prompt`)* → `message` → `turn.end`.
 Commentary before the answer arrives as a `message` with `interim: true`.
@@ -212,6 +213,8 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed; the answer comes when that is done |
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
 | `voice.check` | | `voice` | Look for the OpenRouter key again (`lantern stt-key` sends this after saving or clearing it). When that changes whether voice is available, every client gets a fresh `hello` |
+| `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display says so when it connects |
+| `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
 
 ### Settings
 
@@ -265,3 +268,30 @@ with the key only it can read, and keeps the audio in memory until that request 
 there was nothing but silence, the answer is an `error` ("I didn't catch that.") and nothing is
 sent. Recording, sending and transcribing take at most 60 s, 64 KB a message and 15 s
 respectively; past those the answer is an `error` too.
+
+## Hermes looking at the screen
+
+Hermes's `look_at_screen` tool (the desk as an MCP server) asks for a picture of the screen, to
+check how something looks. It is off unless the person turns on `hermes_screenshots` in
+settings.toml: it is a file-only setting, so no screen, `settings.set`, or anything Hermes can
+reach can turn it on.
+
+```text
+Hermes → look_at_screen
+            service checks: the setting is on, the desk is ready, no setup page is open,
+            the screen is not the lock screen, the last picture was 10 s ago or more,
+            and a client said capture.able
+         ← {"type": "capture", "id": "c1"}               (to that client only)
+→ {"op": "capture.done", "id": "c1", "png": "..."}    (or "error": "Someone is typing on the desk.")
+         ← {"type": "notice", "text": "Hermes looked at the screen.", ...}   (to every client)
+Hermes ← the picture
+```
+
+The client checks again from what it knows and refuses, with a sentence, while the screen is
+resting or dark, while the desk is being set up or a pairing code shows, while something is half
+typed, and while a voice message is being recorded. The service waits 5 s for the answer. The
+picture goes only to Hermes (as an MCP image, after a sentence saying what it is), is never
+written to disk on the desk, and every picture shows the notice and leaves a line in the service's
+log. Only the small display (`lantern display`) can take one for
+now; with only the touch screen connected, the answer is that no screen here can.
+

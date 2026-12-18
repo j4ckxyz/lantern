@@ -158,10 +158,12 @@ def test_import_refuses_a_pack_with_anything_wrong_and_writes_nothing(desk_files
 
 def test_hermess_tools_change_only_colours_widgets_and_notices(tmp_path, monkeypatch):
     """Hermes reaches the desk only through its MCP tools: they can never change a setting (the lock
-    screen's timing, the desk's tools, who it talks to), and never read anything back but their own."""
+    screen's timing, the desk's tools, who it talks to), and never read anything back but their own, and
+    a picture of the screen when the person allows it in settings.toml (test_screenshot.py)."""
     monkeypatch.setenv("LANTERN_CONFIG", str(tmp_path))
     assert {t["name"] for t in mcp.TOOLS} == {"desk_status", "set_widgets", "put_widget", "update_widget_data",
-                                              "remove_widget", "set_theme", "reset_theme", "show_notice"}
+                                              "remove_widget", "set_theme", "reset_theme", "show_notice",
+                                              "look_at_screen"}
     desk = DeskHost(tmp_path, lambda event: None, port=0)
     before = config.settings_path().read_text() if config.settings_path().exists() else None
     for name, args in [("set_theme", {"lock_after_s": 0}), ("set_theme", {"accent": "#3fb6ff", "colours": "x"}),

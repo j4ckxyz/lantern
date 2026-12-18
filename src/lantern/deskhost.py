@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from . import config, theme as theme_mod
 from .errors import LanternError
@@ -77,6 +77,8 @@ class DeskHost:
         self.status: Dict[str, Any] = {"state": "off", "url": "", "error": "", "calls": 0}
         self.last_used = 0.0          # when someone last did something on the desk
         self.screen = "chat"          # what the screen is showing: chat or lock
+        # look_at_screen: the service's picture of the screen, with its own checks (None: no screen)
+        self.screen_picture: Optional[Callable[[], Awaitable[Any]]] = None
 
     def _save(self) -> None:
         config.write_private(self.home / "mcp.json",
@@ -160,8 +162,12 @@ class DeskHost:
 
     async def call(self, name: str, args: Dict[str, Any]) -> Tuple[Any, bool]:
         try:
+            if name == "look_at_screen":
+                if self.screen_picture is None:
+                    return "This desk cannot show Hermes its screen.", True
+                return await self.screen_picture(), False
             return self._call(name, args), False
-        except (WidgetError, theme_mod.ThemeError) as exc:
+        except LanternError as exc:  # WidgetError and ThemeError are ones too
             return str(exc), True
 
     def _call(self, name: str, args: Dict[str, Any]) -> Any:

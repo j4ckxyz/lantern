@@ -489,7 +489,29 @@ Pi.
   no widgets.
 - The Python suite (277), Vitest (31) and Playwright (171) pass.
 
+## Hermes looking at the screen, on a development machine (17 December 2026, at the end)
+
+- **Against the service, the stand-in Hermes and the small display** (in memory, 320x240,
+  RGB565): `look_at_screen` refused while `hermes_screenshots` is off, then a 320x240 PNG once it
+  is on, with "Hermes looked at the screen." on both screens and a line in the log; a second
+  picture within 10 s refused; refused with something half typed, while resting, while dark, and
+  on the lock screen; refused again once the file turns it off.
+- **The service on its own:** nobody asked when no client said `capture.able` (the touch screen
+  cannot); something that is not a PNG, a refusal from the screen, and no answer within the wait
+  all come back to Hermes as errors. A screen's `settings.set` and Hermes's tools cannot turn it
+  on.
+- **The official MCP SDK client** (`mcp==2.3.0`, as before) reads the answer as a sentence and
+  an image (`TextContent`, `ImageContent`) with the PNG intact.
+- **Hermes's side, read and not run:** in Hermes's source on this machine (0.14.0,
+  `tools/mcp_tool.py`), an MCP image is saved to its image cache and given to the model as a
+  `MEDIA:` path, which its `vision_analyze` tool can open; the cache is cleared after 24 hours.
+- The Python suite (280), Vitest (31) and Playwright (171) pass.
+
 ## Not run yet
+
+- **Hermes looking at the screen with a real Hermes.** Not run: a live Hermes calling
+  `look_at_screen`, what its newer MCP client does with the picture, and its vision model reading
+  the small display's 8x16 text. Nor the touch screen, which cannot take a picture of itself yet.
 
 - **Short replies, reactions and the message menu against a real Hermes.** To check live: a desk
   message gets a short answer while the same question from another client does not, the main
