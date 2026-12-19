@@ -13,7 +13,7 @@ Replies are scripted by words in the message:
     links   a reply with links                             voice   a spoken reply ([[audio_as_voice]])
     approve an approval request                            ask     a question with choices, then one without
     error   a failed turn                                  long    a long reply: headings, a table, code
-    reasoning  thinks for a while before answering
+    reasoning  thinks for a while before answering      draw    a picture as Markdown, ![a fox](/its/path.png)
 
 Anything else is echoed with a little Markdown. Needs ``aiohttp`` (in the ``dev`` extra).
 """
@@ -234,6 +234,7 @@ class FakeHermes:
         self._add("cron-1", "assistant", "Backup finished.", now - 7000)
         self.files: Dict[str, bytes] = {
             f"{self.home}/cache/images/garden.png": png(320, 200, (38, 70, 120), (120, 180, 120)),
+            f"{self.home}/cache/images/fox.png": png(240, 240, (150, 70, 30), (240, 170, 90)),
             f"{self.home}/cache/audio/tts_reply.wav": wav(tone_pcm(2.5)),
             f"{self.home}/cache/documents/report.pdf": b"%PDF-1.4\n% a stand-in report\n",
         }
@@ -902,6 +903,9 @@ class FakeHermes:
             reply = (f"Here is the garden plan, the recording and the report.\n\nMEDIA:{self.home}/cache/images/garden.png\n"
                      f"MEDIA:{self.home}/cache/audio/tts_reply.wav\n**MEDIA:{self.home}/cache/documents/report.pdf**\n\n"
                      "An example that must stay text: `MEDIA:/not/a/delivery.png`")
+        elif "draw" in low:
+            # What an image tool's saved file looks like when a model writes it for a screen.
+            reply = f"Here is the fox I drew:\n\n![a fox at dusk]({self.home}/cache/images/fox.png)\n\nWant it brighter?"
         elif "voice" in low:
             reply = f"[[audio_as_voice]]\nMEDIA:{self.home}/cache/audio/tts_reply.wav"
         elif "links" in low:

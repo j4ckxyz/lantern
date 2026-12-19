@@ -217,7 +217,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
 | `voice.check` | | `voice` | Look for the OpenRouter key again (`lantern stt-key` sends this after saving or clearing it). When that changes whether voice is available, every client gets a fresh `hello` |
 | `screen.size` | `cols`, `rows` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The small display says so when it connects and when its text size changes |
-| `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display says so when it connects |
+| `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display and the native screen say so when they connect |
 | `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
 
 ### A settings screen

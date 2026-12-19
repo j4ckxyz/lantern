@@ -103,9 +103,9 @@ def test_only_a_screen_that_says_it_can_is_asked_and_it_must_send_a_picture(run,
         config.write_settings({"hermes_screenshots": True}, short_tmp)
         async with desk_ctx(short_tmp) as (fake, service, screen):
             await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
-            # The touch screen cannot draw itself (yet): nobody is asked.
+            # The touch screen in a browser cannot draw itself: nobody is asked.
             nobody = await fake.mcp_call("look_at_screen", {})
-            assert nobody["isError"] and "Only the small display" in _text(nobody)
+            assert nobody["isError"] and "No screen here can take a picture" in _text(nobody)
             assert not screen.of("capture")
 
             # A client that says it can is asked, and only it may answer.

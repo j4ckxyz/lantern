@@ -69,6 +69,97 @@ fn safe_link(url: &str) -> Option<String> {
     Some(url.trim().replace('<', "%3C").replace('>', "%3E").replace(['\n', '\r'], ""))
 }
 
+/// Whether `url` is a picture on the web: an http or https address whose path ends as a picture
+/// does, or on a host Hermes's image tools hand out. Hermes's own chat adapters send the same ones
+/// as pictures (`gateway/platforms/base.py`, `_IMAGE_URL_MARKERS`).
+fn picture_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
+        return false;
+    };
+    if rest.is_empty() || rest.chars().any(|c| c.is_whitespace() || c == '<' || c == '>') {
+        return false;
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let path = rest.split(['?', '#']).next().unwrap_or("");
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|e| path.ends_with(e))
+        || ["fal.media", "fal-cdn", "replicate.delivery"].iter().any(|h| host.contains(h))
+}
+
+/// A line that is only a picture's address (`https://…/fox.png`, or the same in `<…>`) becomes
+/// a picture, outside code: models often paste what an image tool gave them as it came.
+fn pictures_from_addresses(markdown: &str) -> std::borrow::Cow<'_, str> {
+    let mut fence: Option<(char, usize)> = None;
+    let mut out = String::new();
+    let mut changed = false;
+    for line in markdown.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let trimmed = body.trim();
+        let indent = body.len() - body.trim_start().len();
+        if indent <= 3 {
+            let mark = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+            if let Some(c) = mark {
+                let run = trimmed.chars().take_while(|x| *x == c).count();
+                if run >= 3 {
+                    match fence {
+                        None => fence = Some((c, run)),
+                        Some((f, n)) if f == c && run >= n && trimmed.chars().all(|x| x == c) => fence = None,
+                        _ => {}
+                    }
+                    out.push_str(line);
+                    continue;
+                }
+            }
+        }
+        let url = trimmed.strip_prefix('<').and_then(|u| u.strip_suffix('>')).unwrap_or(trimmed);
+        if fence.is_none() && indent <= 3 && picture_url(url) {
+            out.push_str(&format!("![](<{}>)", url.replace('<', "%3C").replace('>', "%3E")));
+            out.push_str(&line[body.len()..]);
+            changed = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    if changed {
+        std::borrow::Cow::Owned(out)
+    } else {
+        std::borrow::Cow::Borrowed(markdown)
+    }
+}
+
+/// An `<img src="…" alt="…">` tag's picture, when its address is on the web. Anything else in the
+/// HTML stays text.
+fn html_picture(html: &str) -> Option<(String, String)> {
+    let t = html.trim();
+    if !t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("<img")) || !t.ends_with('>') {
+        return None;
+    }
+    let attr = |name: &str| -> Option<String> {
+        let lower = t.to_ascii_lowercase();
+        let mut from = 0;
+        while let Some(i) = lower[from..].find(name) {
+            let at = from + i;
+            from = at + name.len();
+            if !lower[..at].ends_with(|c: char| c.is_whitespace()) {
+                continue;
+            }
+            let rest = t[from..].trim_start().strip_prefix('=')?.trim_start();
+            let value = match rest.chars().next()? {
+                q @ ('"' | '\'') => rest[1..].split(q).next()?,
+                _ => rest.split(|c: char| c.is_whitespace() || c == '>').next()?.trim_end_matches('/'),
+            };
+            return Some(value.to_string());
+        }
+        None
+    };
+    let src = attr("src")?;
+    let lower = src.to_ascii_lowercase();
+    if !(lower.starts_with("https://") || lower.starts_with("http://")) || src.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some((src, attr("alt").unwrap_or_default()))
+}
+
 #[derive(Default)]
 struct Inline {
     out: String,
@@ -126,7 +217,8 @@ pub fn parse(markdown: &str) -> Vec<Block> {
         }
     };
 
-    for event in Parser::new_ext(markdown, options) {
+    let markdown = pictures_from_addresses(markdown);
+    for event in Parser::new_ext(&markdown, options) {
         if let Some((_, alt)) = image.as_mut() {
             match &event {
                 Event::End(TagEnd::Image) => {
@@ -254,8 +346,14 @@ pub fn parse(markdown: &str) -> Vec<Block> {
             }
             Event::Code(text) => inline.out.push_str(&code_span(&text)),
             Event::Text(text) => inline.out.push_str(&escape(&text)),
-            // Raw HTML is shown as the text it is.
-            Event::Html(text) | Event::InlineHtml(text) => inline.out.push_str(&escape(&text)),
+            // A picture's tag is a picture; any other raw HTML is shown as the text it is.
+            Event::Html(text) | Event::InlineHtml(text) => match html_picture(&text) {
+                Some((url, alt)) => {
+                    flush(&mut inline, &mut blocks, &lists, &mut item_marker, quote, heading);
+                    blocks.push(Block::Image { url, alt });
+                }
+                None => inline.out.push_str(&escape(&text)),
+            },
             Event::SoftBreak => inline.out.push(' '),
             Event::HardBreak => inline.out.push_str("  \n"),
             Event::FootnoteReference(text) => inline.out.push_str(&escape(&format!("[{text}]"))),
@@ -386,6 +484,31 @@ mod tests {
         assert_eq!(blocks[0], Block::Para("Look\\:".into()));
         assert_eq!(blocks[1], Block::Image { url: "https://example.com/g.png".into(), alt: "a garden".into() });
         assert_eq!(blocks[2], Block::Para("nice".into()));
+    }
+
+    #[test]
+    fn addresses_of_pictures_on_their_own_line_are_pictures() {
+        let md = "Here you go:\n\nhttps://v3.fal.media/files/abc/out\n\n<https://example.com/a/fox.PNG?w=2>\n\n\
+                  See https://example.com/b.png inline.\n\nhttps://example.com/page\n\n```\nhttps://example.com/c.png\n```";
+        let blocks = parse(md);
+        assert_eq!(blocks[1], Block::Image { url: "https://v3.fal.media/files/abc/out".into(), alt: "".into() });
+        assert_eq!(blocks[2], Block::Image { url: "https://example.com/a/fox.PNG?w=2".into(), alt: "".into() });
+        assert!(matches!(&blocks[3], Block::Para(t) if t.contains("b\\.png")), "{blocks:?}");
+        assert!(matches!(&blocks[4], Block::Para(_)), "{blocks:?}");
+        assert_eq!(blocks[5], Block::Code { lang: "".into(), text: "https://example.com/c.png".into() });
+        assert!(!picture_url("javascript:alert(1).png") && !picture_url("file:///etc/a.png"));
+    }
+
+    #[test]
+    fn img_tags_are_pictures_and_other_html_stays_text() {
+        let blocks =
+            parse("Look <img src=\"https://example.com/g.png\" alt='a garden'/> there\n\n<img src=x onerror=alert(1)>");
+        assert_eq!(blocks[0], Block::Para("Look".into()));
+        assert_eq!(blocks[1], Block::Image { url: "https://example.com/g.png".into(), alt: "a garden".into() });
+        assert_eq!(blocks[2], Block::Para("there".into()));
+        assert!(matches!(&blocks[3], Block::Para(t) if t.contains("\\<img")), "{blocks:?}");
+        assert_eq!(html_picture("<IMG SRC=https://e.com/a.jpg>"), Some(("https://e.com/a.jpg".into(), "".into())));
+        assert_eq!(html_picture("<img data-src=\"https://e.com/a.jpg\">"), None);
     }
 
     #[test]

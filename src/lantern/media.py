@@ -48,6 +48,14 @@ TAG_RE = re.compile(
 _FENCED_RE = re.compile(r"(^|\n)[ \t]*(```|~~~)[^\n]*\n.*?(\n[ \t]*\2[ \t]*(?=\n|$)|$)", re.DOTALL)
 _INLINE_RE = re.compile(r"`[^`\n]+`")
 _QUOTE_RE = re.compile(r"(?m)^[ \t]{0,3}>.*$")
+# A Markdown picture of a file on the Hermes host, ``![a chart](/home/me/.hermes/cache/images/c.png)``:
+# what the image tools return when they save a file, and what a model often writes for a screen. It
+# is delivered like a ``MEDIA:`` tag. A picture on the web stays in the text for the screen to show.
+_IMAGE_ALTERNATION = "|".join(e.lstrip(".") for e in IMAGE_EXTS if e != ".svg")
+LOCAL_IMAGE_RE = re.compile(
+    r"!\[[^\]\n]*\]\(\s*<?(?P<path>(?:file://)?(?:~/|/)[^\s<>()]+?\.(?:" + _IMAGE_ALTERNATION + r"))>?"
+    r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)""",
+    re.IGNORECASE)
 VOICE_MARK = "[[audio_as_voice]]"
 DOCUMENT_MARK = "[[as_document]]"
 
@@ -85,9 +93,14 @@ def extract(text: str) -> Tuple[List[Tuple[str, bool]], str]:
     found: List[Tuple[str, bool]] = []
     seen = set()
     spans: List[Tuple[int, int]] = []
-    for match in TAG_RE.finditer(scan):
-        path = _normalise(match.group("path"))
-        spans.append(match.span())
+    matches = [(m.span(), _normalise(m.group("path"))) for m in TAG_RE.finditer(scan)]
+    for m in LOCAL_IMAGE_RE.finditer(scan):
+        if not any(s < m.end() and m.start() < e for (s, e), _ in matches):
+            path = m.group("path")
+            matches.append((m.span(), path[len("file://"):] if path.lower().startswith("file://") else path))
+    matches.sort()
+    for span, path in matches:
+        spans.append(span)
         if path and "\x00" not in path and path not in seen:
             seen.add(path)
             found.append((path, voice and posixpath.splitext(path)[1].lower() in AUDIO_EXTS))

@@ -111,6 +111,20 @@ impl Frame {
         out
     }
 
+    /// The frame as PNG bytes, for Hermes's `look_at_screen`.
+    pub fn png(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        image::ImageEncoder::write_image(
+            image::codecs::png::PngEncoder::new(&mut out),
+            &self.rgb(),
+            self.width,
+            self.height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
     pub fn write_png(&self, path: &str) -> Result<(), String> {
         image::save_buffer(path, &self.rgb(), self.width, self.height, image::ExtendedColorType::Rgb8)
             .map_err(|e| e.to_string())
