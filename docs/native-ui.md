@@ -156,13 +156,15 @@ client of `ws://127.0.0.1:8765/ws`.
 - **Approvals** are answered only with `once` or `deny`, and the service enforces that (rule 4).
   The screen adds its own care, below.
 
-Two additions are worth making later, protocol first (rule 5):
+- **Hermes looking at the screen.** The screen says `capture.able` when it connects (not in a
+  desktop window, which Slint draws itself), and answers `capture` with a PNG of the frame it
+  last sent to the panel, 120 ms after asking so any change in flight is drawn first. It refuses
+  while locked, resting, recording or typed into, as the small display does; the service has
+  already checked the owner's `hermes_screenshots`.
 
-- `hello` from a screen could say what it is (`{"op": "screen", "size": [320, 240], "kind":
-  "native"}`), so `desk_status` and a platform hint can tell Hermes how much room it has.
-- Hermes's `look_at_screen` (being built in the config thread) needs a screen to hand over a
-  picture of itself. The native screen can do that cheaply: it already has its last frame in
-  memory and the PNG writer the screenshot tests use.
+One addition is worth making later, protocol first (rule 5): `hello` from a screen could say what
+it is (`{"op": "screen", "size": [320, 240], "kind": "native"}`), so `desk_status` and a platform
+hint can tell Hermes how much room it has.
 
 ## 4. Drawing on the Pi 4
 
@@ -236,6 +238,20 @@ whole-screen fades (question 5: software first, then measure).
 
 Pictures arrive as `Media` of kind `image` (`/media/<id>`), Markdown images and link previews
 (through `/proxy/image`) and avatars (`/avatar/<profile>`).
+
+A reply's pictures can be written several ways, and each is shown in the chat the same way:
+
+| Hermes writes | Where it is turned into a picture |
+|---|---|
+| `MEDIA:/path/on/the/hermes/host.png` | The service (`media.py`): a `Media` item, its bytes fetched from Hermes |
+| `![a fox](/path/on/the/hermes/host.png)` (or `file://`), what image tools save | The service, as a `MEDIA:` tag |
+| `![a fox](https://…)` | The screen (`markdown.rs`), through the service's proxy |
+| `<img src="https://…">` | The screen, the same way; any other HTML stays text |
+| A picture's `https` address alone on a line (ending `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, or on an image tool's host such as `fal.media`) | The screen, the same way; an address in a sentence stays text |
+
+These are the forms Hermes's own chat adapters send as pictures (`gateway/platforms/base.py`).
+Hermes learns them from `desk_status`'s `pictures`, so "show me a picture of…" needs no tool of
+its own. A local path or a page address in the middle of a sentence is never fetched.
 
 1. **Fetched** on the media thread, from the service only, at most two at a time.
 2. **Decoded** with the `image` crate (PNG, JPEG, GIF's first frame, WebP) under limits: 8192

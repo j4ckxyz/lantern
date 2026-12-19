@@ -46,6 +46,12 @@ NO_VOICE_KEY = "Voice needs an OpenRouter key. Over SSH, run: lantern stt-key"
 # Hermes looking at the screen (look_at_screen): at most one picture this often, the screen's
 # answer waited for this long, and no bigger than this.
 CAPTURE_EVERY_S = 10.0
+# How Hermes shows a picture on the desk: told in desk_status, so "show me" needs no other tool.
+PICTURES_HELP = ("To show a picture on the desk, put it in your reply: MEDIA:/absolute/path.png for a file on your "
+                 "machine (an image tool's output), or ![what it shows](https://...) for one on the web. "
+                 "![...](/absolute/path.png) and a picture's https address on a line of its own work too. The desk "
+                 "scales it to fit the chat with its shape kept, never taller than most of the screen; the owner "
+                 "can open it whole. PNG, JPEG, GIF (first frame) and WebP; not SVG.")
 CAPTURE_WAIT_S = 5.0
 CAPTURE_MAX = 2 * 1024 * 1024
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -640,6 +646,7 @@ class Service:
                          for k in config.HERMES_SETTINGS},
             "looks": theme_mod.look_names(self.home),
             "owner_only": sorted(config.OWNER_ONLY),
+            "pictures": PICTURES_HELP,
         }
 
     async def desk_control(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -821,7 +828,8 @@ class Service:
             raise LanternError(f"One picture every {int(CAPTURE_EVERY_S)} seconds. Try again in {wait} s.")
         client = next((c for c in self.clients if c.captures), None)
         if client is None:
-            raise LanternError("No screen here can take a picture of itself. Only the small display can, for now.")
+            raise LanternError("No screen here can take a picture of itself. The native screen and the small display "
+                               "can; the touch screen in a browser cannot.")
         self._captured_at = now
         cid = f"c{uuid.uuid4().hex[:10]}"
         future: "asyncio.Future[Dict[str, Any]]" = asyncio.get_running_loop().create_future()

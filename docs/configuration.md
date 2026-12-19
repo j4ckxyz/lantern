@@ -489,8 +489,8 @@ that is up to Hermes: its MCP client keeps the picture in its image cache
 (`~/.hermes/cache/images/` on the Hermes machine, cleared after a day), and the model sees it
 through its vision tool, which sends it to whichever vision model Hermes is set up with. Anything
 on the screen at that moment is in it, so leave this off if the desk shows things you would not
-paste into a chat with Hermes. Only the small display can take a picture of itself for now; with
-the touch screen, Hermes is told that no screen here can.
+paste into a chat with Hermes. The native screen (`screen/`) and the small display can take a
+picture of themselves; with the touch screen in a browser, Hermes is told that no screen here can.
 
 ## What Hermes may change
 

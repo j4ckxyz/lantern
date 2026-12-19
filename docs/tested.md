@@ -654,6 +654,24 @@ it sends, or how two presses feel at 0.3 s; recording audio after a hold (the la
 was not there at the time, so the screen said it could not open the microphone, which shows the
 hold reached the recording); and the small display, which keeps its own tap and hold.
 
+## Pictures in every form, and Hermes seeing the native screen, on a development machine (19 December 2026)
+
+x86-64 laptop, release build without the window, headless at 320x240 in RGB565, against the
+stand-in Hermes and the real service. Nothing here has run on a Pi.
+
+- **A picture written as Markdown with a path on the Hermes host:** `lantern send "Please draw me
+  a fox"` made the stand-in answer `![a fox at dusk](<its home>/cache/images/fox.png)`. The
+  service took it out of the text as it does a `MEDIA:` tag, fetched it from the stand-in, and the
+  screen drew it under the words at 108x108, its shape kept.
+- **`look_at_screen` with the native screen:** with `hermes_screenshots = true`, a `tools/call` on
+  the desk's MCP endpoint answered with a 320x240 PNG of the chat showing that picture, and the
+  screen showed "Hermes looked at the screen."; `desk_status` carried the new `pictures` help.
+- **Tests:** `make test` (303) and `make screen-test` (90: bare picture addresses on a line of
+  their own become pictures but not in a sentence or in code; `<img src="https://...">` becomes a
+  picture and any other HTML stays text; base64). Not run: a picture's address on the web through
+  the proxy (the sandbox had no outside network), the refusals while locked, resting, recording or
+  typed into on a real panel, and the 120 ms wait before the picture on a Pi's slower frames.
+
 ## Not run yet
 
 - **The native screen on the Pi.** Not run yet: the desk went offline before the build reached

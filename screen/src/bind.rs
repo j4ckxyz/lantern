@@ -510,10 +510,25 @@ impl App {
                     return;
                 }
                 let kind = v.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+                if kind == "capture" {
+                    // Hermes asked to see the screen. Wait a frame, so what it sees is what is shown.
+                    let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    drop(a);
+                    let weak = Rc::downgrade(app);
+                    slint::Timer::single_shot(Duration::from_millis(120), move || {
+                        if let Some(app) = weak.upgrade() {
+                            app.borrow_mut().capture(&id);
+                        }
+                    });
+                    return;
+                }
                 let c = a.model.apply(&v);
                 if kind == "hello" {
                     let view = if a.locked { "lock" } else { "chat" };
                     a.ops.fire("screen", json!({ "view": view }));
+                    if crate::platform::with_frame(|_| ()).is_some() {
+                        a.ops.fire("capture.able", json!({})); // a desktop window cannot picture itself
+                    }
                     a.told_size = (0, 0);
                     a.tell_size();
                 }
@@ -1329,6 +1344,44 @@ impl App {
 
     pub fn asleep(&self) -> bool {
         self.sleep.screen != Screen::On
+    }
+
+    /// Why Hermes may not see the screen now, or None. The service has already checked that the
+    /// owner allows it, that the desk is set up and that it is not locked; the screen knows the rest.
+    fn capture_refusal(&self) -> Option<&'static str> {
+        if self.locked {
+            Some("The desk is locked. Hermes never sees the lock screen.")
+        } else if self.asleep() {
+            Some("The desk's screen is resting.")
+        } else if self.voice_busy() {
+            Some("Someone is talking to the desk.")
+        } else if !self.ui().get_draft().is_empty() || self.menu_typed.is_some() {
+            Some("Someone is typing on the desk.")
+        } else {
+            None
+        }
+    }
+
+    /// Answers the service's `capture`: a PNG of the frame on the panel, or why not.
+    pub fn capture(&mut self, id: &str) {
+        let answer = match self.capture_refusal() {
+            Some(why) => Err(why.to_string()),
+            None => crate::platform::with_frame(|f| f.png()).unwrap_or_else(|| {
+                Err("This screen is a desktop window, which cannot take a picture of itself.".into())
+            }),
+        };
+        match answer {
+            Ok(png) if png.len() <= 2 * 1024 * 1024 => {
+                self.ops.fire("capture.done", json!({ "id": id, "png": base64(&png) }));
+            }
+            Ok(_) => {
+                self.ops.fire("capture.done", json!({ "id": id, "error": "The picture was too big to send." }));
+            }
+            Err(why) => {
+                link::log::info(&format!("Hermes asked to see the screen: {why}"));
+                self.ops.fire("capture.done", json!({ "id": id, "error": why }));
+            }
+        }
     }
 
     /// Someone used the screen while it was on.
@@ -2737,6 +2790,24 @@ fn clock_in(zone: &str) -> (String, String) {
     (there.format("%H:%M").to_string(), note)
 }
 
+/// Standard base64 with padding, for the PNG `capture.done` carries.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n =
+            (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// The picture thread: fetches and prepares pictures one at a time, off the UI thread.
 pub fn picture_thread(
     endpoint: impl Fn() -> Option<Endpoint> + Send + 'static,
@@ -2753,4 +2824,21 @@ pub fn picture_thread(
             done(req.url, req.width, result);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_matches_the_standard() {
+        for (bytes, text) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (b"\xff\xfe\x00", "//4A"),
+        ] {
+            assert_eq!(super::base64(bytes), text);
+        }
+    }
 }

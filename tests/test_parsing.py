@@ -33,6 +33,22 @@ def test_unknown_extensions_stay_visible_and_duplicates_count_once():
     assert "MEDIA:/a/run.log" in text
 
 
+def test_markdown_pictures_of_files_on_the_hermes_host_are_delivered():
+    reply = ("Here it is:\n\n![a red fox](/home/h/.hermes/cache/images/fox.png)\n\nAnd ![b](file:///tmp/b.JPG \"t\"), "
+             "the web one ![w](https://example.com/w.png) stays, as do `![x](/tmp/x.png)`, a PDF ![d](/tmp/d.pdf) "
+             "and a relative ![r](pics/r.png).")
+    paths, text = media.extract(reply)
+    assert paths == [("/home/h/.hermes/cache/images/fox.png", False), ("/tmp/b.JPG", False)]
+    assert "fox" not in text and "/tmp/b.JPG" not in text
+    assert "![w](https://example.com/w.png)" in text and "`![x](/tmp/x.png)`" in text
+    assert "![d](/tmp/d.pdf)" in text and "![r](pics/r.png)" in text
+    # A path given both ways is one picture.
+    paths, text = media.extract("MEDIA:/tmp/a.png\n![a](/tmp/a.png)")
+    assert paths == [("/tmp/a.png", False)] and text == ""
+    # Quoted, it is an example.
+    assert media.extract("> ![q](/tmp/q.png)")[0] == []
+
+
 def test_a_tag_being_streamed_never_flashes():
     assert media.displayable("Here it is.\nMEDIA:/home/h/.her") == "Here it is."
     assert media.displayable("Here it is.\nME") == "Here it is."
