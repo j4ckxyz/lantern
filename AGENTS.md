@@ -2,7 +2,7 @@
 
 How to work on Lantern. `README.md` is the overview for people; `PLAN.md` is the plan and its
 milestones; `docs/local-api.md` is the contract between the screen and the service;
-`docs/configuration.md` is every setting, for a person or an agent setting a desk up; `docs/plugins.md` is a proposal for plugins, not built.
+`docs/configuration.md` is every setting, for a person or an agent setting a desk up; `docs/plugins.md` is a proposal for plugins, not built; `docs/cards.md` is a design for cards Hermes lays out in a reply, not built.
 
 ## What this is
 
