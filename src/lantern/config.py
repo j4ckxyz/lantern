@@ -58,6 +58,7 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "sounds": False,
     "sound_volume": 0.4,
     "speech_volume": 0.8,
+    "speech_speed": 1.0,
     "read_aloud": False,
     "brightness": 0.8,
     "dim_after_s": 120,
@@ -178,7 +179,7 @@ _CHOICES = {
 }
 _BOOLS = ("now_playing", "sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
           "off_during_quiet")
-_UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0),
+_UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "speech_speed": (0.7, 1.6), "brightness": (0.05, 1.0),
          "wake_sensitivity": (0.05, 0.95)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
@@ -238,7 +239,7 @@ ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
 # rests, and how it shows chats. Everything else is the owner's alone, for the reason given, which
 # is what Hermes is told if it tries (docs/configuration.md, "What Hermes may change").
 HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "sounds", "sound_volume", "speech_volume",
-                   "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
+                   "speech_speed", "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
                    "off_during_quiet", "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
                    "short_reply_words", "display_font", "button_press", "button_double", "button_hold")
 _HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
@@ -328,6 +329,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "speaker": ("sound", "The native screen's speaker for replies read aloud, as an ALSA device "
                          "(screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks"),
     "speech_volume": ("sound", "How loud replies are read aloud"),
+    "speech_speed": ("sound", "How fast replies are read aloud on the native screen: 1 is the voice's own pace, and its "
+                              "pitch stays the same"),
     "sounds": ("sound", "Thinking sounds while Hermes works. Not used yet"),
     "sound_volume": ("sound", "Their volume. Not used yet"),
     "mic": ("voice", "The microphone, as an ALSA device (arecord -L lists them). Empty: the first USB "
@@ -591,7 +594,7 @@ LABELS: Dict[str, str] = {
     "short_reply_words": "Words in a short answer", "now_playing": "Spotify when locked", "dim_after_s": "Rest after", "off_after_s": "Off after",
     "lock_after_s": "Lock after", "quiet_start": "Quiet from", "quiet_end": "Quiet until",
     "off_during_quiet": "Off all through quiet hours", "read_aloud": "Read replies aloud",
-    "speech_volume": "Reading volume", "sounds": "Thinking sounds", "sound_volume": "Sounds volume",
+    "speech_volume": "Reading volume", "speech_speed": "Reading speed", "sounds": "Thinking sounds", "sound_volume": "Sounds volume",
     "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",
     "stt_language": "Language you speak", "button": "The one button", "button_approval": "Button on approvals",
     "button_press": "Button: a press", "button_double": "Button: two presses", "button_hold": "Button: a hold",
@@ -683,8 +686,9 @@ def describe(values: Dict[str, Any], looks: List[str], profiles: List[str],
         elif key == "short_reply_words":
             kind, options = "number", list(_STEP_WORDS)
         elif key in _UNIT:
-            low = _UNIT[key][0]
-            kind, options = "number", sorted({low, *(i / 10 for i in range(11) if i / 10 >= low)})
+            low, high = _UNIT[key]
+            steps = (i / 10 for i in range(int(high * 10) + 1))
+            kind, options = "number", sorted({low, *(s for s in steps if s >= low)})
         elif key in _TIMES:
             kind, options = "time", [f"{h:02d}:{m:02d}" for h in range(24) for m in (0, 30)]
         elif key == "colours":

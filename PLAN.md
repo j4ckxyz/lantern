@@ -205,6 +205,7 @@ src/lantern/
   conversation.py   profiles, main chats, the open chat, turns, prompts, compaction
   media.py          MEDIA: tags, fetching through Hermes, image and audio proxying
   links.py          link previews (title, favicon) with strict fetch limits
+  voices.py         the voices Hermes may choose among, for each speech model
   reading.py        what of a reply is read aloud, sentence by sentence
   errors.py         the two errors the service speaks in
   fakehermes.py     the fake dashboard, promoted from tests for development
@@ -880,6 +881,9 @@ desk talking back, on a Sony SRS-XB12 over Bluetooth.
 | When | From the first sentence, while Hermes is still writing (`src/lantern/reading.py`). Code, links and brackets are left out or smoothed on the way to the voice, never on the screen | Waiting for the whole reply cost 4 to 5 seconds on the Pi |
 | Hermes's words | The desk's note says that the reply will be heard, only when it will | Hermes cannot tell, said that it couldn't speak, and wrote for a page |
 | Talking over it | The wake word stops the reply (and Hermes, if still writing) and records the next question. "Stop" alone is not sent. An answer that says the wake word's name is let finish | As Alexa does |
+| Another voice | Hermes can change its own voice when asked (`change_voice`), to one on the desk's short list for the speech model in use (`src/lantern/voices.py`). The desk writes that one value to Hermes's config. The model, address and key stay the owner's | Hermes reads email and web pages, which could try to steer it. The worst they can do here is a different voice |
+| Speed | `speech_speed`, done by the screen itself (WSOLA, the pitch stays) | Hermes 0.22.5 does not pass a speed on when it streams speech, and this works with every voice |
+| A slow answer | After 10 seconds without a word the header counts. The wake word works meanwhile: the next question replaces the one waited for, once something has been said. A stopped reply that Hermes never ends is given up after 6 seconds | One took 214 seconds to begin (24 December 2026) |
 | Hearing itself | While it speaks, and 0.8 s after, nothing is recorded, but the wake word is still listened for | There is no echo cancellation, so the voice has to be louder than the speaker at the microphone. A USB speakerphone with its own would do better |
 | New dependency | `symphonia` (MP3 and WAV, pure Rust), for a Hermes voice that cannot stream | Those voices send one MP3, which `aplay` cannot play |
 

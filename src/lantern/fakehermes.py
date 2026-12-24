@@ -883,6 +883,8 @@ class FakeHermes:
         self.interrupted.discard(runtime)
         await self._event(ws, "message.start", {"turn_id": turn_id}, runtime)
         status = "complete"
+        if "stuck" in low:  # a model that says nothing, and cannot be interrupted
+            await asyncio.sleep(3600)
         if "reasoning" in low:
             for chunk in ("Let me think", " about the", " best answer."):
                 await self._event(ws, "reasoning.delta", {"text": chunk}, runtime)

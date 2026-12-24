@@ -166,7 +166,8 @@ def test_hermess_widget_and_colour_tools_never_change_a_setting(tmp_path, monkey
     assert {t["name"] for t in mcp.TOOLS} == {"desk_status", "set_widgets", "put_widget", "update_widget_data",
                                               "remove_widget", "set_theme", "reset_theme", "show_notice",
                                               "look_at_screen", "lock_screen", "change_settings", "restore_defaults",
-                                              "new_chat", "list_chats", "open_chat", "list_fonts", "install_font"}
+                                              "new_chat", "list_chats", "open_chat", "list_fonts", "install_font",
+                                              "list_voices", "change_voice"}
     desk = DeskHost(tmp_path, lambda event: None, port=0)
     before = config.settings_path().read_text() if config.settings_path().exists() else None
     for name, args in [("set_theme", {"lock_after_s": 0}), ("set_theme", {"accent": "#3fb6ff", "colours": "x"}),

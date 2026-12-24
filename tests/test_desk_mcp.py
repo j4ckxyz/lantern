@@ -27,7 +27,7 @@ def test_it_adds_itself_to_hermes_as_soon_as_it_is_signed_in(run, short_tmp, des
             for profile in ("default", "sidequest-content"):
                 assert fake.mcp_servers[profile]["lantern-desk"]["url"] == url
             assert fake.mcp_reloads == 1  # open chats get the tools straight away
-            assert status["mcp"]["tools"] == 17
+            assert status["mcp"]["tools"] == 19
 
             # Reconnecting finds everything in place: nothing is changed, and no reload.
             for ws in list(fake.connections):

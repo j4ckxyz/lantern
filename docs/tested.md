@@ -793,6 +793,8 @@ and how the stylus feels are all untried.
   End to end against the stand-ins, headless at 320x240 with stand-ins for `aplay` and `arecord`: a
   reply was heard while it was still being written, "Alexa" over it stopped both the speaking and
   Hermes, and the question that followed was recorded without the reply in it, sent and answered aloud.
+  Speed, changing voice and slow answers, against the stand-ins only: a test tone at 0.7 to 1.6 times
+  its pace kept its pitch without clicks, but no voice has been heard through it.
   That nothing is recorded while it speaks is tested in `screen/src/speech.rs`.
 - **Widgets Hermes designs, with the real Hermes or on the device.** Not run: whether the model in use lays out a
   good one from the tool's description alone, and how one looks on the panel. Run on a development machine

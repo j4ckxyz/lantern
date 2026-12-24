@@ -33,7 +33,7 @@ SERVER_NAME = "lantern-desk"
 SCREEN_ANSWERS_S = 0.4  # after widgets change, how long the screen has to say which of them show
 # Tools that act through the service (service.py's desk_control): the screen, chats, settings.
 CONTROL_TOOLS = ("lock_screen", "change_settings", "restore_defaults", "new_chat", "list_chats", "open_chat",
-                 "list_fonts", "install_font")
+                 "list_fonts", "install_font", "list_voices", "change_voice")
 
 
 def tailnet_name() -> str:

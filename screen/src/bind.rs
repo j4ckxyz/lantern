@@ -146,6 +146,8 @@ struct Talk {
 }
 
 /// Holding the message box this long talks; sliding up this far (logical pixels) cancels.
+/// A silence this long before Hermes's first words is counted in the header.
+const SLOW: Duration = Duration::from_secs(10);
 const TALK_HOLD: Duration = Duration::from_millis(250);
 const TALK_CANCEL: f32 = 60.0;
 /// Calibration that nobody goes on with closes by itself.
@@ -225,6 +227,8 @@ pub struct App {
     pad: Option<Pad>,
     /// The address was given here, so signing in follows by itself.
     setting_up: bool,
+    /// The turn going on, and when it began by this screen's own clock.
+    turn_since: Option<(String, Instant)>,
     told_size: (i32, i32, bool),
     /// What the service last heard of the widgets on show.
     told_widgets: Value,
@@ -374,6 +378,7 @@ impl App {
             calibration: None,
             pad: None,
             setting_up: false,
+            turn_since: None,
             told_size: (0, 0, false),
             told_widgets: Value::Null,
             button_code: Arc::new(AtomicU32::new(0)),
@@ -1025,6 +1030,13 @@ impl App {
 
     // -- the header ---------------------------------------------------------------------------
 
+    /// How long Hermes has said nothing for, once that is long enough to wonder about.
+    fn waited(&self) -> Option<Duration> {
+        let turn = self.model.turn.as_ref().filter(|t| t.text.is_empty() && self.model.prompt.is_none())?;
+        let (id, since) = self.turn_since.as_ref()?;
+        (*id == turn.id).then(|| since.elapsed()).filter(|t| *t >= SLOW)
+    }
+
     fn refresh_header(&mut self) {
         let ui = self.ui();
         let mood = self.model.mood();
@@ -1041,6 +1053,10 @@ impl App {
         ui.set_initial(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into());
         ui.set_name(name.into());
         let (mut l1, mut l2) = self.model.header_lines();
+        if let Some(wait) = self.waited().filter(|_| l2.is_empty()) {
+            let time = format!("{}:{:02}", wait.as_secs() / 60, wait.as_secs() % 60);
+            l2 = if self.controls.keyboard { format!("{time} so far. Esc to stop") } else { format!("{time} so far") };
+        }
         let writing = self.model.turn.as_ref().is_some_and(|t| t.status.is_empty() && !t.text.is_empty());
         if self.speaking() && (mood == Mood::Idle || (mood == Mood::Working && writing)) {
             l1 = "Speaking".into();
@@ -1693,6 +1709,14 @@ impl App {
         if self.notice.as_ref().is_some_and(|(_, _, until)| now >= *until) {
             self.notice = None;
             self.refresh_header();
+        }
+        match (&self.model.turn, &self.turn_since) {
+            (Some(turn), Some((id, _))) if turn.id == *id => {}
+            (Some(turn), _) => self.turn_since = Some((turn.id.clone(), now)),
+            (None, _) => self.turn_since = None,
+        }
+        if self.waited().is_some() {
+            self.refresh_header(); // counting
         }
         if self.voice_ui.until.is_some_and(|until| now >= until) {
             self.voice_ui = VoiceUi::default();
@@ -3285,13 +3309,14 @@ impl App {
     fn speech_start(&mut self, id: &str, rate: u32) {
         self.speech = None; // the last one stops before this one starts
         let volume = self.model.setting_f64("speech_volume", 0.8);
+        let speed = self.model.setting_f64("speech_speed", 1.0);
         let over = id.to_string();
         let tell = move |ended| {
             let _ = slint::invoke_from_event_loop(move || {
                 crate::with_app(|app| app.borrow_mut().speech_over(&over, ended))
             });
         };
-        match Speech::start(&["aplay"], &self.speaker, id, rate, volume, tell) {
+        match Speech::start(&["aplay"], &self.speaker, id, rate, volume, speed, tell) {
             Ok(s) => self.speech = Some(s),
             Err(why) => self.say(&why, true, 8.0),
         }
@@ -3451,7 +3476,8 @@ impl App {
         }
         self.overlays_close();
         self.set_locked(false);
-        self.interrupting = self.talking_over();
+        // Hermes may be a long time coming to its first words: its owner need not wait for them.
+        self.interrupting = self.talking_over() || (self.model.turn.is_some() && self.model.prompt.is_none());
         self.hush();
         if let Some(why) = self.cannot_talk() {
             link::log::info(&format!("wake word: not used. {why}"));
@@ -3539,7 +3565,8 @@ impl App {
         match state.as_str() {
             "transcribing" => self.voice_ui.state = "transcribing".into(),
             "cancelled" | "error" if self.asked == Asked::Sent => {
-                self.asked = Asked::No; // nothing was asked after all
+                // Nothing was asked after all. Hermes may still be on the question before.
+                self.asked = if self.model.turn.is_some() { Asked::Answering } else { Asked::No };
                 if state == "cancelled" {
                     self.voice_ui = VoiceUi::default();
                 } else {

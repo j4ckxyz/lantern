@@ -95,6 +95,104 @@ impl Asked {
     }
 }
 
+// -- pace -------------------------------------------------------------------------------------
+
+/// Speaks faster or slower at the same pitch, whatever the voice (WSOLA): short pieces of the sound
+/// are laid closer together or further apart, each moved a little to where it fits the last.
+struct Pace {
+    speed: f64,
+    /// Samples in a piece, in the fade between two, and how far a piece may move.
+    piece: usize,
+    fade: usize,
+    seek: usize,
+    waiting: Vec<i16>,
+    /// Where the next piece would start, in `waiting`.
+    at: f64,
+    /// The end of the last piece, to fade out of.
+    tail: Vec<i16>,
+}
+
+impl Pace {
+    fn new(speed: f64, rate: u32) -> Pace {
+        let ms = |ms: usize| rate as usize * ms / 1000;
+        Pace {
+            speed: speed.clamp(0.5, 2.0),
+            piece: ms(40),
+            fade: ms(8),
+            seek: ms(12),
+            waiting: Vec::new(),
+            at: 0.0,
+            tail: Vec::new(),
+        }
+    }
+
+    fn change(&mut self, sound: Vec<i16>) -> Vec<i16> {
+        if (self.speed - 1.0).abs() < 0.01 {
+            return sound;
+        }
+        self.waiting.extend(sound);
+        let mut out = Vec::new();
+        while self.at as usize + self.seek + self.piece <= self.waiting.len() {
+            let from = self.at as usize;
+            let start = from + self.best(&self.waiting[from..from + self.seek + self.fade]);
+            let piece = self.waiting[start..start + self.piece].to_vec();
+            self.tail_into(&mut out, &piece[..self.fade]);
+            out.extend(&piece[self.fade..self.piece - self.fade]);
+            self.tail = piece[self.piece - self.fade..].to_vec();
+            self.at += (self.piece - self.fade) as f64 * self.speed;
+        }
+        let used = (self.at as usize).min(self.waiting.len());
+        self.waiting.drain(..used);
+        self.at -= used as f64;
+        out
+    }
+
+    /// What is left, when nothing follows for now.
+    fn flush(&mut self) -> Vec<i16> {
+        let left = std::mem::take(&mut self.waiting);
+        let left = &left[(self.at as usize).min(left.len())..];
+        self.at = 0.0;
+        let mut out = Vec::new();
+        let fade = left.len().min(self.fade);
+        self.tail_into(&mut out, &left[..fade]);
+        out.extend(&left[fade..]);
+        out
+    }
+
+    /// The last piece's end, fading into `next`.
+    fn tail_into(&mut self, out: &mut Vec<i16>, next: &[i16]) {
+        let tail = std::mem::take(&mut self.tail);
+        if tail.is_empty() {
+            return out.extend(next);
+        }
+        for (i, old) in tail.iter().enumerate() {
+            let k = i as f32 / tail.len() as f32;
+            let new = next.get(i).copied().unwrap_or(0);
+            out.push((*old as f32 * (1.0 - k) + new as f32 * k) as i16);
+        }
+    }
+
+    /// Where in `within` the last piece's end is most like what is there.
+    fn best(&self, within: &[i16]) -> usize {
+        if self.tail.is_empty() {
+            return 0;
+        }
+        let fit = |at: usize| {
+            let (mut like, mut power) = (0f32, 1f32);
+            for (a, b) in self.tail.iter().zip(&within[at..]) {
+                like += *a as f32 * *b as f32;
+                power += *b as f32 * *b as f32;
+            }
+            like / power.sqrt()
+        };
+        (0..within.len() - self.fade).step_by(2).max_by(|a, b| fit(*a).total_cmp(&fit(*b))).unwrap_or(0)
+    }
+}
+
+fn bytes_of(sound: &[i16]) -> Vec<u8> {
+    sound.iter().flat_map(|s| s.to_le_bytes()).collect()
+}
+
 // -- playing ----------------------------------------------------------------------------------
 
 /// How it ended, told once: Ok when it was played to the end or stopped.
@@ -104,7 +202,7 @@ pub type Ended = Result<(), String>;
 pub struct Speech {
     /// The service's id for it.
     pub id: String,
-    feed: Option<Sender<Vec<u8>>>,
+    feed: Option<Sender<Vec<i16>>>,
     child: Arc<Mutex<Option<Child>>>,
     stopped: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
@@ -126,6 +224,7 @@ impl Speech {
         id: &str,
         rate: u32,
         volume: f64,
+        speed: f64,
         tell: impl FnOnce(Ended) + Send + 'static,
     ) -> Result<Speech, String> {
         let mut child = Command::new(command[0])
@@ -143,7 +242,7 @@ impl Speech {
                 }
             })?;
         let mut stdin = child.stdin.take().expect("a pipe");
-        let (feed, sound): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = std::sync::mpsc::channel();
+        let (feed, sound): (Sender<Vec<i16>>, Receiver<Vec<i16>>) = std::sync::mpsc::channel();
         let child = Arc::new(Mutex::new(Some(child)));
         let (stopped, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let bytes_per_second = rate as usize * 2;
@@ -154,16 +253,22 @@ impl Speech {
             let begun = Instant::now();
             let mut open = stdin.write_all(&silence(LEAD)).is_ok();
             let mut given = LEAD;
+            let mut pace = Pace::new(speed, rate);
             loop {
                 let chunk = match sound.recv_timeout(FILL / 2) {
-                    Ok(chunk) => chunk,
-                    Err(RecvTimeoutError::Timeout) if given < begun.elapsed() + AHEAD => silence(FILL),
+                    Ok(chunk) => bytes_of(&pace.change(chunk)),
+                    Err(RecvTimeoutError::Timeout) if given < begun.elapsed() + AHEAD => {
+                        [bytes_of(&pace.flush()), silence(FILL)].concat()
+                    }
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
                 given += Duration::from_secs_f64(chunk.len() as f64 / bytes_per_second as f64);
                 // Gone (stopped, or the speaker went): the rest is taken and thrown away.
                 open = open && stdin.write_all(&chunk).is_ok();
+            }
+            if open {
+                let _ = stdin.write_all(&bytes_of(&pace.flush()));
             }
             drop(stdin); // it plays what it has, then exits
             let status = loop {
@@ -211,11 +316,9 @@ impl Speech {
         if bytes.len() % 2 == 1 {
             self.odd = bytes.pop();
         }
-        for s in bytes.as_chunks_mut::<2>().0 {
-            *s = ((i16::from_le_bytes(*s) as f32 * self.volume) as i16).to_le_bytes();
-        }
         self.bytes += bytes.len();
-        let _ = feed.send(bytes);
+        let sound = bytes.as_chunks::<2>().0.iter().map(|s| (i16::from_le_bytes(*s) as f32 * self.volume) as i16);
+        let _ = feed.send(sound.collect());
     }
 
     /// No more is coming: it plays to its end.
@@ -298,7 +401,8 @@ mod tests {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, program) = script("a", "echo \"$@\" >DIR/args\ncat >DIR/sound\n");
         let (tx, rx) = mpsc::channel();
-        let mut s = Speech::start(&["sh", &program], "bluealsa", "x", 24000, 0.5, move |e| drop(tx.send(e))).unwrap();
+        let mut s =
+            Speech::start(&["sh", &program], "bluealsa", "x", 24000, 0.5, 1.0, move |e| drop(tx.send(e))).unwrap();
         assert!(hushed());
         // 1000 and -1000, cut in the middle of a sample.
         s.push(&[0xe8, 0x03, 0x18]);
@@ -318,11 +422,29 @@ mod tests {
     }
 
     #[test]
+    fn a_faster_voice_takes_less_time_at_the_same_pitch() {
+        let tone: Vec<i16> = (0..48_000)
+            .map(|i| ((i as f64 * 200.0 * std::f64::consts::TAU / 24_000.0).sin() * 9000.0) as i16)
+            .collect();
+        for speed in [0.7, 1.0, 1.25, 1.6] {
+            let mut pace = Pace::new(speed, 24_000);
+            let mut out: Vec<i16> = tone.chunks(1000).flat_map(|c| pace.change(c.to_vec())).collect();
+            out.extend(pace.flush());
+            let seconds = out.len() as f64 / 24_000.0;
+            assert!((seconds - 2.0 / speed).abs() < 0.06, "{speed}: {seconds}");
+            let crossings = out.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count() as f64;
+            assert!((crossings / seconds - 200.0).abs() < 6.0, "{speed}: {}", crossings / seconds);
+            // Nothing clicks: no step is bigger than the tone's own.
+            assert!(out.windows(2).all(|w| (w[0] as i32 - w[1] as i32).abs() < 900), "{speed}");
+        }
+    }
+
+    #[test]
     fn a_wait_between_sentences_is_filled_with_silence() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, program) = script("d", "cat >DIR/sound\n");
         let (tx, rx) = mpsc::channel();
-        let mut s = Speech::start(&["sh", &program], "x", "x", 24000, 1.0, move |e| drop(tx.send(e))).unwrap();
+        let mut s = Speech::start(&["sh", &program], "x", "x", 24000, 1.0, 1.0, move |e| drop(tx.send(e))).unwrap();
         s.push(&[1; 4800]); // a tenth of a second
         std::thread::sleep(Duration::from_millis(1000));
         s.push(&[2; 4800]);
@@ -342,7 +464,7 @@ mod tests {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, program) = script("b", "exec sleep 30\n");
         let (tx, rx) = mpsc::channel();
-        let mut s = Speech::start(&["sh", &program], "x", "x", 24000, 1.0, move |e| drop(tx.send(e))).unwrap();
+        let mut s = Speech::start(&["sh", &program], "x", "x", 24000, 1.0, 1.0, move |e| drop(tx.send(e))).unwrap();
         s.push(&vec![0; 480_000]); // more than the pipe holds
         drop(s);
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_err(), "nothing to tell");
@@ -356,7 +478,7 @@ mod tests {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, program) = script("c", "exit 1\n");
         let (tx, rx) = mpsc::channel();
-        let mut s = Speech::start(&["sh", &program], "x", "x", 24000, 1.0, move |e| drop(tx.send(e))).unwrap();
+        let mut s = Speech::start(&["sh", &program], "x", "x", 24000, 1.0, 1.0, move |e| drop(tx.send(e))).unwrap();
         s.push(&vec![0; 480_000]);
         s.finish();
         assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err().contains("switched on"));

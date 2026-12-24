@@ -173,6 +173,17 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {
          "name": {"type": "string"}, "screen": {"type": "string", "enum": ["small_display", "touch_screen"]},
          "use": {"type": "boolean"}}, "required": ["name", "screen"], "additionalProperties": False}},
+    {"name": "list_voices",
+     "description": "The voices your spoken replies can use on this desk, with a word on each, the one in use, and "
+                    "the reading speed and volume (change those two with change_settings: speech_speed, "
+                    "speech_volume).",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"name": "change_voice",
+     "description": "Speak with another voice, when the owner asks for one: voice is a name from list_voices. Your "
+                    "next reply uses it. The answer gives the voice before, so you can go back. The speech model and "
+                    "its account are the owner's alone.",
+     "inputSchema": {"type": "object", "properties": {"voice": {"type": "string"}}, "required": ["voice"],
+                     "additionalProperties": False}},
     {"name": "show_notice",
      "description": "Show a short message on the desk's screen for a while (for example a reminder).",
      "inputSchema": {"type": "object", "properties": {

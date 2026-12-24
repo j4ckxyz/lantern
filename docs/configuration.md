@@ -408,8 +408,14 @@ Sounds, and replies read aloud.
 | `read_aloud` | true or false | `false` | Speak each reply as Hermes writes it. On the native screen, only answers to what was asked at the desk, and only with speaker set |
 | `speaker` (file only) | an ALSA device such as "bluealsa", or "" | `""` | The native screen's speaker for replies read aloud, as an ALSA device (screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks |
 | `speech_volume` | a number from 0 to 1 | `0.8` | How loud replies are read aloud |
+| `speech_speed` | a number from 0.7 to 1.6 | `1.0` | How fast replies are read aloud on the native screen: 1 is the voice's own pace, and its pitch stays the same |
 | `sounds` | true or false | `false` | Thinking sounds while Hermes works. Not used yet |
 | `sound_volume` | a number from 0 to 1 | `0.4` | Their volume. Not used yet |
+
+**A better voice.** The voice is Hermes's own setting; ask Hermes for another, or change `tts` in its
+config.yaml. With Kokoro (`hexgrad/kokoro-82m`), its makers grade `af_heart` best and `af_bella` next, both
+American; `bf_emma` is the best of the British ones. It sounds flat on very short pieces, so
+`tts.streaming.min_len: 60` can help, at the cost of a slightly later start.
 
 #### A Bluetooth speaker
 
@@ -432,7 +438,8 @@ It installs BlueALSA, keeps the desk connected to the speaker, and sets `speaker
   the answer will be heard, so it writes to be spoken: no lists, links or brackets.
 - **To stop one answer**, say the wake word, press Esc, or start talking with Space or the button.
   What you say next is your next question, even if Hermes had not finished writing; "stop" by itself
-  only stops it. **To turn it off**,
+  only stops it. The same goes for an answer that is slow to come, when nothing is being said yet:
+  the header counts the wait, and "Alexa, stop" gives up on it. **To turn it off**,
   use Read replies aloud in the menu (Ctrl+,). Its volume is there too.
 - **It does not record itself.** While it speaks, and for 0.8 seconds after, nothing is recorded; only
   the wake word is listened for. There is no echo cancellation, so say it louder than the speaker is
@@ -603,6 +610,7 @@ typing, to do what you could do on the desk's keyboard:
 | "Lock the desk", "turn the screen off" | `lock_screen` | The lock screen (or, with `screen_off`, a dark screen) at once. Only you end it, with a touch or a key: no tool unlocks the desk. A question or an approval for you still shows |
 | "A new chat", "go back to yesterday's chat" | `new_chat`, `list_chats`, `open_chat` | As Ctrl+N and Ctrl+O. It waits for the reply Hermes is writing, so that reply is not cut off |
 | "Bigger text", "the light theme", "the ember look", "dim it after a minute" | `change_settings` | The settings below, checked as `lantern config set` checks them, written to `settings.toml` like any other change. The answer gives each value before, so "put it back" sets exactly that again |
+| "Talk a bit faster", "try another voice" | `change_settings`, `list_voices`, `change_voice` | The speed is the desk's own setting. The voice is Hermes's (`tts` in its config.yaml): the desk changes only that one value, to a voice on its own short list for the speech model you chose |
 | "A different font" | `list_fonts`, `install_font` | A typeface from [a few trusted places](#looks-colours-and-typefaces), then the setting that shows it |
 | "Back to how it was out of the box" | `restore_defaults` | Named settings, or all of them, back to the desk's own defaults: their lines in `settings.toml` are commented out, so the shipped values apply again. All of them also drops the colours Hermes chose. This undoes your own choices too |
 | Widgets, colours, a notice | `put_widget`, `set_theme`, `show_notice` and the rest | As before: [looks](#looks-colours-and-typefaces) and the lock screen's widgets |
@@ -612,7 +620,7 @@ the service's log. `desk_status` tells Hermes each setting it may change, what i
 value now and its default.
 
 The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`, `sounds`,
-`sound_volume`, `speech_volume`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
+`sound_volume`, `speech_volume`, `speech_speed`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
 `quiet_start`, `quiet_end`, `off_during_quiet`, `touch_keyboard`, `default_profile`, `new_chat_after_s`,
 `conversations`, `short_replies`, `short_reply_words`, `display_font`, and what the button's
 gestures do (`button_press`, `button_double`, `button_hold`). It can also add a
@@ -635,6 +643,8 @@ told the reason when it tries:
 - **What is playing.** `now_playing` decides whether the room can see it.
 - **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.
 - **The hardware.** `mic`, `speaker`, `touch_calibration` and every `display_*` setting but `display_font`.
+- **The speech model.** Which company turns replies into speech, and what it costs, is yours: Hermes
+  can only choose among that model's voices.
 - **Secrets.** The sign-in, the OpenRouter key and the Spotify sign-in never cross to Hermes: no tool reads them and
   `desk_status` does not include them.
 - **The machine.** No tool reaches SSH, the network, Tailscale, packages, `sudo` or a shell. The
