@@ -135,7 +135,8 @@ last wins, and `theme.reset` takes Hermes's away. The small display uses only it
 playing, `now_playing` is off, the desk is not signed in to Spotify, or no screen shows `lock`. The
 service asks Spotify only while one does. `by` is the artists or the podcast, `art` a
 `/proxy/image` path or null. A screen that shows it follows Spotify's design guidelines: the
-artwork whole and unaltered with 4 px corners, and Spotify's mark beside it. The native screen does.
+artwork whole and unaltered with 4 px corners, and Spotify's mark beside it. The native screen does,
+and shows `title` and `by` only when there is no artwork to show.
 
 `features` says what the connected Hermes can do for the desk. Everything is true until Hermes
 shows otherwise (an older release without commands, compaction, profiles or speech), and a

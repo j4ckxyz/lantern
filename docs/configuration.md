@@ -368,8 +368,10 @@ Resting, switching off and quiet hours.
 
 #### Spotify on the lock screen
 
-The native screen's lock screen can show what you are playing on Spotify: the artwork, the title
-and the artist. The desk asks Spotify itself, about every ten seconds and only while the lock
+The native screen's lock screen can show what you are playing on Spotify: the artwork alone, as
+large as fits, with a small clock and Spotify's mark. It takes the place of Hermes's widgets, which
+come back when the music stops. With no artwork, or if it won't load, the title and the artist show
+in a card above the widgets instead. The desk asks Spotify itself, about every ten seconds and only while the lock
 screen shows, so it costs nothing on OpenRouter and does not involve Hermes.
 
 It needs a sign-in of its own, once, separate from Hermes's Spotify plugin, though the same Spotify
