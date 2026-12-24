@@ -120,11 +120,17 @@ out):
 when it cannot, `error` says what to do, in a sentence.
 
 `widgets` are the lock screen's, set by Hermes through the desk's MCP tools (`src/lantern/widgets.py`
-has the format): `{id, type: clock|weather|stat|text|list|progress|image|system, title, size: small|wide,
+has the format): `{id, type: clock|weather|stat|text|list|progress|image|system|custom, title, size: small|wide,
 zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?, style?: {accent?,
 background?}}`. `style` is the widget's own colours, already worked out by the service: the look's
 for its type, then for its id, then those Hermes gave it; each checked to read (the background
-stays dark). `theme` is
+stays dark). A `custom` widget is one Hermes laid out itself (`src/lantern/parts.py`): it carries `parts`
+instead of `data`, each value already filled in, so a screen only draws them:
+`text {text, tone, size?, icon?}`, `stat {value, unit?, caption?, trend?, tone, icon?}`,
+`progress {value: 0 to 1, label?, note?, tone}`, `chart {kind: line|bars, points: [0 to 1], caption?, tone}`,
+`list {items: [{text, detail?, meta?}], empty}`, `pixels {cols, rows, colours, cells}`, `divider`, and
+`columns {columns: [[part]]}`, never nested. `tone` is `normal|muted|accent|good|warn|bad` and `icon` a name from
+`parts.ICONS`. A screen leaves out a part it does not know. `theme` is
 `{from?, preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}, widgets?}` (colours as
 `#rrggbb`; `{}` is the desk's own look). It is the look `colours` names in settings.toml
 (`from: "settings"`), or the colours Hermes chose over it (`from: "hermes"`); whichever was chosen
@@ -210,6 +216,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `settings.describe` | | `sections`, `settings` | Every setting in `settings.toml`, with what it takes and its choices, for a settings screen ([below](#a-settings-screen)) |
 | `settings.reset` | `keys`, or `all: true` | `settings` | Settings back to their defaults: their lines in `settings.toml` are commented out again, so the shipped values apply. `all` is every setting a screen may change except `touch_calibration`, and it also takes Hermes's colours away |
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. The small display says `lock` while it rests or is off |
+| `widgets.shown` | `draws` (types), `shown` (ids), `cut` (ids) | The types of widget this screen can draw, those its lock screen has room for, and those it had to shorten; sent after `hello` and when it changes. Hermes is told, and a type the screen cannot draw is refused |
 | `widgets.clear` | | Remove every lock-screen widget |
 | `music.check` | | | Look at the Spotify sign-in again (`lantern spotify` sends this after changing it) |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |

@@ -20,6 +20,7 @@ mod media;
 mod menu;
 mod model;
 mod pad;
+mod parts;
 mod platform;
 mod shots;
 mod sleep;
@@ -306,6 +307,7 @@ fn run(a: Args) -> Result<(), String> {
 
     let ui = AppWindow::new().map_err(|e| e.to_string())?;
     UI.with(|u| *u.borrow_mut() = Some(ui.as_weak()));
+    ui.global::<Charts>().on_line(|points, width, height| parts::line(&points, width, height));
     if a.fb.is_none() && a.headless.is_none() {
         let (w, h) = a.window.unwrap_or((640, 360));
         ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));

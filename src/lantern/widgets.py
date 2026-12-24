@@ -19,6 +19,9 @@ A widget::
     {"id": "home", "type": "weather", "title": "St Albans", "latitude": 51.75, "longitude": -0.34}
     {"id": "btc", "type": "stat", "title": "Bitcoin", "source": {"url": "https://api.example.com/btc",
         "fields": {"value": "price.gbp"}, "every_s": 900}, "data": {"unit": "GBP"}}
+
+A ``custom`` widget is one Hermes designs itself: its ``layout`` is built from the parts in
+``parts.py``, so a new kind of widget needs no change here or on the screen.
 """
 
 from __future__ import annotations
@@ -34,16 +37,20 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import config
+from . import config, parts
 from . import theme as theme_mod
 from .errors import LanternError
+from .parts import WidgetError
+from .parts import number as _number
+from .parts import text as _text
 
 log = logging.getLogger("lantern.widgets")
 
-TYPES = ("clock", "weather", "stat", "text", "list", "progress", "image", "system")
+TYPES = ("clock", "weather", "stat", "text", "list", "progress", "image", "system", "custom")
 SIZES = ("small", "wide")
 MAX_WIDGETS = 8
 MAX_FETCHED = 6
+MAX_CUSTOM_BYTES = 12_000  # a custom widget's layout and values, as JSON
 MIN_EVERY_S = 300
 SYSTEM_EVERY_S = 10
 SOURCE_BYTES = 256_000
@@ -62,39 +69,14 @@ WEATHER_WORDS = {0: "Clear", 1: "Mostly clear", 2: "Partly cloudy", 3: "Cloudy",
                  96: "Thunderstorm with hail", 99: "Thunderstorm with hail"}
 
 
-class WidgetError(LanternError):
-    """A widget Hermes sent that the desk cannot show, and why (Hermes reads this and can fix it)."""
-
-
-def _text(value: Any, field: str, limit: int, required: bool = False) -> str:
-    if value is None or value == "":
-        if required:
-            raise WidgetError(f"{field} is required.")
-        return ""
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        value = str(value)
-    if not isinstance(value, str):
-        raise WidgetError(f"{field} must be text.")
-    value = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", value).strip()
-    if len(value) > limit:
-        raise WidgetError(f"{field} must be at most {limit} characters.")
-    return value
-
-
-def _number(value: Any, field: str, low: float, high: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise WidgetError(f"{field} must be a number.")
-    if not low <= value <= high:
-        raise WidgetError(f"{field} must be between {low} and {high}.")
-    return float(value)
-
-
 def clean_data(kind: str, data: Any) -> Dict[str, Any]:
     """The shown values of a widget, checked for its type."""
     if data is None:
         return {}
     if not isinstance(data, dict):
         raise WidgetError("data must be an object.")
+    if kind == "custom":
+        return parts.clean_values(data)
     out: Dict[str, Any] = {}
     if kind == "stat":
         if "value" in data:
@@ -134,29 +116,27 @@ def clean_data(kind: str, data: Any) -> Dict[str, Any]:
         if data:
             raise WidgetError("A system widget is filled in by the desk; leave data out.")
     elif kind == "image":
-        cols, rows = data.get("cols"), data.get("rows")
-        for name, value in (("cols", cols), ("rows", rows)):
-            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 64:
-                raise WidgetError(f"data.{name} must be a whole number from 1 to 64.")
-        if cols * rows > 1024:
-            raise WidgetError("data.cols times data.rows must be at most 1024 pixels.")
-        colours = data.get("colours")
-        if not isinstance(colours, list) or not 1 <= len(colours) <= 16:
-            raise WidgetError("data.colours must be a list of 1 to 16 colours like #rrggbb.")
-        if not all(isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colours):
-            raise WidgetError("data.colours must be colours like #rrggbb.")
-        colours = [c.lower() for c in colours]
-        cells = data.get("cells")
-        if not isinstance(cells, str) or len(cells) != cols * rows:
-            raise WidgetError("data.cells must be one character per pixel, each 0-9 or a-f into data.colours.")
-        if not re.fullmatch(r"[0-9a-f]+", cells) or any(int(ch, 16) >= len(colours) for ch in cells):
-            raise WidgetError("data.cells must be one character per pixel, each 0-9 or a-f into data.colours.")
-        out.update(cols=cols, rows=rows, colours=colours, cells=cells)
+        out.update(parts.pixels(data, "data"))
         if data.get("caption") not in (None, ""):
             out["caption"] = _text(data["caption"], "data.caption", 120)
     elif kind in ("clock", "weather"):
         pass  # computed on the desk
     return out
+
+
+def _is_path(path: Any) -> bool:
+    return isinstance(path, str) and len(path) <= 200 and bool(_PATH.match(path))
+
+
+def _check_custom(w: Dict[str, Any]) -> None:
+    """That a custom widget's values and layout go together, and are not too much for the desk."""
+    parts.check_count({**w["data"], **(w.get("source") or {}).get("fields", {})})
+    if len(json.dumps([w["layout"], w["data"]])) > MAX_CUSTOM_BYTES:
+        raise WidgetError("That is too much for one widget. Make the layout or its data smaller.")
+    known = set(w["data"]) | set((w.get("source") or {}).get("fields", {})) | set(parts.DESK_VALUES)
+    missing = sorted(parts.names_used(w["layout"]) - known)
+    if missing:
+        raise WidgetError(f"The layout uses {{{missing[0]}}}, but neither data nor source.fields has {missing[0]!r}.")
 
 
 def clean_widget(raw: Any) -> Dict[str, Any]:
@@ -170,7 +150,7 @@ def clean_widget(raw: Any) -> Dict[str, Any]:
     if kind not in TYPES:
         raise WidgetError(f"type must be one of {', '.join(TYPES)}.")
     w: Dict[str, Any] = {"id": wid, "type": kind, "title": _text(raw.get("title"), "title", 40)}
-    size = raw.get("size") or ("wide" if kind in ("list", "image") else "small")
+    size = raw.get("size") or ("wide" if kind in ("list", "image", "custom") else "small")
     if size not in SIZES:
         raise WidgetError("size must be small or wide.")
     w["size"] = size
@@ -189,6 +169,10 @@ def clean_widget(raw: Any) -> Dict[str, Any]:
         if units not in ("C", "F"):
             raise WidgetError("units must be C or F.")
         w["units"] = units
+    if kind == "custom":
+        w["layout"] = parts.check_layout(raw.get("layout"))
+    elif raw.get("layout") is not None:
+        raise WidgetError(f"A {kind} widget has its own layout. Use type custom to design one.")
     w["data"] = clean_data(kind, raw.get("data"))
     source = raw.get("source")
     if source is not None:
@@ -204,19 +188,26 @@ def clean_widget(raw: Any) -> Dict[str, Any]:
         fields = source.get("fields")
         if not isinstance(fields, dict) or not fields:
             raise WidgetError("source.fields must map widget fields to paths in the answer, like {\"value\": \"price.gbp\"}.")
-        allowed = {"stat": ("value", "unit", "caption"), "text": ("text",), "list": ("items",),
+        if kind == "custom" and len(fields) > parts.MAX_VALUES:
+            raise WidgetError(f"source.fields holds at most {parts.MAX_VALUES} values.")
+        allowed = () if kind == "custom" else {"stat": ("value", "unit", "caption"), "text": ("text",), "list": ("items",),
                    "progress": ("value", "caption")}[kind]
         clean_fields = {}
         for key, path in fields.items():
+            if kind == "custom":
+                clean_fields[key] = parts.clean_field(str(key), path, _is_path)
+                continue
             if key not in allowed:
                 raise WidgetError(f"source.fields for a {kind} widget can set: {', '.join(allowed)}.")
-            if not isinstance(path, str) or not _PATH.match(path):
+            if not _is_path(path):
                 raise WidgetError(f"source.fields.{key} must be a path like current.temperature or items[0].name.")
             clean_fields[key] = path
         every = source.get("every_s", 900)
         if isinstance(every, bool) or not isinstance(every, (int, float)) or every < MIN_EVERY_S:
             raise WidgetError(f"source.every_s must be at least {MIN_EVERY_S} seconds.")
         w["source"] = {"url": url, "fields": clean_fields, "every_s": int(min(every, 86400))}
+    if kind == "custom":
+        _check_custom(w)
     stale = raw.get("stale_after_s")
     if stale is not None:
         w["stale_after_s"] = int(_number(stale, "stale_after_s", 60, 7 * 86400))
@@ -251,12 +242,17 @@ class Widgets:
         self.home, self.emit = home, emit
         self.fetch_json = fetch_json or _fetch_json
         saved = config.read_json(home / "widgets.json", {}) or {}
-        self.items: List[Dict[str, Any]] = [w for w in saved.get("widgets") or [] if isinstance(w, dict)]
+        self.items: List[Dict[str, Any]] = [w for w in saved.get("widgets") or [] if isinstance(w, dict) and _kept(w)]
         self.state: Dict[str, Dict[str, Any]] = {}  # id -> {"updated", "error", "data"} for fetched values
         self.styles: Dict[str, Dict[str, str]] = {}  # the look's colours for widgets, by type or id
         self._task: Optional[asyncio.Task] = None
         self._wake = asyncio.Event()
         self._cpu_prev: Optional[tuple] = None
+        self._system: Dict[str, Any] = {}    # this machine's numbers, and when they were read: more
+        self._system_at = -1e9               # than one widget may show them (monotonic)
+        self.desk_values: Dict[str, Any] = {}  # parts.DESK_VALUES, for custom widgets
+        self.history: Dict[str, Dict[str, List[float]]] = {}  # id -> a charted number's latest values
+        self._sent = ""                      # the widgets as the screen last heard them
 
     # -- what Hermes changes ----------------------------------------------------------------
 
@@ -277,8 +273,11 @@ class Widgets:
         self._check_fetch_limit(clean)
         self.items = [dict(w, updated=time.time()) for w in clean]
         self.state = {k: v for k, v in self.state.items() if k in ids}
+        self.history = {}
+        for w in self.items:
+            self._remember(w, {**w["data"], **self.desk_values})
         self._changed()
-        return self.public()
+        return self.definitions()
 
     def upsert(self, raw: Any) -> Dict[str, Any]:
         w = clean_widget(raw)
@@ -290,26 +289,55 @@ class Widgets:
         self._check_fetch_limit(items)
         self.items = items
         self.state.pop(w["id"], None)
+        self._remember(w, {**w["data"], **self.desk_values})
         self._changed()
-        return self._public_one(self.items[position])
+        return self.definition(self.items[position])
 
     def update_data(self, wid: str, data: Any) -> Dict[str, Any]:
         w = next((x for x in self.items if x["id"] == wid), None)
         if w is None:
             raise WidgetError(f"There is no widget {wid!r}. Add it first.")
-        w["data"] = {**w.get("data", {}), **clean_data(w["type"], data)}
+        new = clean_data(w["type"], data)
+        merged = {**w.get("data", {}), **new}
+        if w["type"] == "custom":
+            _check_custom({**w, "data": merged})
+            self._remember(w, new)
+        w["data"] = merged
         w["updated"] = time.time()
         self._changed(refetch=False)
-        return self._public_one(w)
+        return self.definition(w)
 
     def remove(self, wid: str) -> bool:
         before = len(self.items)
         self.items = [x for x in self.items if x["id"] != wid]
         self.state.pop(wid, None)
+        self.history.pop(wid, None)
         if len(self.items) != before:
             self._changed(refetch=False)
             return True
         return False
+
+    def _remember(self, w: Dict[str, Any], values: Dict[str, Any]) -> None:
+        """Keeps the latest values of a number a custom widget draws as a chart (in memory only)."""
+        if w["type"] != "custom":
+            return
+        wanted = parts.charted(w["layout"])
+        kept = {k: v for k, v in self.history.get(w["id"], {}).items() if k in wanted}
+        for name in wanted:
+            if parts.is_number(values.get(name)):
+                kept[name] = (kept.get(name, []) + [float(values[name])])[-parts.MAX_POINTS:]
+        self.history[w["id"]] = kept
+
+    def definitions(self) -> List[Dict[str, Any]]:
+        """The widgets as Hermes set them. What a custom one fetched is left out: those are someone
+        else's words, and Hermes has no need to read them here."""
+        return [self.definition(w) for w in self.items]
+
+    def definition(self, w: Dict[str, Any]) -> Dict[str, Any]:
+        if w["type"] != "custom":
+            return self._public_one(w)
+        error = (self.state.get(w["id"]) or {}).get("error")
+        return {**w, **({"error": error} if error else {})}
 
     def _check_fetch_limit(self, items: List[Dict[str, Any]]) -> None:
         if sum(1 for w in items if w.get("source") or w["type"] == "weather") > MAX_FETCHED:
@@ -321,7 +349,7 @@ class Widgets:
         """The look's colours for widgets (by type, then id) changed."""
         if styles != self.styles:
             self.styles = dict(styles)
-            self.emit({"type": "widgets", "widgets": self.public()})
+            self._tell()
 
     def drop_styles(self) -> None:
         """Take away the colours Hermes gave its widgets (Reset colours, or a look chosen)."""
@@ -331,7 +359,7 @@ class Widgets:
             self._changed(refetch=False)
 
     def _public_one(self, w: Dict[str, Any]) -> Dict[str, Any]:
-        out = {k: v for k, v in w.items() if k not in ("source", "style")}
+        out = {k: v for k, v in w.items() if k not in ("source", "style", "layout")}
         # Its colours: the look's for its type, then for it, then the ones Hermes gave it.
         style = {**self.styles.get(w["type"], {}), **self.styles.get(w["id"], {}), **(w.get("style") or {})}
         if style:
@@ -342,6 +370,10 @@ class Widgets:
             out["updated"] = st.get("updated", out.get("updated"))
             if st.get("error"):
                 out["error"] = st["error"]
+        if w["type"] == "custom":  # the screen gets the parts filled in, and nothing to work out
+            values = {**out.pop("data", {}), **self.desk_values}
+            out["data"] = {}
+            out["parts"] = parts.resolve(w["layout"], values, self.history.get(w["id"], {}))
         if w.get("source"):
             from urllib.parse import urlsplit
 
@@ -354,9 +386,18 @@ class Widgets:
     def public(self) -> List[Dict[str, Any]]:
         return [self._public_one(w) for w in self.items]
 
+    def _tell(self, always: bool = True) -> None:
+        """The screens hear of the widgets as they are now (or, without ``always``, only if a
+        word or a number on one is different)."""
+        shown = self.public()
+        words = json.dumps([{k: v for k, v in w.items() if k != "updated"} for w in shown])
+        if always or words != self._sent:
+            self.emit({"type": "widgets", "widgets": shown})
+        self._sent = words
+
     def _changed(self, refetch: bool = True) -> None:
         config.write_private(self.home / "widgets.json", json.dumps({"widgets": self.items}, indent=1) + "\n")
-        self.emit({"type": "widgets", "widgets": self.public()})
+        self._tell()
         if refetch:
             self._wake.set()
 
@@ -373,6 +414,14 @@ class Widgets:
     async def refresh(self, force: bool = False) -> None:
         """Fetch what is due (or everything, with ``force``)."""
         now = time.time()
+        custom = [w for w in self.items if w["type"] == "custom"]
+        about_desk = [w for w in custom if _about_desk(w)]
+        if about_desk and (force or time.monotonic() - self._system_at >= SYSTEM_EVERY_S - 1):
+            self.desk_values = await asyncio.get_running_loop().run_in_executor(None, self._desk_values)
+            for w in about_desk:
+                self._remember(w, self.desk_values)
+        if custom:  # clocks, countdowns and the desk's own numbers
+            self._tell(always=False)
         for w in list(self.items):
             if w["type"] == "system":
                 every = SYSTEM_EVERY_S
@@ -389,13 +438,32 @@ class Widgets:
             try:
                 st["data"] = await self._fetch(w)
                 st["updated"], st["error"] = time.time(), ""
+                self._remember(w, st["data"])
             except Exception as exc:  # shown on the widget, retried on the next round
                 st["error"] = str(exc) if isinstance(exc, LanternError) else "Could not fetch this."
                 log.info("widget %s: %s", w["id"], exc)
-            self.emit({"type": "widgets", "widgets": self.public()})
+            self._tell()
+
+    def _desk_values(self) -> Dict[str, Any]:
+        """parts.DESK_VALUES, read from this machine; one it cannot tell is left out."""
+        d = self._system_data()
+        out = {"desk.cpu": d.get("cpu"), "desk.memory": d.get("memory"), "desk.storage": d.get("storage"),
+               "desk.storage_used_gb": d.get("storage_used_gb"), "desk.storage_total_gb": d.get("storage_total_gb"),
+               "desk.temperature": _temperature(), "desk.uptime": _uptime()}
+        for key in ("used", "total"):
+            if f"memory_{key}_mb" in d:
+                out[f"desk.memory_{key}_gb"] = round(d[f"memory_{key}_mb"] / 1024, 1)
+        return {k: v for k, v in out.items() if v is not None}
 
     def _system_data(self) -> Dict[str, Any]:
-        """This machine's CPU, memory and storage, read from /proc and statvfs."""
+        """This machine's CPU, memory and storage, read from /proc and statvfs. Readings a few
+        seconds old are used again: the CPU's is a difference, so two at once would say 0."""
+        if time.monotonic() - self._system_at < SYSTEM_EVERY_S / 2:
+            return dict(self._system)
+        self._system, self._system_at = self._read_system(), time.monotonic()
+        return dict(self._system)
+
+    def _read_system(self) -> Dict[str, Any]:
         data: Dict[str, Any] = {}
         times = _cpu_times()
         if times is not None:
@@ -442,6 +510,11 @@ class Widgets:
                 "summary": WEATHER_WORDS.get(code, ""), "code": code,
                 "high": first("temperature_2m_max"), "low": first("temperature_2m_min")}.items() if v is not None}
         answer = await loop.run_in_executor(None, self.fetch_json, w["source"]["url"])
+        if w["type"] == "custom":
+            read = {key: parts.read_field(answer, spec, pick) for key, spec in w["source"]["fields"].items()}
+            if all(v is None for v in read.values()):
+                raise LanternError("The answer did not have the fields this widget reads.")
+            return {k: v for k, v in read.items() if v is not None}
         picked = {key: pick(answer, path) for key, path in w["source"]["fields"].items()}
         if all(v is None for v in picked.values()):
             raise LanternError("The answer did not have the fields this widget reads.")
@@ -454,11 +527,50 @@ class Widgets:
             except Exception:
                 log.exception("refreshing widgets failed")
             self._wake.clear()
-            wait = SYSTEM_EVERY_S if any(w["type"] == "system" for w in self.items) else 60
+            wait: float = 60
+            if any(w["type"] == "system" or w["type"] == "custom" and _about_desk(w) for w in self.items):
+                wait = SYSTEM_EVERY_S
+            if any(w["type"] == "custom" and parts.moves_with_the_clock(w["layout"]) for w in self.items):
+                wait = min(wait, 60 - time.time() % 60 + 0.05)  # as the minute changes
             try:
                 await asyncio.wait_for(self._wake.wait(), wait)
             except asyncio.TimeoutError:
                 pass
+
+
+def _kept(w: Dict[str, Any]) -> bool:
+    """Whether a widget out of widgets.json can still be shown (a custom one's parts may have changed)."""
+    if w.get("type") != "custom":
+        return True
+    try:
+        clean_widget(w)
+        return True
+    except LanternError as exc:
+        log.warning("the widget %s was dropped: %s", w.get("id"), exc)
+        return False
+
+
+def _about_desk(w: Dict[str, Any]) -> bool:
+    return any(name in parts.DESK_VALUES for name in parts.names_used(w["layout"]))
+
+
+def _temperature() -> Optional[float]:
+    """The processor's temperature in Celsius, or None where the kernel does not say."""
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp", encoding="ascii") as f:
+            return round(int(f.read()) / 1000, 1)
+    except (OSError, ValueError):
+        return None
+
+
+def _uptime() -> Optional[str]:
+    try:
+        with open("/proc/uptime", encoding="ascii") as f:
+            minutes = int(float(f.read().split()[0]) // 60)
+    except (OSError, ValueError, IndexError):
+        return None
+    days, hours = minutes // 1440, minutes // 60 % 24
+    return f"{days} d {hours} h" if days else f"{hours} h {minutes % 60} min" if hours else f"{minutes} min"
 
 
 def _cpu_times() -> Optional[tuple]:

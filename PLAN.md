@@ -65,7 +65,7 @@ Asked for on 19 November 2026, after the first build:
   and refuses anything with an `Origin` header; it was checked against the MCP Python SDK at the
   version Hermes pins (2.3.0). Tools: `desk_status`, `set_widgets`, `put_widget`,
   `update_widget_data`, `remove_widget`, `set_theme`, `reset_theme`, `show_notice`. Widgets are
-  data with a fixed drawing per type (clock, weather, stat, text, list, progress); a widget can
+  data with a fixed drawing per type (clock, weather, stat, text, list, progress, and custom ones Hermes lays out from fixed parts); a widget can
   fetch its own data from a public https JSON address (same guards as link previews, at most
   every five minutes) or Hermes pushes values. Themes are colours only, checked so text stays
   readable and the edges stay black. The lock screen (clock and widgets) comes after

@@ -147,6 +147,11 @@ What is not here, on purpose: links (the desk never navigates), text input insid
 message box is the one place you type), tables wider than two columns, colours, icons by name,
 audio and video (they already arrive as `MEDIA:`), and HTML as an escape hatch.
 
+The lock screen's `custom` widgets, built since (`src/lantern/parts.py`, `screen/src/parts.rs`,
+`screen/ui/widget-parts.slint`), already have checked `text`, `list`, `stat`, `progress`, `chart`, `countdown` and
+two-level `columns` parts, drawn natively. Cards should start from those, and add only what a reply needs (`choice`,
+`actions`, a fetched `image`).
+
 ## 5. Pressing things
 
 A button is a shortcut for typing. Pressing one sends a message in the open chat, from you, that
