@@ -12,6 +12,7 @@ otherwise, and one command switches back.
 | `99-lantern-backlight.rules` | Lets the `video` group switch the panel's backlight, which the kernel leaves to root |
 | `lantern-screen-use` | Switches between the screens: `native`, `native --boot`, `text`, `status` |
 | `wake-models.sh` | Downloads the wake word's models into `/opt/lantern-screen/wake`, each checked (docs/configuration.md, "The wake word") |
+| `speaker.sh` | Replies read aloud on a Bluetooth speaker, and `--undo` (docs/configuration.md, "A Bluetooth speaker") |
 | `try.sh` | Runs the stand-in Hermes, a stand-in OpenRouter and the service on your computer, and tunnels the desk to them |
 | `stand-in-openrouter.py` | The stand-in OpenRouter: it answers every voice message with the same sentence |
 

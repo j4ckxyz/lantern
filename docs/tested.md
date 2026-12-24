@@ -732,6 +732,14 @@ stand-in Hermes and the real service. Nothing here has run on a Pi.
   against the stand-ins, headless at 320x240: it opened the clock, recorded the question and sent it
   when it ended; the phrase alone sent nothing; an approval on screen stayed unanswered; Space still
   recorded; and clearing `wake_word` closed the microphone.
+- **Replies read aloud on the device.** Not run: BlueALSA and the Sony SRS-XB12 on a Pi, how long
+  the sound takes to start, whether it stutters beside Wi-Fi and a Bluetooth keyboard, whether 0.8
+  seconds is long enough for the desk not to hear its own last word, and `speaker.sh` for real (it
+  was run with stand-ins for `apt-get`, `systemctl` and `bluetoothctl`). Run on a development
+  machine (24 December 2026), headless at 320x240 against the stand-in Hermes, with `aplay`
+  replaced by a program taking the sound in real time: a reply to something typed there was played
+  to its end; one to another screen's message was not, in the chat or on the clock; Esc stopped
+  one part way. That nothing is recorded while it speaks is tested in `screen/src/speech.rs`.
 - **The web screen's small layout on a real panel.** Only run in Playwright's Chromium at
   320x240 and 240x320. The installer's small-display mode runs `lantern display`, not Chromium,
   so the kiosk has not been run on the SPI panel at all: not under cage, not at scale 1, and not

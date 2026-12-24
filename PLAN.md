@@ -866,9 +866,16 @@ to the desk like an Alexa, since it has no button and a keyboard is a nuisance t
 | The clock | The phrase opens it | Jack's choice: the lock has no PIN and any key opens it. **If a PIN is ever built, the wake word must be refused while it is on** |
 | Approvals | The phrase does nothing while a question or an approval waits | A voice is not proof of who is speaking |
 
-**Audio out (later).** The service already streams Hermes's speech to screens as binary
-WebSocket frames (section 4.8). The display process ignores them today; on a desk without
-PipeWire it could play them through ALSA (`aplay`, or the PCM device directly).
+**Replies read aloud (decided and built 24 December 2026; not yet heard from a Pi).** Asked for: the
+desk talking back, on a Sony SRS-XB12 over Bluetooth.
+
+| Area | Decision | Why |
+|---|---|---|
+| Playing | The native screen (`screen/src/speech.rs`) plays the service's `speech.*` audio with `aplay`, on the `speaker` setting's device. Empty by default, and only the file has it | The service already streamed it; `alsa-utils` is already there. The desk stays silent until its owner says otherwise |
+| Bluetooth | BlueALSA (`bluez-alsa-utils`), set up by `screen/device/speaker.sh`: playing only (`a2dp-source`), and a small service that reconnects | PipeWire wants a login session, which the desk has none of, and more memory |
+| What is spoken | Only the answer to something asked at this desk, once, and only while the chat shows. Never the phone's messages, routines or approvals, nor anything on the clock | The room hears it, and Hermes can read email |
+| Hearing itself | While it speaks, and 0.8 s after, the microphone is ignored. So the wake word cannot interrupt; Esc, Space or the button does | There is no echo cancellation. A USB speakerphone with its own would allow talking over it |
+| New dependency | `symphonia` (MP3 and WAV, pure Rust), for a Hermes voice that cannot stream | Those voices send one MP3, which `aplay` cannot play |
 
 **Open questions.**
 - Replies written for a 30-column screen: `prompts/setup-hermes.md` now has a `platform_hints`
