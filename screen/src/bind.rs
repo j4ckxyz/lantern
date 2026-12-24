@@ -3772,16 +3772,14 @@ fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
                     parts.push(format!("{label} {}%", v.round() as i64));
                 }
             }
-            if let (Some(used), Some(total)) = (
-                d.get("memory_used_mb").and_then(Value::as_f64),
-                d.get("memory_total_mb").and_then(Value::as_f64),
-            ) {
+            if let (Some(used), Some(total)) =
+                (d.get("memory_used_mb").and_then(Value::as_f64), d.get("memory_total_mb").and_then(Value::as_f64))
+            {
                 parts.push(format!("RAM {:.1}/{:.1} GB", used / 1024.0, total / 1024.0));
             }
-            if let (Some(used), Some(total)) = (
-                d.get("storage_used_gb").and_then(Value::as_f64),
-                d.get("storage_total_gb").and_then(Value::as_f64),
-            ) {
+            if let (Some(used), Some(total)) =
+                (d.get("storage_used_gb").and_then(Value::as_f64), d.get("storage_total_gb").and_then(Value::as_f64))
+            {
                 parts.push(format!("Disk {used}/{total} GB"));
             }
             out.line = if parts.is_empty() { "Reading this machine".into() } else { parts.join(" · ").into() };
