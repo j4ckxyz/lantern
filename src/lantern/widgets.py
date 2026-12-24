@@ -38,7 +38,7 @@ from .errors import LanternError
 
 log = logging.getLogger("lantern.widgets")
 
-TYPES = ("clock", "weather", "stat", "text", "list", "progress")
+TYPES = ("clock", "weather", "stat", "text", "list", "progress", "image")
 SIZES = ("small", "wide")
 MAX_WIDGETS = 8
 MAX_FETCHED = 6
@@ -127,6 +127,27 @@ def clean_data(kind: str, data: Any) -> Dict[str, Any]:
             out["value"] = _number(data["value"], "data.value", 0, 1)
         if data.get("caption") not in (None, ""):
             out["caption"] = _text(data["caption"], "data.caption", 80)
+    elif kind == "image":
+        cols, rows = data.get("cols"), data.get("rows")
+        for name, value in (("cols", cols), ("rows", rows)):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 64:
+                raise WidgetError(f"data.{name} must be a whole number from 1 to 64.")
+        if cols * rows > 1024:
+            raise WidgetError("data.cols times data.rows must be at most 1024 pixels.")
+        colours = data.get("colours")
+        if not isinstance(colours, list) or not 1 <= len(colours) <= 16:
+            raise WidgetError("data.colours must be a list of 1 to 16 colours like #rrggbb.")
+        if not all(isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colours):
+            raise WidgetError("data.colours must be colours like #rrggbb.")
+        colours = [c.lower() for c in colours]
+        cells = data.get("cells")
+        if not isinstance(cells, str) or len(cells) != cols * rows:
+            raise WidgetError("data.cells must be one character per pixel, each 0-9 or a-f into data.colours.")
+        if not re.fullmatch(r"[0-9a-f]+", cells) or any(int(ch, 16) >= len(colours) for ch in cells):
+            raise WidgetError("data.cells must be one character per pixel, each 0-9 or a-f into data.colours.")
+        out.update(cols=cols, rows=rows, colours=colours, cells=cells)
+        if data.get("caption") not in (None, ""):
+            out["caption"] = _text(data["caption"], "data.caption", 120)
     elif kind in ("clock", "weather"):
         pass  # computed on the desk
     return out
@@ -143,7 +164,7 @@ def clean_widget(raw: Any) -> Dict[str, Any]:
     if kind not in TYPES:
         raise WidgetError(f"type must be one of {', '.join(TYPES)}.")
     w: Dict[str, Any] = {"id": wid, "type": kind, "title": _text(raw.get("title"), "title", 40)}
-    size = raw.get("size") or ("wide" if kind == "list" else "small")
+    size = raw.get("size") or ("wide" if kind in ("list", "image") else "small")
     if size not in SIZES:
         raise WidgetError("size must be small or wide.")
     w["size"] = size
@@ -169,6 +190,8 @@ def clean_widget(raw: Any) -> Dict[str, Any]:
             raise WidgetError(f"A {kind} widget gets its own data; leave source out.")
         if not isinstance(source, dict):
             raise WidgetError("source must be an object.")
+        if kind == "image":
+            raise WidgetError("An image widget is pushed by Hermes; leave source out.")
         url = _text(source.get("url"), "source.url", 500, required=True)
         if not url.startswith("https://"):
             raise WidgetError("source.url must be an https address.")
