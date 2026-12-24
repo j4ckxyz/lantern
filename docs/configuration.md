@@ -397,7 +397,7 @@ Sounds, and replies read aloud.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `read_aloud` | true or false | `false` | Speak each reply as it finishes. On the native screen, only answers to what was asked at the desk, and only with speaker set |
+| `read_aloud` | true or false | `false` | Speak each reply as Hermes writes it. On the native screen, only answers to what was asked at the desk, and only with speaker set |
 | `speaker` (file only) | an ALSA device such as "bluealsa", or "" | `""` | The native screen's speaker for replies read aloud, as an ALSA device (screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks |
 | `speech_volume` | a number from 0 to 1 | `0.8` | How loud replies are read aloud |
 | `sounds` | true or false | `false` | Thinking sounds while Hermes works. Not used yet |
@@ -420,10 +420,16 @@ It installs BlueALSA, keeps the desk connected to the speaker, and sets `speaker
   asked at this desk is read out, by voice or typed: never a message from your phone, a routine or
   an approval, and never anything while the clock shows or the screen rests. Locking the desk stops
   it part way.
-- **To stop one answer**, press Esc, or start talking with Space or the button. **To turn it off**,
+- **It starts with the first sentence**, while Hermes is still writing the rest. Hermes is told that
+  the answer will be heard, so it writes to be spoken: no lists, links or brackets.
+- **To stop one answer**, say the wake word, press Esc, or start talking with Space or the button.
+  What you say next is your next question, even if Hermes had not finished writing; "stop" by itself
+  only stops it. **To turn it off**,
   use Read replies aloud in the menu (Ctrl+,). Its volume is there too.
-- **It does not hear itself.** While it speaks, and for 0.8 seconds after, the microphone is
-  ignored: the wake word cannot be set off by an answer, and cannot interrupt one either.
+- **It does not record itself.** While it speaks, and for 0.8 seconds after, nothing is recorded; only
+  the wake word is listened for. There is no echo cancellation, so say it louder than the speaker is
+  at the microphone: keep the two apart, or the volume down. An answer with the wake word's name in it
+  cannot be interrupted by voice, and one with a word that sounds like it may now and then stop itself.
 - Bluetooth shares the Pi 4's radio with 2.4 GHz Wi-Fi. If the sound stutters, use 5 GHz.
 - Many speakers switch themselves off after a quiet spell. The desk cannot switch one back on.
 

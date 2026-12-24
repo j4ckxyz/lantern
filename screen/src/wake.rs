@@ -143,13 +143,15 @@ impl Ending {
     const MOST: usize = (25.0 * FRAMES_PER_S) as usize;
     /// The end of the phrase itself, which is not yet the message.
     const PHRASE: usize = 3;
+    /// About as long as the phrase takes to say.
+    const SAID: usize = 12;
 
     /// `before` is the loudness of the frames up to and including the phrase, oldest first.
     pub fn new(before: &[f32]) -> Ending {
         let mut sorted = before.to_vec();
         sorted.sort_by(f32::total_cmp);
         let room = sorted.get(sorted.len() / 5).copied().unwrap_or(0.0).max(1.0);
-        let phrase = before.iter().rev().take(12).copied().fold(room, f32::max);
+        let phrase = before.iter().rev().take(Ending::SAID).copied().fold(room, f32::max);
         // Most of the way down from the voice to the room, in decibels.
         Ending { talking: room * (phrase / room).powf(0.4), frames: 0, loud: 0, quiet: 0 }
     }
@@ -214,6 +216,12 @@ impl Settings {
             std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("wake"))).unwrap_or_default()
         });
         Some(Settings { models, word, threshold: 1.0 - sensitivity })
+    }
+
+    /// Whether `text`, read out, could be taken for the phrase: it has the phrase's own name in it.
+    pub fn said_in(&self, text: &str) -> bool {
+        let name = self.word.rsplit('_').find(|w| w.chars().any(|c| c.is_ascii_alphabetic())).unwrap_or(&self.word);
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == name)
     }
 
     /// The phrase as it is said: "Hey Jarvis".
@@ -306,6 +314,7 @@ fn listen(
     crate::link::log::info(&format!("wake word: listening for \"{}\"", settings.phrase()));
     let mut bytes = vec![0u8; FRAME_BYTES];
     let mut loud: Vec<f32> = Vec::new();
+    let mut over: Vec<f32> = Vec::new();
     let mut message: Option<(Feed, Option<Ending>)> = None;
     loop {
         if sound.read_exact(&mut bytes).is_err() {
@@ -328,11 +337,16 @@ fn listen(
             }
         }
         let level = loudness(&frame);
+        // The desk may be reading a reply out. Its own voice is no guide to how loud the room is, and
+        // no part of a message, but someone can say the phrase over it.
+        let speaking = crate::speech::hushed();
         if let Some((feed, ending)) = message.as_mut() {
             if !feed.push(&bytes) {
                 feed.finish();
                 message = None;
                 detector.reset();
+            } else if speaking {
+                // Not quiet yet: the reply was only just told to stop.
             } else if let Some(end) = ending.as_mut().and_then(|e| e.hear(level)) {
                 // Once: the screen lets the recording go or cancels it, and the next push says so.
                 *ending = None;
@@ -340,21 +354,20 @@ fn listen(
             }
             continue;
         }
-        if crate::speech::hushed() {
-            // The desk is reading a reply out: silence, as far as the model knows, so that it is
-            // ready for the phrase the moment the speaking is over.
-            if let Err(e) = detector.score(&[0; FRAME]) {
-                return format!("the model failed: {e}");
-            }
-            continue;
+        if speaking {
+            keep_last(&mut over, Ending::SAID - 1);
+            over.push(level);
+        } else {
+            over.clear();
+            keep_last(&mut loud, (4.0 * FRAMES_PER_S) as usize - 1);
+            loud.push(level);
         }
-        keep_last(&mut loud, (4.0 * FRAMES_PER_S) as usize - 1);
-        loud.push(level);
         match detector.score(&frame) {
             Ok(score) if score >= settings.threshold => {
-                crate::link::log::info(&format!("wake word: heard ({score:.2})"));
+                let how = if speaking { ", over a reply" } else { "" };
+                crate::link::log::info(&format!("wake word: heard ({score:.2}{how})"));
                 let (recording, feed) = Recording::fed(ops.clone(), || {});
-                message = Some((feed, Some(Ending::new(&loud))));
+                message = Some((feed, Some(Ending::new(&[&loud[..], &over[..]].concat()))));
                 tell(Event::Heard(recording));
             }
             Ok(_) => {}
@@ -387,6 +400,14 @@ mod tests {
             let after = talk.into_iter().chain(std::iter::repeat_n(room, 100));
             assert_eq!(ending(&phrase(room, voice), after), Some((End::Said, 33 + Ending::QUIET - 1)));
         }
+    }
+
+    #[test]
+    fn a_reply_with_the_phrases_name_in_it_may_be_the_desks_own_voice() {
+        let word = |w: &str| Settings { models: PathBuf::new(), word: w.into(), threshold: 0.5 };
+        assert!(word("alexa").said_in("That's what Alexa's for."));
+        assert!(!word("alexa").said_in("Alexander is relaxed."));
+        assert!(word("hey_hermes").said_in("I'm Hermes.") && !word("hey_hermes").said_in("Hey there."));
     }
 
     #[test]

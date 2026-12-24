@@ -37,6 +37,7 @@ from .dashboard import SpeechFallback, Hermes
 from .errors import LanternError, NeedsSignIn
 from .links import Blocked, Fetcher
 from .music import Music
+from .reading import Reading
 from .stt import BYTES_PER_SECOND, MAX_SECONDS, OpenRouter, SttError, to_wav, trim_silence
 
 log = logging.getLogger("lantern.service")
@@ -67,6 +68,7 @@ class _Client:
         self.queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=2000)
         self.captures = False  # it said capture.able: it can draw what it shows as a picture
         self.page: Optional[Tuple[int, int]] = None  # it said screen.size: the columns and lines of a reply it shows
+        self.speaks = True  # it plays speech.*; one that says screen.size says whether it does
 
     def send(self, msg: Dict[str, Any]) -> None:
         self._put(json.dumps(msg, separators=(",", ":"), ensure_ascii=False))
@@ -100,7 +102,8 @@ class _Client:
 class _Voice:
     """One voice message being recorded or turned into text. The audio stays in memory only."""
 
-    def __init__(self, client: Optional[_Client]):
+    def __init__(self, client: Optional[_Client], interrupt: bool = False):
+        self.interrupt = interrupt  # it was begun over a reply being read out
         self.id = f"v{uuid.uuid4().hex[:10]}"
         self.client = client
         self.pcm = bytearray()
@@ -119,6 +122,18 @@ AFTER_REPLY_MAX_S = 600.0  # a chat Hermes asked for waits this long at most for
 # voice message by the message it sends).
 USES = frozenset({"send", "react", "expand", "history.more", "speak", "answer", "chat.open", "chat.new",
                   "chat.compact"})
+
+
+# How long a message spoken over a reply waits for Hermes to stop writing that reply.
+STOP_WAIT_S = 8.0
+_STOPS = frozenset({"stop", "stop it", "stop that", "stop talking", "ok stop", "okay stop", "please stop", "stop please",
+                    "be quiet", "quiet", "shush", "shut up", "enough", "thats enough", "cancel", "never mind",
+                    "nevermind"})
+
+
+def _only_stop(text: str) -> bool:
+    """Whether what was said over a reply only asks for quiet."""
+    return re.sub(r"[^a-z ]", "", text.lower()).strip() in _STOPS
 
 
 def _span(seconds: float) -> str:
@@ -149,7 +164,7 @@ class Service:
         self.error, self.detail = "", ""
         self.retry_at = 0.0
         self.conversation = Conversation(self.home, self.broadcast)
-        self.conversation.on_reply = self._maybe_read_aloud
+        self.conversation.on_writing = self._read_along
         self.fetcher = Fetcher()
         self.bridge = Bridge(self, port=port, dev=dev, token=token)
         self.dev = dev
@@ -159,7 +174,8 @@ class Service:
         self._wake = asyncio.Event()
         self._stopping = False
         self._unix = None
-        self._speech: Optional[Tuple[str, asyncio.Event, asyncio.Task]] = None
+        self._reading: Optional[Reading] = None  # the reply being read aloud, or the last one that was
+        self._speaking: Set["asyncio.Future[Any]"] = set()
         self.pairing: Optional[Pairing] = None
         self.stt = OpenRouter(lambda: config.read_key(self.home), self.cfg["stt_model"], self.cfg["stt_providers"],
                               self.cfg["stt_language"])
@@ -955,7 +971,7 @@ class Service:
             if not (isinstance(cols, int) and isinstance(rows, int) and 8 <= cols <= 200 and 2 <= rows <= 100):
                 raise LanternError("screen.size takes cols (8 to 200) and rows (2 to 100).")
             if client is not None:
-                client.page = (cols, rows)
+                client.page, client.speaks = (cols, rows), msg.get("speaks") is True
             return None
         if op == "capture.done":
             asked = self._captures.get(str(msg.get("id") or ""))
@@ -1020,7 +1036,7 @@ class Service:
         # A voice message's parts are handled without waiting on anything before they take effect, so
         # they apply in the order they arrived.
         if op == "voice.start":
-            return self._voice_start(client)
+            return self._voice_start(client, msg.get("interrupt") is True)
         if op == "voice.audio":
             self._voice_audio(str(msg.get("id") or ""), msg.get("pcm"))
             return None
@@ -1047,7 +1063,7 @@ class Service:
                 raise LanternError("That is not an emoji the desk can send.")
             return {"reactions": await c.react(str(msg.get("message_id") or ""), emoji)}
         if op == "expand":
-            return {"id": await c.expand(str(msg.get("message_id") or ""))}
+            return {"id": await c.expand(str(msg.get("message_id") or ""), spoken=self._will_speak(client))}
         if op == "reactions.enable":
             assert self.hermes is not None
             await self.hermes.set_config({"display": {"message_reactions": True}})
@@ -1093,22 +1109,38 @@ class Service:
     def _reply_fit(self, client: Optional[_Client]) -> Dict[str, Any]:
         """How long a short answer may be: a budget from settings.toml, else the screen's size."""
         return {"page": client.page if client is not None else None,
-                "words": int(self.settings.get("short_reply_words") or 0)}
+                "words": int(self.settings.get("short_reply_words") or 0),
+                "spoken": self._will_speak(client)}
 
-    def _voice_start(self, client: Optional[_Client]) -> Dict[str, Any]:
+    def _will_speak(self, client: Optional[_Client]) -> bool:
+        """Whether the answer to what this client sends will be read out."""
+        return bool(client is not None and client.speaks and self.settings.get("read_aloud")
+                    and self.features().get("speech"))
+
+    def _voice_start(self, client: Optional[_Client], interrupt: bool = False) -> Dict[str, Any]:
         self._ready()
         if not config.read_key(self.home):
             raise LanternError(NO_VOICE_KEY)
-        if self.conversation.turn:
+        if self.conversation.turn and not interrupt:
             raise LanternError("Hermes is still answering. Wait a moment, or stop it.")
+        if interrupt:  # someone talked over the reply: it stops, whether or not it was all written
+            self._stop_speaking()
+            if self.conversation.turn:
+                asyncio.ensure_future(self._stop_turn())
         if self._voice is not None:
             self._voice_cancel(self._voice.id)
         cfg = config.load(self.home)  # `lantern stt-model` may have changed it since the start
         self.stt.model, self.stt.providers, self.stt.language = cfg["stt_model"], cfg["stt_providers"], cfg["stt_language"]
-        voice = self._voice = _Voice(client)
+        voice = self._voice = _Voice(client, interrupt)
         self.broadcast({"type": "voice", "id": voice.id, "state": "listening"})
         asyncio.ensure_future(self._warm())
         return {"id": voice.id}
+
+    async def _stop_turn(self) -> None:
+        try:
+            await self.conversation.stop()
+        except Exception as exc:  # the message then finds Hermes still answering, and says so
+            log.info("could not stop the reply: %s", exc)
 
     async def _warm(self) -> None:
         took = await asyncio.to_thread(self.stt.warm)
@@ -1188,6 +1220,15 @@ class Service:
                  f", ${facts['cost']:.6f}" if isinstance(facts.get("cost"), (int, float)) else "")
         if not text:
             self._voice_fail(voice, "I didn't catch that.")
+        if voice.interrupt:
+            if _only_stop(text):  # "Alexa, stop": the reply has stopped, and there is nothing to ask
+                self._voice_cancel(voice.id)
+                return {"text": text, "message_id": ""}
+            deadline = time.monotonic() + STOP_WAIT_S
+            while self.conversation.turn and time.monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            if voice.cancelled or self._voice is not voice:
+                raise LanternError("Cancelled.")
         try:  # as if typed by the client that recorded it: with the same note, to fit its screen
             message_id = await self.conversation.send(text, style=self._reply_style(), **self._reply_fit(voice.client))
         except LanternError as exc:
@@ -1239,72 +1280,103 @@ class Service:
 
     # -- reading aloud ------------------------------------------------------------------------
 
-    def _maybe_read_aloud(self, message: Dict[str, Any]) -> None:
-        if self.settings.get("read_aloud") and not message.get("voice"):
-            with contextlib.suppress(LanternError):
-                self.speak(message["id"])
+    def _read_along(self, message_id: str, text: str, state: str) -> None:
+        """Hermes is writing a reply (Conversation.on_writing). With read_aloud on it is spoken from
+        its first sentence, while the rest is still being written."""
+        reading = self._reading
+        if reading is None or reading.message_id != message_id:
+            if state in ("over", "stopped") or not text or not self.settings.get("read_aloud"):
+                return
+            reading = Reading(message_id)
+            reading.write(text, whole=state != "writing")
+            if not reading.said:
+                return  # not a whole sentence yet
+            self._start_speaking(reading)
+        elif state == "stopped":
+            reading.stop.set()
+        elif state != "over":
+            reading.write(text, whole=state != "writing")
+        if state in ("done", "over", "stopped"):
+            reading.finish()
 
     def speak(self, message_id: str) -> str:
         message = next((m for m in self.conversation.view["messages"] if m["id"] == message_id), None)
         if message is None or message.get("role") != "assistant":
             raise LanternError("There is no reply to read aloud.")
-        text = speakable(message.get("text") or "")
-        if not text:
+        reading = Reading(message_id)
+        reading.write(message.get("text") or "", whole=True)
+        reading.finish()
+        if not reading.said:
             raise LanternError("That reply has nothing to read aloud.")
+        self._start_speaking(reading)
+        return reading.id
+
+    def _start_speaking(self, reading: Reading) -> None:
         self._stop_speaking()
-        speech_id = uuid.uuid4().hex[:10]
-        stop = asyncio.Event()
-        task = asyncio.ensure_future(self._speak(speech_id, message_id, text, stop))
-        self._speech = (speech_id, stop, task)
-        return speech_id
+        self._reading = reading
+        task = asyncio.ensure_future(self._speak(reading))
+        self._speaking.add(task)
+        task.add_done_callback(self._speaking.discard)
 
     def _stop_speaking(self) -> None:
-        if self._speech is not None:
-            self._speech[1].set()
+        # Kept, so that the rest of a reply still being written is not read out after all.
+        if self._reading is not None:
+            self._reading.stop.set()
 
-    async def _speak(self, speech_id: str, message_id: str, text: str, stop: asyncio.Event) -> None:
+    async def _speak(self, reading: Reading) -> None:
         assert self.hermes is not None
         started = False
         reason, error = "done", ""
+        begun = time.monotonic()
+        about = {"id": reading.id, "message_id": reading.message_id}
 
         async def on_start(rate: int) -> None:
             nonlocal started
-            started = True
-            self.broadcast({"type": "speech.start", "id": speech_id, "message_id": message_id, "sample_rate": rate})
+            if not started and not reading.stop.is_set():
+                started = True
+                log.info("reading aloud: first sound %.2f s after the first sentence%s", time.monotonic() - begun,
+                         "" if reading.over.is_set() else ", with Hermes still writing")
+                self.broadcast({"type": "speech.start", **about, "sample_rate": rate})
 
         async def on_audio(data: bytes) -> None:
-            if started and not stop.is_set():
+            if started and not reading.stop.is_set():
                 self._broadcast_binary(data)
 
         profile = str(self.conversation.view.get("profile") or "")
         try:
             try:
-                await self.hermes.speak_stream(text, on_start, on_audio, stop, profile=profile)
+                await self.hermes.speak_stream(reading.parts, on_start, on_audio, reading.stop, profile=profile)
             except SpeechFallback:
-                # This voice cannot stream: fetch the whole clip and let the screen play it.
-                clip = await self.hermes.speak_once(text, profile=profile)
-                if not stop.is_set():
+                # This voice cannot stream: wait for the last word, fetch the whole clip and let the
+                # screen play it.
+                await _first(reading.over, reading.stop)
+                if not reading.stop.is_set():
+                    clip = await self.hermes.speak_once("".join(reading.said).strip(), profile=profile)
+                if not reading.stop.is_set():
                     media = self.conversation.media.add_bytes(_data_url_bytes(str(clip.get("data_url") or "")),
                                                               str(clip.get("mime_type") or "audio/mpeg"))
                     started = True
-                    self.broadcast({"type": "speech.clip", "id": speech_id, "message_id": message_id, "url": media["url"]})
-            if stop.is_set():
+                    self.broadcast({"type": "speech.clip", **about, "url": media["url"]})
+            if reading.stop.is_set():
                 reason = "stopped"
         except Exception as exc:
             reason, error = "error", _explain(exc)[0]
             log.info("speaking failed: %s", exc)
         finally:
-            if not started:
-                self.broadcast({"type": "speech.start", "id": speech_id, "message_id": message_id, "sample_rate": 24000})
-            self.broadcast({"type": "speech.end", "id": speech_id, "reason": reason, **({"error": error} if error else {})})
+            if not started and reason != "stopped":
+                self.broadcast({"type": "speech.start", **about, "sample_rate": 24000})
+            self.broadcast({"type": "speech.end", "id": reading.id, "reason": reason, **({"error": error} if error else {})})
             self._features_changed()
-            if self._speech is not None and self._speech[0] == speech_id:
-                self._speech = None
 
 
-_CODE_BLOCK = re.compile(r"```.*?(```|$)", re.DOTALL)
-_MD_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_URL = re.compile(r"https?://\S+")
+async def _first(*events: asyncio.Event) -> None:
+    """Until one of ``events`` is set."""
+    waits = [asyncio.ensure_future(e.wait()) for e in events]
+    try:
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for w in waits:
+            w.cancel()
 
 
 def _data_url_bytes(data_url: str) -> bytes:
@@ -1314,19 +1386,6 @@ def _data_url_bytes(data_url: str) -> bytes:
     if not body:
         raise LanternError("Hermes sent no audio.")
     return base64.b64decode(body) if ";base64" in head else body.encode()
-
-
-def speakable(markdown: str) -> str:
-    """A reply as something worth hearing: no code, no URLs, no Markdown punctuation."""
-    text = _CODE_BLOCK.sub(" (code shown on screen) ", markdown)
-    text = _MD_LINK.sub(lambda m: m.group(1), text)
-    text = _URL.sub("(link on screen)", text)
-    text = re.sub(r"`([^`]*)`", r"\1", text)
-    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.MULTILINE)
-    text = re.sub(r"(\*\*|__|\*|_|~~)", "", text)
-    text = re.sub(r"\|", " ", text)
-    return re.sub(r"\s+\n", "\n", re.sub(r"[ \t]+", " ", text)).strip()[:4000]
 
 
 def _explain(exc: BaseException) -> Tuple[str, str]:
