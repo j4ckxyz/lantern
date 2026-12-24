@@ -90,7 +90,8 @@ export component PromptCard inherits Rectangle {
         Rectangle {
             height: 8px;
         }
-        HorizontalLayout {
+        // A question to type an answer to has none, and an empty row would squeeze the card.
+        if root.approval || root.p.choices.length > 0: HorizontalLayout {
             spacing: 6px;
             // An approval: Deny, then Allow once (held by touch).
             if root.approval: Pill {

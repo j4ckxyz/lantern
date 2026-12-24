@@ -12,6 +12,7 @@ use crate::markdown::{self, Block};
 use crate::media::{self, Cache, Picture};
 use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Row as MenuItem};
 use crate::model::{Changed, Model, Mood, Pacer};
+use crate::pad::{self, Field, Pad};
 use crate::sleep::{self, Screen, Sleep, Wake};
 use crate::speech::{self, Asked, Speech};
 use crate::touch::{self, Calibration};
@@ -19,7 +20,7 @@ use crate::voice::{self, Phase, Recording};
 use crate::wake::{self, Listener};
 use crate::{
     backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
-    MusicData, Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
+    MusicData, PadKey, Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
 };
 use serde_json::{json, Value};
 use slint::{
@@ -97,6 +98,10 @@ enum Pending {
     Describe,
     /// A change chosen in the menu (and the text, when it was typed): refused, it is shown there.
     Setting(String, Option<String>),
+    /// Whether anything answers at the address typed.
+    Address,
+    /// Signing in, with what was typed.
+    SignIn,
     /// Only a failure matters: it is shown, in the service's words.
     Say,
 }
@@ -209,6 +214,10 @@ pub struct App {
     finger: Finger,
     talk: Option<Talk>,
     calibration: Option<Calibration>,
+    /// The on-screen keyboard, while something is being typed on it.
+    pad: Option<Pad>,
+    /// The address was given here, so signing in follows by itself.
+    setting_up: bool,
     told_size: (i32, i32),
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
@@ -352,6 +361,8 @@ impl App {
             finger: Finger::default(),
             talk: None,
             calibration: None,
+            pad: None,
+            setting_up: false,
             told_size: (0, 0),
             button_code: Arc::new(AtomicU32::new(0)),
             asound: std::path::PathBuf::from("/proc/asound"),
@@ -371,7 +382,8 @@ impl App {
             a.refresh_clock();
             a.draw_lights(true);
             a.refresh_hints();
-            // The backlight on, whatever an earlier run left it at.
+            ui.set_keyboard(a.controls.keyboard); // until the reader finds one
+                                                  // The backlight on, whatever an earlier run left it at.
             if let Some(bl) = &a.backlight {
                 if let Err(e) = bl.writable().and_then(|_| bl.set(1.0)) {
                     link::log::info(&format!(
@@ -405,13 +417,13 @@ impl App {
         let a = Rc::downgrade(app);
         ui.on_stop(move || {
             if let Some(app) = a.upgrade() {
-                app.borrow_mut().ops.fire("stop", json!({}));
+                app.borrow_mut().stop();
             }
         });
         let a = Rc::downgrade(app);
         ui.on_retry(move || {
             if let Some(app) = a.upgrade() {
-                app.borrow_mut().ops.fire("retry", json!({}));
+                app.borrow_mut().link_action();
             }
         });
         let a = Rc::downgrade(app);
@@ -491,6 +503,63 @@ impl App {
         ui.on_close_chats(move || {
             if let Some(app) = a.upgrade() {
                 app.borrow_mut().chats_close();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_type_tapped(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.pad_message();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_pad_key(move |i| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.pad_key(i.max(0) as usize);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_pad_close(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.pad_close();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_pad_reveal(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                if let Some(p) = app.pad.as_mut() {
+                    p.reveal = !p.reveal;
+                }
+                app.refresh_pad();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_earlier(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.earlier();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_menu_back(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.act(Act::MenuBack);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_viewer_step(move |n| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.viewer_step(n);
             }
         });
         // A touch on the menu's dots, its rows and choices, and on pictures.
@@ -650,6 +719,9 @@ impl App {
                 if a.chats.is_some() {
                     a.chats_close();
                 }
+                if a.pad.as_ref().is_some_and(|p| !matches!(p.field, Field::Message(_))) {
+                    a.pad_drop(); // whatever it asked will not be answered
+                }
                 a.model.disconnected()
             }
         };
@@ -703,8 +775,27 @@ impl App {
             self.hermes_lock(off);
         }
         if c.prompt && self.model.prompt.is_some() {
-            // A question or an approval needs the person: it comes before the menu or a picture.
+            // A question or an approval needs the person: it comes before the menu, a picture, the
+            // list of chats or what is being typed (which stays in the message box).
             self.overlays_close();
+            if self.chats.is_some() {
+                self.chats_close();
+            }
+        }
+        if let Some(Field::Message(Some(id))) = self.pad.as_ref().map(|p| &p.field) {
+            if self.model.prompt.as_ref().map(|p| &p.id) != Some(id) {
+                self.pad_drop(); // that question has gone
+            }
+        }
+        if self.setting_up {
+            match self.model.state.as_str() {
+                "signin" if self.pad.is_none() => {
+                    self.setting_up = false;
+                    self.pad_open(Field::Username, String::new());
+                }
+                "ready" => self.setting_up = false,
+                _ => {}
+            }
         }
         if self.menu.is_some() {
             if c.settings || c.theme {
@@ -724,7 +815,7 @@ impl App {
                 self.say(&text, warn, ttl);
             }
         }
-        if c.messages || c.header || c.voice || c.settings || c.turn {
+        if c.messages || c.header || c.link || c.voice || c.settings || c.turn {
             self.refresh_hints();
         }
     }
@@ -941,6 +1032,7 @@ impl App {
             l1 = "Speaking".into();
             l2 = if self.controls.keyboard { "Esc to stop" } else { "" }.into();
         }
+        ui.set_speaking(self.speaking() && self.touch_ready());
         ui.set_line1(l1.into());
         ui.set_line2(l2.into());
         ui.set_working(self.model.turn.is_some());
@@ -960,6 +1052,7 @@ impl App {
             })
             .unwrap_or_default();
         ui.set_tools(ModelRc::new(VecModel::from(tools)));
+        let here = self.touch_ready() || self.controls.keyboard;
         let (text, warn) = if !self.model.connected {
             ("Waiting for this device's service".to_string(), false)
         } else {
@@ -973,6 +1066,8 @@ impl App {
                     },
                     true,
                 ),
+                "setup" if here => ("Not set up yet".into(), false),
+                "signin" if here => ("Not signed in to Hermes".into(), false),
                 "setup" | "signin" => ("Set this desk up first: lantern setup, over SSH".into(), true),
                 _ => match &self.notice {
                     Some((text, warn, until)) if Instant::now() < *until => (text.clone(), *warn),
@@ -980,6 +1075,16 @@ impl App {
                 },
             }
         };
+        ui.set_link_action(
+            match self.model.state.as_str() {
+                _ if !self.model.connected => "",
+                "offline" => "Retry",
+                "setup" if here => "Set up",
+                "signin" if here => "Sign in",
+                _ => "",
+            }
+            .into(),
+        );
         ui.set_link_text(text.into());
         ui.set_link_warn(warn);
         ui.set_can_send(self.model.connected && self.model.state == "ready");
@@ -1359,14 +1464,18 @@ impl App {
         }
         self.locked = locked;
         self.ui().set_locked(locked);
+        if locked {
+            self.pad_drop(); // a message stays in its box; a password does not stay anywhere
+        }
         self.ops.fire("screen", json!({"view": if locked { "lock" } else { "chat" }}));
         if locked {
             self.hush();
         }
     }
 
-    /// Closes the menu and a picture shown whole.
+    /// Closes the menu, a picture shown whole and the on-screen keyboard.
     fn overlays_close(&mut self) {
+        self.pad_drop();
         self.menu_close();
         self.viewer_close();
     }
@@ -1503,7 +1612,7 @@ impl App {
             Some("The desk's screen is resting.")
         } else if self.voice_busy() {
             Some("Someone is talking to the desk.")
-        } else if !self.ui().get_draft().is_empty() || self.menu_typed.is_some() {
+        } else if self.pad.is_some() || !self.ui().get_draft().is_empty() || self.menu_typed.is_some() {
             Some("Someone is typing on the desk.")
         } else {
             None
@@ -1897,7 +2006,20 @@ impl App {
             }
             return true;
         }
+        if self.pad.is_some() && !self.asleep() && !self.locked {
+            // A real keyboard, while the one on the screen is open: it types there too.
+            if down && key != Key::Modifier {
+                self.activity();
+                self.pad_typed(key, mods);
+            }
+            return true;
+        }
         let screen = self.key_screen();
+        if down && key == Key::Enter && !(screen.asleep || screen.locked || screen.menu) && self.sign_in_needed() {
+            self.activity();
+            self.link_action();
+            return true;
+        }
         let chat = !(screen.menu || screen.viewer || screen.voice || screen.chats.is_some() || screen.prompt.is_some());
         if down && key == Key::Esc && self.speaking() && chat && screen.draft_empty {
             self.activity();
@@ -1962,13 +2084,7 @@ impl App {
             Act::NewChat => {
                 self.op("chat.new", json!({"main": true}), Pending::Say);
             }
-            Act::Longer => match self.model.newest_reply().map(|m| m.id.clone()) {
-                Some(id) => {
-                    self.asked = Asked::Sent;
-                    self.op("expand", json!({"message_id": id}), Pending::Say);
-                }
-                None => self.say("There is no answer here to make longer yet.", false, 6.0),
-            },
+            Act::Longer => self.longer(),
             Act::Earlier => self.earlier(),
             Act::Scroll(pages) => self.ui().invoke_scroll(pages),
             Act::CancelVoice => self.voice_cancel(),
@@ -1992,6 +2108,26 @@ impl App {
             }
             Act::ViewerClose => self.viewer_close(),
             Act::ViewerStep(d) => self.viewer_step(d),
+        }
+    }
+
+    fn longer(&mut self) {
+        match self.model.newest_reply().map(|m| m.id.clone()) {
+            Some(id) => {
+                self.asked = Asked::Sent;
+                self.op("expand", json!({"message_id": id}), Pending::Say);
+            }
+            None => self.say("There is no answer here to make longer yet.", false, 6.0),
+        }
+    }
+
+    /// Stop, by touch: as Esc does, the reply being read aloud first, then Hermes.
+    fn stop(&mut self) {
+        self.activity();
+        if self.speaking() {
+            self.hush();
+        } else {
+            self.ops.fire("stop", json!({}));
         }
     }
 
@@ -2160,7 +2296,12 @@ impl App {
     pub fn talk_up(&mut self) {
         match self.talk.take() {
             Some(t) if t.held => self.voice_release(),
-            Some(_) => self.voice_drop(),
+            Some(_) => {
+                self.voice_drop();
+                if self.pad_wanted() {
+                    self.pad_message(); // a tap is for typing
+                }
+            }
             None => {}
         }
         self.kick();
@@ -2175,6 +2316,230 @@ impl App {
         } else if self.talk.is_none() && !self.button_down {
             self.voice_cancel();
         }
+    }
+
+    // -- typing by touch, setting up and signing in ------------------------------------------------
+
+    /// There is a touch panel, lined up with the picture.
+    fn touch_ready(&self) -> bool {
+        self.touchable && self.touch_matrix.is_some()
+    }
+
+    /// Typing opens the on-screen keyboard: by touch, with no other keyboard (or always).
+    fn pad_wanted(&self) -> bool {
+        self.touch_ready() && (!self.controls.keyboard || self.model.setting_str("touch_keyboard", "auto") == "always")
+    }
+
+    fn pad_open(&mut self, field: Field, text: String) {
+        self.pad = Some(Pad::new(field, text));
+        self.refresh_pad();
+    }
+
+    /// For a message, or the answer to the question on screen, going on from what is in its box.
+    fn pad_message(&mut self) {
+        let prompt = self.model.prompt.as_ref();
+        if self.model.state != "ready" || prompt.is_some_and(|p| !(p.free_text && p.choices.is_empty())) {
+            return;
+        }
+        let question = prompt.map(|p| p.id.clone());
+        let draft = self.ui().get_draft().to_string();
+        self.pad_open(Field::Message(question), draft);
+    }
+
+    /// Gone, and what was typed with it, but for a message, which is in the message box.
+    fn pad_drop(&mut self) {
+        if self.pad.take().is_some() {
+            self.refresh_pad();
+        }
+    }
+
+    /// Closed by the person: from a setting's value, back to its page.
+    fn pad_close(&mut self) {
+        self.activity();
+        let value = self.pad.as_ref().is_some_and(|p| p.field == Field::Value);
+        self.setting_up = false;
+        self.pad_drop();
+        if value {
+            self.act(Act::MenuBack);
+        }
+    }
+
+    fn pad_key(&mut self, i: usize) {
+        match self.pad.as_mut().map(|p| p.press(i)) {
+            Some(pad::Pressed::Done) => self.pad_done(),
+            Some(pad::Pressed::Changed) => self.pad_changed(),
+            None => {}
+        }
+    }
+
+    /// A key of a real keyboard, while the on-screen one is open.
+    fn pad_typed(&mut self, key: Key, mods: Mods) {
+        let Some(p) = self.pad.as_mut() else { return };
+        match key {
+            Key::Char(c) if !mods.ctrl => p.type_char(c),
+            Key::Backspace => p.backspace(),
+            Key::Enter if !p.busy => return self.pad_done(),
+            Key::Esc | Key::Button => return self.pad_close(),
+            _ => return,
+        }
+        self.pad_changed();
+    }
+
+    fn pad_changed(&mut self) {
+        if let Some(Pad { field: Field::Message(_), text, .. }) = &self.pad {
+            self.ui().set_draft(text.into());
+        }
+        self.refresh_pad();
+    }
+
+    /// Send, save, or the next step of signing in.
+    fn pad_done(&mut self) {
+        let Some(p) = self.pad.as_mut() else { return };
+        let typed = p.text.trim().to_string();
+        match p.field.clone() {
+            Field::Message(_) => {
+                if typed.is_empty() {
+                    return;
+                }
+                if self.model.state != "ready" {
+                    p.warning = "Not connected to Hermes right now.".into();
+                    self.refresh_pad();
+                    return;
+                }
+                self.pad_drop();
+                self.ui().set_draft("".into());
+                self.send(&typed);
+            }
+            Field::Value => {
+                self.pad_drop();
+                if let Some(o) = self.menu.as_mut().map(|m| m.typed(&typed)) {
+                    self.menu_typed = Some(typed);
+                    self.menu_outcome(o);
+                }
+            }
+            Field::Address(_) => {
+                if !typed.is_empty() {
+                    p.busy = true;
+                    p.warning.clear();
+                    self.op("setup.check", json!({ "url": typed }), Pending::Address);
+                    self.refresh_pad();
+                }
+            }
+            Field::Username => {
+                if !typed.is_empty() {
+                    self.pad_open(Field::Password(typed), String::new());
+                }
+            }
+            Field::Password(username) => {
+                if !p.text.is_empty() {
+                    p.busy = true;
+                    p.warning.clear();
+                    // As typed: a password may well begin or end with a space.
+                    let password = p.text.clone();
+                    self.op(
+                        "signin",
+                        json!({ "username": username, "password": password, "remember": true }),
+                        Pending::SignIn,
+                    );
+                    self.refresh_pad();
+                }
+            }
+        }
+    }
+
+    /// The service looked for a Hermes at the address typed.
+    fn address_checked(&mut self, ok: bool, v: &Value, error: &str) {
+        let Some(p) = self.pad.as_mut() else { return };
+        let Field::Address(warned) = p.field.clone() else { return };
+        p.busy = false;
+        let url = v.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+        if !ok || url.is_empty() {
+            p.warning = if error.is_empty() {
+                "Nothing answers there. Is this desk on the same network?".into()
+            } else {
+                error.to_string()
+            };
+        } else if v.get("insecure").and_then(Value::as_bool) == Some(true) && warned.as_ref() != Some(&url) {
+            p.text = url.clone();
+            p.field = Field::Address(Some(url));
+            p.warning = "Not encrypted, so others could read it. Next: use it anyway.".into();
+        } else {
+            self.setting_up = true;
+            self.pad_drop();
+            self.op("setup", json!({ "url": url }), Pending::Say);
+            return;
+        }
+        self.refresh_pad();
+    }
+
+    /// The desk has no address yet, or nobody is signed in.
+    fn sign_in_needed(&self) -> bool {
+        self.model.connected && matches!(self.model.state.as_str(), "setup" | "signin")
+    }
+
+    /// The button beside what the connection is doing.
+    fn link_action(&mut self) {
+        self.activity();
+        match self.model.state.as_str() {
+            "setup" => self.pad_open(Field::Address(None), String::new()),
+            "signin" => self.pad_open(Field::Username, String::new()),
+            _ => {
+                self.ops.fire("retry", json!({}));
+            }
+        }
+    }
+
+    fn refresh_pad(&mut self) {
+        let ui = self.ui();
+        let Some(p) = &self.pad else {
+            ui.set_pad_open(false);
+            ui.set_pad_text("".into());
+            return;
+        };
+        let question = self.model.prompt.as_ref().map(|p| p.text.clone()).filter(|t| !t.is_empty());
+        let (title, placeholder) = match &p.field {
+            Field::Message(None) => (format!("Message {}", self.model.name()), "What would you like to say?"),
+            Field::Message(Some(_)) => (question.unwrap_or_else(|| "Hermes asks".into()), "Your answer"),
+            Field::Value => {
+                let page = self.menu.as_ref().and_then(|m| m.page.as_ref());
+                (page.map(|p| p.title.clone()).unwrap_or_default(), "Empty: its own")
+            }
+            Field::Address(_) => ("Your Hermes address".into(), "hermes.example.ts.net"),
+            Field::Username => ("Sign in to Hermes".into(), "User name"),
+            Field::Password(name) => (format!("Password for {name}"), "Kept here, to stay signed in"),
+        };
+        ui.set_pad_title(title.into());
+        ui.set_pad_placeholder(placeholder.into());
+        ui.set_pad_text(p.shown().into());
+        ui.set_pad_warning(p.warning.clone().into());
+        ui.set_pad_multi_line(matches!(p.field, Field::Message(_)));
+        ui.set_pad_secret(p.secret());
+        ui.set_pad_revealed(p.reveal);
+        ui.set_pad_busy(p.busy);
+        let keys = p.keys().into_iter().map(|k| PadKey {
+            kind: match k.kind {
+                pad::Kind::Char(_) => "char",
+                pad::Kind::Shift => "shift",
+                pad::Kind::Backspace => "back",
+                pad::Kind::Letters | pad::Kind::Symbols | pad::Kind::More => "page",
+                pad::Kind::Space => "space",
+                pad::Kind::Done => "done",
+            }
+            .into(),
+            lock: k.label == "⇪",
+            label: k.label.into(),
+            row: k.row as i32,
+            x: k.x,
+            w: k.w,
+            on: k.on,
+        });
+        // The same model throughout, so a key being held is not drawn afresh under the stylus.
+        let model = ui.get_pad_keys();
+        match model.as_any().downcast_ref::<VecModel<PadKey>>() {
+            Some(m) => sync(m, keys.collect()),
+            None => ui.set_pad_keys(ModelRc::new(VecModel::from(keys.collect::<Vec<_>>()))),
+        }
+        ui.set_pad_open(true);
     }
 
     // -- operations and their results ------------------------------------------------------------
@@ -2247,13 +2612,33 @@ impl App {
                 if shown {
                     self.refresh_menu();
                     if let Some(t) = typed {
-                        self.ui().set_edit_text(t.into());
+                        if self.pad_wanted() {
+                            self.pad_open(Field::Value, t);
+                            if let Some(p) = self.pad.as_mut() {
+                                p.warning = error;
+                            }
+                            self.refresh_pad();
+                        } else {
+                            self.ui().set_edit_text(t.into());
+                        }
                     }
                 } else {
                     self.say(&error, true, 8.0);
                 }
             }
             Some(Pending::Setting(..)) => {}
+            Some(Pending::Address) => self.address_checked(ok, v, &error),
+            Some(Pending::SignIn) => {
+                if ok {
+                    self.pad_drop();
+                } else if let Some(p) = self.pad.as_mut().filter(|p| p.secret()) {
+                    p.busy = false;
+                    p.warning = if error.is_empty() { "Hermes did not accept that.".into() } else { error };
+                    self.refresh_pad();
+                } else {
+                    self.say(&error, true, 8.0);
+                }
+            }
             Some(Pending::Say) | None => {
                 if !ok && !req.is_empty() && !error.is_empty() {
                     self.say(&error, true, 8.0);
@@ -2299,6 +2684,9 @@ impl App {
         if self.model.going_back().is_some() {
             out.push((MenuDo::Earlier, "Back to the earlier chat".into()));
         }
+        if self.model.newest_reply().is_some() && self.model.turn.is_none() {
+            out.push((MenuDo::Longer, "Longer answer".into()));
+        }
         out.push((MenuDo::Chats, "Earlier chats".into()));
         out.push((MenuDo::NewChat, "New chat".into()));
         out.push((MenuDo::Lock, "Lock the screen".into()));
@@ -2338,8 +2726,9 @@ impl App {
             self.chats_close();
         }
         self.viewer_close();
+        self.pad_drop();
         let actions = self.menu_actions();
-        self.menu = Some(Menu::new(actions, self.controls.keyboard));
+        self.menu = Some(Menu::new(actions, self.controls.keyboard || self.pad_wanted()));
         self.op("settings.describe", json!({}), Pending::Describe);
         self.refresh_menu();
     }
@@ -2365,6 +2754,7 @@ impl App {
                     MenuDo::NewChat => {
                         self.op("chat.new", json!({"main": true}), Pending::Say);
                     }
+                    MenuDo::Longer => self.longer(),
                     MenuDo::Lock => self.set_locked(true),
                     MenuDo::Calibrate => self.calibrate(),
                 }
@@ -2384,6 +2774,7 @@ impl App {
                 self.op("settings.reset", json!({ "all": true }), Pending::Say);
                 self.say("Every setting is back as the desk came.", false, 6.0);
             }
+            MenuOutcome::Type(text) if self.pad_wanted() => self.pad_open(Field::Value, text),
             MenuOutcome::Type(text) => self.ui().set_edit_text(text.into()),
         }
         self.refresh_menu();
@@ -2499,6 +2890,7 @@ impl App {
         }
         let at = url.and_then(|u| pictures.iter().rposition(|(p, _)| *p == u)).unwrap_or(pictures.len() - 1);
         self.menu_close();
+        self.pad_drop();
         self.viewer = Some((pictures, at));
         self.refresh_viewer();
     }
@@ -2539,6 +2931,7 @@ impl App {
                 self.request(&url, w, h, false);
             }
         }
+        ui.set_viewer_steps(self.touch_ready() && pictures.len() > 1);
         let count = if pictures.len() > 1 { format!("{} of {}", at + 1, pictures.len()) } else { String::new() };
         let keys = if self.controls.keyboard {
             if pictures.len() > 1 {
@@ -2560,6 +2953,7 @@ impl App {
     // -- chats --------------------------------------------------------------------------------------
 
     fn chats_open(&mut self) {
+        self.pad_drop();
         let profile = self.model.view.profile.clone();
         self.chats = Some(ChatsList { rows: None, at: 0 });
         let main = !self.model.setting_bool("conversations", false);
@@ -2636,15 +3030,21 @@ impl App {
 
     /// What the empty chat says, by what can talk to the screen.
     fn refresh_hints(&mut self) {
+        self.refresh_header(); // its buttons are for a touch or a keyboard
         let ui = self.ui();
         let talk = self.model.voice_available;
         let c = self.controls;
-        let touch = self.touchable && self.touch_matrix.is_some();
+        let (touch, pad) = (self.touch_ready(), self.pad_wanted());
+        let narrow = self.display.width < 300.0;
+        ui.set_tappable(pad);
+        ui.set_closable(touch);
         ui.set_talkable(talk && touch);
         ui.set_message_hint(
-            match (talk && touch, c.keyboard) {
-                (true, true) => "Type, or hold here to talk",
-                (true, false) => "Hold here to talk",
+            match (talk && touch, pad) {
+                (true, true) if narrow => "Hold: talk. Tap: type",
+                (true, true) => "Hold to talk, tap to type",
+                (true, false) => "Type, or hold here to talk",
+                (false, true) => "Tap here to type",
                 _ => "Message Hermes",
             }
             .into(),
@@ -2654,6 +3054,8 @@ impl App {
         if let Some(e) = self.model.going_back() {
             let hint = if c.keyboard {
                 "Type to start it. ← goes back to the earlier chat, and Ctrl+O lists them all.".to_string()
+            } else if touch {
+                "The next message starts it. Tap the earlier one to go back to it.".to_string()
             } else if c.button {
                 self.gestures().chat_hint(talk, true)
             } else {
@@ -2673,12 +3075,14 @@ impl App {
         }
         let hint = match (c.keyboard, c.button, talk) {
             (true, _, true) if phrase.is_some() => format!("Say \"{}\", or type.", phrase.unwrap_or_default()),
+            _ if self.sign_in_needed() => String::new(),
             _ if phrase.is_some() => format!("Say \"{}\" to talk.", phrase.unwrap_or_default()),
             (true, _, true) => "Type, or hold Space to talk.".to_string(),
             (true, _, false) => "Type a message to Hermes.".to_string(),
             (false, true, _) => self.gestures().chat_hint(talk, false),
             _ if self.touchable && !touch => "Touch the screen to line up the stylus.".to_string(),
-            _ if touch && talk => "Hold the bar below to talk.".to_string(),
+            _ if touch && talk => "Hold the bar below to talk, or tap it to type.".to_string(),
+            _ if touch => "Tap the bar below to type.".to_string(),
             _ => "Type, or hold the button to talk.".to_string(),
         };
         ui.set_empty_title(self.model.name().into());
@@ -2747,6 +3151,7 @@ impl App {
             self.voice_error(&why);
             return;
         }
+        self.pad_drop(); // the voice message shows where it was
         let Some(r) = &self.voice else { return };
         r.hold();
         self.voice_ui = VoiceUi { state: "listening".into(), ..Default::default() };
@@ -3049,7 +3454,7 @@ impl App {
         let ui = self.ui();
         let v = &self.voice_ui;
         let keyboard = self.controls.keyboard;
-        let touch = self.touchable && self.touch_matrix.is_some();
+        let touch = self.touch_ready();
         let narrow = self.display.width < 300.0;
         let (title, hint) = match v.state.as_str() {
             "listening" => {

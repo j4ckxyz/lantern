@@ -62,6 +62,7 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/wake.rs` | The wake word: listens for the phrase on the desk itself with openWakeWord's models (`device/wake-models.sh`), then makes a voice message that ends when the talking does |
 | `src/speech.rs` | Replies read aloud through `aplay` (`speaker`): which ones, stopping, and not hearing itself |
 | `src/touch.rs` | A resistive touch layer from `/dev/input`: steady presses out of noisy readings, finding the panel, and the four rings that line it up with the picture |
+| `src/pad.rs` | The on-screen keyboard: its keys and pages, and what is being typed on it (a message, an answer, a setting, the address and sign-in) |
 | `src/voice.rs` | The microphone: `arecord` while the button is held, sent to the service as `voice.audio` |
 | `src/config.rs` | The few `[display]` settings read from `settings.toml` as it starts |
 | `device/` | Installing it on a desk beside the text display, switching between them, and trying it against the stand-ins (`device/README.md`) |

@@ -338,7 +338,7 @@ How the desk looks.
 | `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The highlight colour on the small display and the native screen, when the look does not set one |
 | `font` | a font family's name, such as "Atkinson Hyperlegible", or "" | `""` | The touch screen's typeface: a font family installed on the desk, or one in fonts/ beside this file. Empty: Lantern's own |
 | `brightness` | a number from 0.05 to 1 | `0.8` | The backlight. Not used yet |
-| `touch_keyboard` | "auto" or "always" | `"auto"` | When the touch screen offers its own keyboard. Not used yet |
+| `touch_keyboard` | "auto" or "always" | `"auto"` | When the native screen offers a keyboard of its own to a touch |
 
 ### `[chats]`
 

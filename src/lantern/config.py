@@ -298,7 +298,7 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "font": ("screen", "The touch screen's typeface: a font family installed on the desk, or one in fonts/ "
                        "beside this file. Empty: Lantern's own"),
     "brightness": ("screen", "The backlight. Not used yet"),
-    "touch_keyboard": ("screen", "When the touch screen offers its own keyboard. Not used yet"),
+    "touch_keyboard": ("screen", "When the native screen offers a keyboard of its own to a touch"),
     "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
     "new_chat_after_s": ("chats", "Seconds with nothing new in the open chat before the desk shows a fresh one "
                                   "(the first message makes it, and the earlier chat is a key or tap away). "

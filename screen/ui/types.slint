@@ -146,3 +146,16 @@ export struct MenuOption {
     // "Now" beside the value it has
     note: string,
 }
+
+// A key of the on-screen keyboard: "char", "space", "shift", "back", "page" or "done".
+export struct PadKey {
+    kind: string,
+    label: string,
+    row: int,
+    // Across, from 0 to 1
+    x: float,
+    w: float,
+    // Shift: on, and staying on
+    on: bool,
+    lock: bool,
+}
