@@ -125,6 +125,7 @@ lantern-screen (Rust, one process, about 20 MB)                 lantern run (Pyt
 | `sleep.rs`, `backlight.rs` | Dim, off, lock and what wakes the screen (section 9); the backlight in sysfs | Yes, tested; the backlight not yet on a panel |
 | `shots.rs` | A scripted tour against a running service, written as PNGs, with the numbers in section 5 | Yes |
 | `input/` | evdev touch (with `touch_calibration`), keyboards (with the gb or us keymap), the GPIO button | Not yet (the desktop window has mouse and keyboard) |
+| `wake.rs` | The wake word, off unless `wake_word` is set (docs/configuration.md): the phrase is found on the desk, then a voice message that ends by itself | Not yet |
 | `voice.rs` | `arecord` while the button or the screen is held, sent as `voice.*` | Not yet |
 | `speech.rs` | Spoken replies (PCM frames) to `aplay` | Not yet |
 

@@ -14,6 +14,7 @@ use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Ro
 use crate::model::{Changed, Model, Mood, Pacer};
 use crate::sleep::{self, Screen, Sleep, Wake};
 use crate::voice::{self, Phase, Recording};
+use crate::wake::{self, Listener};
 use crate::{
     backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
     Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
@@ -113,6 +114,8 @@ struct VoiceUi {
     id: String,
     error: String,
     until: Option<Instant>,
+    /// Begun by the wake word: it ends by itself, when the talking stops.
+    hands_free: bool,
 }
 
 /// What can talk to the screen besides touch: a keyboard, the one button.
@@ -157,6 +160,12 @@ pub struct App {
     voice: Option<Recording>,
     voice_start: Option<String>,
     voice_ui: VoiceUi,
+    /// The wake word: its settings (None: off), when settings.toml was last changed, the open
+    /// microphone, and when to try again after it failed.
+    wake_word: Option<wake::Settings>,
+    wake_file: Option<std::time::SystemTime>,
+    wake: Option<Listener>,
+    wake_retry: Option<Instant>,
     waiting: HashMap<String, Pending>,
     chats: Option<ChatsList>,
     notice: Option<(String, bool, Instant)>,
@@ -284,6 +293,10 @@ impl App {
             voice: None,
             voice_start: None,
             voice_ui: VoiceUi::default(),
+            wake_word: None,
+            wake_file: None,
+            wake: None,
+            wake_retry: None,
             waiting: HashMap::new(),
             chats: None,
             notice: None,
@@ -1401,6 +1414,7 @@ impl App {
             self.voice_ui = VoiceUi::default();
             self.refresh_voice();
         }
+        self.wake_tick(now);
         let s = self.sleep_settings();
         let busy = self.model.turn.is_some() || self.model.prompt.is_some() || self.voice_busy();
         let (now, minute) = (self.now(), self.minute());
@@ -2309,6 +2323,8 @@ impl App {
         let ui = self.ui();
         let talk = self.model.voice_available;
         let c = self.controls;
+        let phrase = self.wake_word.as_ref().filter(|_| talk).map(wake::Settings::phrase);
+        ui.set_wake_phrase(phrase.clone().unwrap_or_default().into());
         if let Some(e) = self.model.going_back() {
             let hint = if c.keyboard {
                 "Type to start it. ← goes back to the earlier chat, and Ctrl+O lists them all.".to_string()
@@ -2330,6 +2346,8 @@ impl App {
             return;
         }
         let hint = match (c.keyboard, c.button, talk) {
+            (true, _, true) if phrase.is_some() => format!("Say \"{}\", or type.", phrase.unwrap_or_default()),
+            _ if phrase.is_some() => format!("Say \"{}\" to talk.", phrase.unwrap_or_default()),
             (true, _, true) => "Type, or hold Space to talk.".to_string(),
             (true, _, false) => "Type a message to Hermes.".to_string(),
             (false, true, _) => self.gestures().chat_hint(talk, false),
@@ -2380,6 +2398,11 @@ impl App {
         let changed = || {
             let _ = slint::invoke_from_event_loop(|| crate::with_app(|app| app.borrow_mut().voice_poll()));
         };
+        if let Some(listener) = &self.wake {
+            // The microphone is already open.
+            self.voice = Some(listener.lend(self.ops.sender(), changed));
+            return;
+        }
         match Recording::start(&device, self.ops.sender(), changed) {
             Ok(r) => self.voice = Some(r),
             Err(e) => self.voice_error(&e),
@@ -2387,6 +2410,9 @@ impl App {
     }
 
     fn voice_hold(&mut self) {
+        if self.voice_ui.hands_free && self.voice_ui.state == "listening" {
+            return; // the wake word began this one: letting go sends it
+        }
         if let Some(why) = self.cannot_talk() {
             self.voice_drop();
             self.voice_error(&why);
@@ -2397,6 +2423,102 @@ impl App {
         self.voice_ui = VoiceUi { state: "listening".into(), ..Default::default() };
         self.voice_start = Some(self.op("voice.start", json!({}), Pending::VoiceStart));
         self.refresh_voice();
+    }
+
+    // -- the wake word ----------------------------------------------------------------------------
+
+    /// Once a second: follows `wake_word` in settings.toml (only the file has it, so nothing that
+    /// speaks the local API can open the microphone), and opens or closes the microphone.
+    fn wake_tick(&mut self, now: Instant) {
+        let path = crate::config::path();
+        let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if changed != self.wake_file {
+            self.wake_file = changed;
+            let settings = wake::Settings::read(&crate::config::load(&path));
+            if settings != self.wake_word {
+                self.wake_word = settings;
+                self.wake_retry = None;
+                if !self.voice_busy() {
+                    self.wake = None;
+                }
+                self.refresh_hints();
+            }
+        }
+        if self.voice_busy() {
+            return; // it may be using the microphone
+        }
+        let s = self.sleep_settings();
+        let kept_dark = s.off_during_quiet && sleep::in_quiet(s.quiet, self.minute());
+        let device = self.mic().filter(|_| {
+            self.model.connected && self.model.state == "ready" && self.model.voice_available && !kept_dark
+        });
+        let (Some(settings), Some(device)) = (&self.wake_word, device) else {
+            self.wake = None;
+            return;
+        };
+        if self.wake.is_some() || self.wake_retry.is_some_and(|at| now < at) {
+            return;
+        }
+        let tell = |event| {
+            let _ = slint::invoke_from_event_loop(move || crate::with_app(|app| app.borrow_mut().wake_event(event)));
+        };
+        match Listener::start(&["arecord"], settings.clone(), &device, self.ops.sender(), tell) {
+            Ok(l) => self.wake = Some(l),
+            Err(why) => self.wake_failed(&why),
+        }
+    }
+
+    fn wake_failed(&mut self, why: &str) {
+        link::log::info(&format!("wake word: {why}. Trying again in half a minute"));
+        self.wake = None;
+        self.wake_retry = Some(Instant::now() + Duration::from_secs(30));
+    }
+
+    fn wake_event(&mut self, event: wake::Event) {
+        match event {
+            wake::Event::Heard(recording) => self.wake_heard(recording),
+            wake::Event::Ended(end) => {
+                if self.voice_ui.hands_free && self.voice_ui.state == "listening" {
+                    match end {
+                        wake::End::Said => self.voice_release(),
+                        wake::End::Nothing => self.voice_cancel(),
+                    }
+                }
+            }
+            wake::Event::Failed(why) => {
+                if self.voice_ui.hands_free {
+                    self.voice_release(); // what was heard before the microphone went
+                }
+                self.wake_failed(&why);
+            }
+        }
+    }
+
+    /// Someone said the wake word: a voice message, as if a key were held. It opens the clock, as
+    /// any key does, but never touches a question or an approval.
+    fn wake_heard(&mut self, recording: Recording) {
+        if self.model.prompt.is_some() || self.voice_busy() {
+            recording.cancel();
+            return;
+        }
+        if let Some(why) = self.cannot_talk() {
+            recording.cancel();
+            if !self.locked && !self.asleep() {
+                self.voice_error(&why);
+            }
+            return;
+        }
+        self.input();
+        if self.chats.is_some() {
+            self.chats_close();
+        }
+        self.overlays_close();
+        self.set_locked(false);
+        self.voice = Some(recording);
+        self.voice_hold();
+        self.voice_ui.hands_free = true;
+        self.refresh_voice();
+        self.kick();
     }
 
     fn voice_release(&mut self) {
@@ -2484,7 +2606,12 @@ impl App {
                 let secs = self.voice.as_ref().map(|r| r.seconds() as u32).unwrap_or(0);
                 (
                     format!("Listening {}:{:02}", secs / 60, secs % 60),
-                    if keyboard { "Let go to send. Esc to cancel" } else { "Let go to send" },
+                    match (v.hands_free, keyboard) {
+                        (true, true) => "Sends when you stop. Esc to cancel",
+                        (true, false) => "Sends when you stop",
+                        (false, true) => "Let go to send. Esc to cancel",
+                        (false, false) => "Let go to send",
+                    },
                 )
             }
             "transcribing" => ("Transcribing".to_string(), if keyboard { "Esc to cancel" } else { "" }),

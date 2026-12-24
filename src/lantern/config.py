@@ -173,7 +173,8 @@ _CHOICES = {
 }
 _BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
           "off_during_quiet")
-_UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0)}
+_UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0),
+         "wake_sensitivity": (0.05, 0.95)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
 WEEK_S = 7 * 24 * 3600
@@ -183,6 +184,7 @@ _MIC_RE = re.compile(r"^(|[A-Za-z0-9_][A-Za-z0-9_:,=.-]{0,63})$")  # handed to a
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$")
 _PROVIDER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 _LANGUAGE_RE = re.compile(r"^(|[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?)$")
+_WAKE_RE = re.compile(r"^(|[a-z0-9][a-z0-9_]{0,39})$")  # a model's file name, without .onnx
 _FB_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_/.-]{0,63})$")
 # A backlight in /sys/class/backlight, by name or path; "none" for none. Never "..".
 _BACKLIGHT_RE = re.compile(r"^(|none|[A-Za-z0-9_/][A-Za-z0-9_/.:-]{0,79})$")
@@ -205,6 +207,10 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "stt_model": DEFAULTS["stt_model"],
     "stt_providers": list(DEFAULTS["stt_providers"]),
     "stt_language": DEFAULTS["stt_language"],
+    # The native screen listens for this phrase, on the desk itself, while it is set. An open
+    # microphone is the owner's to turn on, so only the file can.
+    "wake_word": "",
+    "wake_sensitivity": 0.5,
     "display_fb": "",
     "display_rotate": 0,
     "display_theme": "",
@@ -238,6 +244,8 @@ OWNER_ONLY: Dict[str, str] = {
     "stt_model": "Where voice messages are sent is the owner's to decide.",
     "stt_providers": "Where voice messages are sent is the owner's to decide.",
     "stt_language": "Where voice messages are sent is the owner's to decide.",
+    "wake_word": "When the microphone is open is the owner's to decide, in settings.toml only.",
+    "wake_sensitivity": "When the microphone is open is the owner's to decide, in settings.toml only.",
     "mic": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE, "display_rotate": _HARDWARE,
     "display_theme": _HARDWARE, "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
     "display_backlight": _HARDWARE,
@@ -314,6 +322,11 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "stt_model": ("voice", "The OpenRouter speech-to-text model"),
     "stt_providers": ("voice", "OpenRouter providers to ask first, in order; then any other"),
     "stt_language": ("voice", "The language you speak. Empty: detected, which is a little slower"),
+    "wake_word": ("voice", "Say this to talk, with nothing to press: hey_jarvis, alexa, hey_mycroft, or the name "
+                           "of a model file in /opt/lantern-screen/wake. The microphone stays open, and the "
+                           "phrase is recognised on the desk itself. Read by the native screen only. Empty: off"),
+    "wake_sensitivity": ("voice", "How readily the wake word is heard. Higher hears it more easily, and "
+                                  "mistakes other things for it more often"),
     "button": ("keys", "The key that is the one button, everywhere: a key that never types. Empty: the "
                        "usual ones (the button on the header, a mouse's left button, a small pad's keys)"),
     "button_approval": ("keys", "What the button does on an approval. hold: a press moves between Deny and "
@@ -415,6 +428,7 @@ def allowed(key: str) -> str:
         "stt_model": 'an OpenRouter model, such as "openai/whisper-large-v3-turbo"',
         "stt_providers": 'a list of OpenRouter providers, such as ["groq", "deepinfra"], or []',
         "stt_language": 'a language code such as "en", or ""',
+        "wake_word": 'a phrase\'s model, such as "hey_jarvis", or ""',
         "display_fb": 'a framebuffer\'s driver name or device, or ""',
         "display_rotate": "0, 90, 180 or 270",
         "display_touch": 'a device, a device\'s name, "off", or ""',
@@ -501,6 +515,7 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
     if key == "font":
         value = " ".join(value.split())
     pattern = {"mic": _MIC_RE, "stt_model": _MODEL_RE, "stt_language": _LANGUAGE_RE, "display_fb": _FB_RE,
+               "wake_word": _WAKE_RE,
                "display_touch": _TOUCH_RE, "colours": LOOK_RE, "font": FONT_RE,
                "display_font": FONT_DIR_RE, "display_backlight": _BACKLIGHT_RE}.get(key)
     if pattern is None or not pattern.match(value) or (key == "display_backlight" and ".." in value):

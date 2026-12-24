@@ -51,7 +51,7 @@ pub fn minutes(text: &str) -> Option<u32> {
     (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
-fn in_quiet(quiet: Option<(u32, u32)>, now_min: u32) -> bool {
+pub fn in_quiet(quiet: Option<(u32, u32)>, now_min: u32) -> bool {
     match quiet {
         Some((start, end)) if start == end => false,
         Some((start, end)) if start < end => now_min >= start && now_min < end,

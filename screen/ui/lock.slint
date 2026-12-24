@@ -116,6 +116,8 @@ component Clock inherits VerticalLayout {
     in property <bool> has-avatar;
     in property <string> initial;
     in property <string> name;
+    // The wake word as it is said, or "" while it is off.
+    in property <string> phrase;
     in property <bool> centred;
     property <bool> mini: Metrics.layout == "mini";
     property <length> clock-size: mini ? 52px : 72px;
@@ -159,7 +161,7 @@ component Clock inherits VerticalLayout {
             initial: root.initial;
         }
         Text {
-            text: "Touch or type to talk to " + root.name;
+            text: root.phrase != "" ? "Say \"" + root.phrase + "\" to talk to " + root.name : "Touch or type to talk to " + root.name;
             color: Palette.text-2;
             font-size: root.mini ? 11px : Metrics.fs-meta;
             wrap: word-wrap;
@@ -202,6 +204,8 @@ export component LockView inherits Rectangle {
     in property <bool> has-avatar;
     in property <string> initial;
     in property <string> name;
+    // The wake word as it is said, or "" while it is off.
+    in property <string> phrase;
     in property <image> light;
     property <bool> mini: Metrics.layout == "mini";
     property <bool> tall: Metrics.portrait;
@@ -230,6 +234,7 @@ export component LockView inherits Rectangle {
             has-avatar: root.has-avatar;
             initial: root.initial;
             name: root.name;
+            phrase: root.phrase;
         }
         VerticalLayout {
             alignment: center;
@@ -255,6 +260,7 @@ export component LockView inherits Rectangle {
             has-avatar: root.has-avatar;
             initial: root.initial;
             name: root.name;
+            phrase: root.phrase;
         }
         Widgets {
             rows: root.widgets;

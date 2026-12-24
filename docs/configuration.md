@@ -385,6 +385,35 @@ Voice messages, turned into text through OpenRouter. The key is never here: lant
 | `stt_model` (file only) | an OpenRouter model, such as "openai/whisper-large-v3-turbo" | `"openai/whisper-large-v3-turbo"` | The OpenRouter speech-to-text model |
 | `stt_providers` (file only) | a list of OpenRouter providers, such as ["groq", "deepinfra"], or [] | `["groq", "deepinfra"]` | OpenRouter providers to ask first, in order; then any other |
 | `stt_language` (file only) | a language code such as "en", or "" | `"en"` | The language you speak. Empty: detected, which is a little slower |
+| `wake_word` (file only) | a phrase's model, such as "hey_jarvis", or "" | `""` | Say this to talk, with nothing to press: hey_jarvis, alexa, hey_mycroft, or the name of a model file in /opt/lantern-screen/wake. The microphone stays open, and the phrase is recognised on the desk itself. Read by the native screen only. Empty: off |
+| `wake_sensitivity` (file only) | a number from 0.05 to 0.95 | `0.5` | How readily the wake word is heard. Higher hears it more easily, and mistakes other things for it more often |
+
+#### The wake word
+
+With `wake_word = "hey_jarvis"`, say "Hey Jarvis" and carry on talking, with nothing to press. The
+message goes when you stop. It works from the chat, the clock and a dark screen, and opens the
+clock as any key does. It needs the native screen, voice messages set up (`lantern stt-key`) and
+the models, which are not part of Lantern because their licence (CC BY-NC-SA 4.0) is for
+non-commercial use only. Fetch them once, as whoever owns `/opt/lantern-screen`:
+
+```sh
+bash ~/lantern-screen/wake-models.sh
+sudo lantern config set wake_word=hey_jarvis     # wake_word= turns it off again
+```
+
+What to know before you turn it on:
+
+- **The microphone stays open** while it is on. The phrase is recognised on the desk, by a small
+  model: nothing is sent or kept until it is heard. What you say next goes to OpenRouter, as any
+  voice message does. If nothing is said within 5 seconds, it is dropped.
+- **It does not know whose voice it is.** Anyone in the room, and a television or a call, can ask
+  Hermes something and see the answer, which includes whatever Hermes can read, such as email. If
+  that matters, turn it off when others are there, and keep Hermes's own permissions small.
+- **It can only send a message.** While a question or an approval waits, the phrase does nothing,
+  so a voice can never allow anything. (A tool Hermes runs without asking still runs.)
+- It sometimes mishears. Lower `wake_sensitivity` if it wakes by itself, raise it if it misses you.
+- It rests with the screen when `off_during_quiet` keeps that off, and while Hermes is out of reach.
+- Only this file turns it on: not Hermes, nor a screen.
 
 ### `[keys]`
 
@@ -530,6 +559,7 @@ told the reason when it tries:
   refused. Approvals from the desk are "once" or "deny" in any case.
 - **Its own reach.** `hermes_tools` and `hermes_screenshots` are yours; the second only in this
   file.
+- **The wake word.** `wake_word` and `wake_sensitivity` decide when the microphone is open.
 - **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.
 - **The hardware.** `mic`, `touch_calibration` and every `display_*` setting but `display_font`.
 - **Secrets.** The sign-in and the OpenRouter key never cross to Hermes: no tool reads them and

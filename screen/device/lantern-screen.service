@@ -13,7 +13,7 @@ OnFailure=lantern-display.service
 [Service]
 Type=simple
 # The screen's account, as for the text display: it can draw, read keys, record from the
-# microphone while a key is held, and read this boot's screen address, but not the sign-in or the
+# microphone while a key is held (or all the time, with wake_word set), and read this boot's screen address, but not the sign-in or the
 # OpenRouter key.
 User=kiosk
 Group=kiosk

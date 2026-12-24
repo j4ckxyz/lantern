@@ -25,6 +25,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
 libc = "0.2"
 tzfile = "0.1"
+# Runs the wake word's models (wake.rs): pure Rust, so nothing to link or install on the desk.
+tract-onnx = "0.22"
 
 [build-dependencies]
 slint-build = "1.19"

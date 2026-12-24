@@ -23,6 +23,7 @@ mod platform;
 mod shots;
 mod sleep;
 mod voice;
+mod wake;
 
 use bind::{App, Clock, Controls, Display, PictureRequest};
 use std::cell::RefCell;
