@@ -11,6 +11,7 @@ network. ``LANTERN_MCP_URL`` overrides the address the desk gives Hermes.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -24,11 +25,12 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from . import config, theme as theme_mod
 from .errors import LanternError
 from .mcp import PATH, PORT, McpServer
-from .widgets import WidgetError, Widgets
+from .widgets import TYPES, WidgetError, Widgets
 
 log = logging.getLogger("lantern.deskhost")
 
 SERVER_NAME = "lantern-desk"
+SCREEN_ANSWERS_S = 0.4  # after widgets change, how long the screen has to say which of them show
 # Tools that act through the service (service.py's desk_control): the screen, chats, settings.
 CONTROL_TOOLS = ("lock_screen", "change_settings", "restore_defaults", "new_chat", "list_chats", "open_chat",
                  "list_fonts", "install_font")
@@ -83,6 +85,9 @@ class DeskHost:
         # look_at_screen: the service's picture of the screen, with its own checks (None: no screen)
         self.screen_picture: Optional[Callable[[], Awaitable[Any]]] = None
         # CONTROL_TOOLS, done by the service with its own checks; and what desk_status adds from it
+        # What the screen in use says it can draw, and which widgets it is showing (None: no screen
+        # has said, because none is connected or it is older than this)
+        self.screen_widgets: Callable[[], Optional[Dict[str, Any]]] = lambda: None
         self.control: Optional[Callable[[str, Dict[str, Any]], Awaitable[Any]]] = None
         self.details: Optional[Callable[[], Dict[str, Any]]] = None
 
@@ -176,12 +181,41 @@ class DeskHost:
                 if self.control is None:
                     return "This desk cannot do that.", True
                 return await self.control(name, args), False
+            if name in ("set_widgets", "put_widget"):
+                self._check_drawn(args.get("widgets") if name == "set_widgets" else [args.get("widget")])
             result = self._call(name, args)
+            if name in ("set_widgets", "put_widget", "update_widget_data"):
+                await asyncio.sleep(SCREEN_ANSWERS_S)  # long enough for the screen to lay them out and say
+                result["on_screen"] = self._on_screen()
             if name == "desk_status" and self.details is not None:
                 result.update(self.details())
             return result, False
         except LanternError as exc:  # WidgetError and ThemeError are ones too
             return str(exc), True
+
+    def _check_drawn(self, raw: Any) -> None:
+        """Refuses a type of widget the screen in use has no drawing for, before anything changes."""
+        said = self.screen_widgets()
+        for w in raw if said and isinstance(raw, list) else []:
+            kind = w.get("type") if isinstance(w, dict) else None
+            if kind in TYPES and kind not in said["draws"]:
+                raise WidgetError(f"The desk's screen cannot draw a {kind} widget (its software may need an update). "
+                                  f"It draws: {', '.join(said['draws'])}. Nothing was changed.")
+
+    def _on_screen(self) -> Dict[str, Any]:
+        """What the lock screen makes of the widgets, for Hermes: it cannot look at the lock screen."""
+        said = self.screen_widgets()
+        ids = [w["id"] for w in self.widgets.items]
+        if said is None:
+            return {"note": "No screen has said which widgets it can draw: it may be off, or need an update. "
+                            "Tell the owner that you cannot be sure these show."}
+        shown = [i for i in ids if i in said["shown"]]
+        out: Dict[str, Any] = {"showing": shown, "not_showing": [i for i in ids if i not in shown],
+                               "cut_short": [i for i in shown if i in said["cut"]]}
+        if out["not_showing"] or out["cut_short"]:
+            out["note"] = ("Widgets show in order until the screen is full. Put the most useful first, and use fewer "
+                           "or shorter parts in the rest.")
+        return out
 
     def _call(self, name: str, args: Dict[str, Any]) -> Any:
         if name == "desk_status":
@@ -190,7 +224,7 @@ class DeskHost:
                     "screen": self.screen,
                     "someone_there": idle is not None and idle < 300,
                     "last_used_seconds_ago": None if idle is None else int(idle),
-                    "widgets": self.widgets.public(), "theme": self.theme or {"preset": "lantern"},
+                    "widgets": self.widgets.definitions(), "on_screen": self._on_screen(), "theme": self.theme or {"preset": "lantern"},
                     "limits": {"widgets": 8, "fetching_widgets": 6, "fetch_every_s_at_least": 300}}
         if name == "set_widgets":
             return {"widgets": self.widgets.set_all(args.get("widgets"))}

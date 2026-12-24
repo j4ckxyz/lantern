@@ -178,7 +178,8 @@ def test_hermess_widget_and_colour_tools_never_change_a_setting(tmp_path, monkey
                                                 "lock_after_s": 0, "script": "x"}})["widget"]
     assert "lock_after_s" not in kept and "script" not in kept
     status = desk._call("desk_status", {})
-    assert set(status) == {"device", "screen", "someone_there", "last_used_seconds_ago", "widgets", "theme", "limits"}
+    assert set(status) == {"device", "screen", "someone_there", "last_used_seconds_ago", "widgets", "on_screen", "theme",
+                           "limits"}
     after = config.settings_path().read_text() if config.settings_path().exists() else None
     assert before == after and not (tmp_path / "credentials.json").exists()
 

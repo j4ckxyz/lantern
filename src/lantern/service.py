@@ -67,6 +67,7 @@ class _Client:
         self._send_text, self._send_bytes, self._close = send_text, send_bytes, close
         self.queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=2000)
         self.captures = False  # it said capture.able: it can draw what it shows as a picture
+        self.widgets: Optional[Dict[str, Any]] = None  # it said widgets.shown: the types it draws, and those on show
         self.page: Optional[Tuple[int, int]] = None  # it said screen.size: the columns and lines of a reply it shows
         self.speaks = True  # it plays speech.*; one that says screen.size says whether it does
 
@@ -185,6 +186,7 @@ class Service:
         self.desk = DeskHost(self.home, self.broadcast)
         self.desk.screen_picture = self.picture_for_hermes
         self.desk.control, self.desk.details = self.desk_control, self.desk_details
+        self.desk.screen_widgets = lambda: next((c.widgets for c in self.clients if c.widgets), None)
         self.music = Music(self.home, self.broadcast, self._music_wanted)
         self._hermes_tasks: Set["asyncio.Future[Any]"] = set()  # chats Hermes asked for, waiting on its reply
         self._captures: Dict[str, Tuple[_Client, "asyncio.Future[Dict[str, Any]]"]] = {}
@@ -588,7 +590,7 @@ class Service:
 
     async def _handle(self, client: _Client, msg: Dict[str, Any]) -> None:
         op, req = str(msg.get("op") or ""), msg.get("req")
-        if op not in ("alive", "status", "screen"):
+        if op not in ("alive", "status", "screen", "widgets.shown"):
             self.desk.last_used = time.time()  # someone is at the desk (for Hermes's desk_status)
         try:
             try:
@@ -980,6 +982,11 @@ class Service:
             return None
         if op == "music.check":
             self.music.check()
+            return None
+        if op == "widgets.shown":  # what the screen can draw, and what it is showing, for Hermes
+            if client is not None:
+                client.widgets = {key: [v for v in msg.get(key) or [] if isinstance(v, str)][:32]
+                                  for key in ("draws", "shown", "cut")}
             return None
         if op == "widgets.clear":
             self.desk.widgets.set_all([])

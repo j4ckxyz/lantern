@@ -783,6 +783,12 @@ and how the stylus feels are all untried.
   reply was heard while it was still being written, "Alexa" over it stopped both the speaking and
   Hermes, and the question that followed was recorded without the reply in it, sent and answered aloud.
   That nothing is recorded while it speaks is tested in `screen/src/speech.rs`.
+- **Widgets Hermes designs, with the real Hermes or on the device.** Not run: whether the model in use lays out a
+  good one from the tool's description alone, and how one looks on the panel. Run on a development machine
+  (24 December 2026), headless at 320x240 and 240x320 in 16-bit colour and at 1280x720, against the stand-in Hermes:
+  layouts set through the desk's tools with bars, charts, columns, lists, icons and a countdown, in both themes; one
+  too tall for the screen shortened, and the tool's answer saying so; a picture widget drawn. Refused layouts, values
+  that look like templates, and lists out of a fetched answer are in `tests/test_desk_mcp.py`.
 - **The web screen's small layout on a real panel.** Only run in Playwright's Chromium at
   320x240 and 240x320. The installer's small-display mode runs `lantern display`, not Chromium,
   so the kiosk has not been run on the SPI panel at all: not under cage, not at scale 1, and not

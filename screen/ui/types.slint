@@ -67,8 +67,50 @@ export struct WidgetLine {
     detail: string,
 }
 
+// One part of a custom widget, sized by parts.rs.
+export struct PartItem {
+    text: string,
+    detail: string,
+    meta: string,
+}
+
+export struct PartData {
+    // "text", "stat", "progress", "chart", "list", "pixels" or "divider"
+    kind: string,
+    // Words; a stat's value; a bar's label
+    text: string,
+    // A stat's unit; a bar's note
+    unit: string,
+    caption: string,
+    trend: string,
+    // "normal", "muted", "accent", "good", "warn" or "bad"
+    tone: string,
+    // An icon's outline, from parts.rs's own table
+    icon: string,
+    value: float,
+    points: [float],
+    bars: bool,
+    items: [PartItem],
+    image: image,
+    // The type's size, a chart's height or a picture's width, in logical pixels
+    size: float,
+    lines: int,
+    height: float,
+}
+
+export struct PartCell {
+    parts: [PartData],
+}
+
+// Parts side by side: one cell for a part on its own.
+export struct PartRow {
+    cells: [PartCell],
+    height: float,
+}
+
 export struct WidgetData {
-    // "clock", "weather", "stat", "text", "list", "progress" or "system"
+    id: string,
+    // "clock", "weather", "stat", "text", "list", "progress", "system" or "custom"
     kind: string,
     title: string,
     big: string,
@@ -88,6 +130,11 @@ export struct WidgetData {
     has-card: bool,
     // Out of date, or it could not be updated
     dim: bool,
+    // A custom widget's parts, and how tall they are together
+    parts: [PartRow],
+    parts-height: float,
+    // Part of it was left out to fit the screen
+    cut: bool,
 }
 
 // What is playing on Spotify, for the lock screen.

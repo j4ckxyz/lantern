@@ -13,6 +13,7 @@ use crate::media::{self, Cache, Picture};
 use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Row as MenuItem};
 use crate::model::{Changed, Model, Mood, Pacer};
 use crate::pad::{self, Field, Pad};
+use crate::parts;
 use crate::sleep::{self, Screen, Sleep, Wake};
 use crate::speech::{self, Asked, Speech};
 use crate::touch::{self, Calibration};
@@ -20,7 +21,7 @@ use crate::voice::{self, Phase, Recording};
 use crate::wake::{self, Listener};
 use crate::{
     backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
-    MusicData, PadKey, Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
+    MusicData, PadKey, Palette, PartRow, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
 };
 use serde_json::{json, Value};
 use slint::{
@@ -223,6 +224,8 @@ pub struct App {
     /// The address was given here, so signing in follows by itself.
     setting_up: bool,
     told_size: (i32, i32, bool),
+    /// What the service last heard of the widgets on show.
+    told_widgets: Value,
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
     /// Where ALSA lists the sound cards (`/proc/asound`).
@@ -370,6 +373,7 @@ impl App {
             pad: None,
             setting_up: false,
             told_size: (0, 0, false),
+            told_widgets: Value::Null,
             button_code: Arc::new(AtomicU32::new(0)),
             asound: std::path::PathBuf::from("/proc/asound"),
             backlight_failed: false,
@@ -690,6 +694,7 @@ impl App {
                         a.ops.fire("capture.able", json!({})); // a desktop window cannot picture itself
                     }
                     a.told_size = (0, 0, false);
+                    a.told_widgets = Value::Null;
                     a.tell_size();
                 }
                 if c.attention {
@@ -1520,13 +1525,32 @@ impl App {
         let portrait = d.height > d.width;
         let list_lines = if mini { 2 } else { 3 };
         let dark = self.dark();
-        let widgets: Vec<WidgetData> =
-            self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).map(|w| w.coloured(dark)).collect();
+        let widgets: Vec<WidgetData> = self
+            .model
+            .widgets
+            .iter()
+            .filter_map(|w| widget(w, list_lines, card_space(w, mini, portrait, d.width)))
+            .map(|w| w.coloured(dark))
+            .collect();
         let music = self.playing();
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
         self.ui().set_music(music);
+        // What fits without a song playing: that is what Hermes can do something about.
+        self.tell_widgets(&arrange(widgets.clone(), mini, portrait, d.height, 0.0));
         let rows = arrange(widgets, mini, portrait, d.height, taken);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// Tells the service which widgets this screen can draw and which are showing, when that
+    /// changes, so Hermes hears of one that does not fit: it never sees the lock screen.
+    fn tell_widgets(&mut self, rows: &[WidgetRow]) {
+        let on: Vec<&WidgetData> = rows.iter().flat_map(|r| [Some(&r.a), r.pair.then_some(&r.b)]).flatten().collect();
+        let ids = |cut: bool| on.iter().filter(|w| !cut || w.cut).map(|w| w.id.as_str()).collect::<Vec<_>>();
+        let said = json!({"draws": WIDGET_TYPES, "shown": ids(false), "cut": ids(true)});
+        if self.told_widgets != said {
+            self.ops.fire("widgets.shown", said.clone());
+            self.told_widgets = said;
+        }
     }
 
     /// What is playing on Spotify, for the lock screen: the artwork alone, as large as fits and in
@@ -3578,8 +3602,27 @@ fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
     }
 }
 
+/// The types of widget `widget` draws, for the service to check what Hermes sends against.
+const WIDGET_TYPES: &[&str] = &["clock", "weather", "stat", "text", "list", "progress", "system", "image", "custom"];
+
+/// How wide a widget's card is inside, from lock.slint's margins.
+fn card_space(w: &Value, mini: bool, portrait: bool, width: f32) -> parts::Space {
+    let column = match (mini, portrait) {
+        (true, false) => width - 16.0 - 8.0 - 10.0 - 132.0,
+        (false, false) => width - 28.0 - 18.0 - 18.0 - 218.0,
+        (true, true) => width - 20.0,
+        (false, true) => width - 36.0,
+    };
+    let (gap, padding) = if mini { (6.0, 18.0) } else { (10.0, 26.0) };
+    let whole = (mini && !portrait) || w.get("size").and_then(Value::as_str) == Some("wide");
+    parts::Space { mini, width: (if whole { column } else { (column - gap) / 2.0 }) - padding }
+}
+
 /// About how tall a widget's card is, in logical pixels, to know how many fit.
 fn card_height(w: &WidgetData, mini: bool) -> f32 {
+    if w.kind == "custom" {
+        return custom_extra(w, mini) + w.parts_height;
+    }
     let (base, line) = if mini { (40.0, 19.0) } else { (58.0, 25.0) };
     let big = if w.big.is_empty() {
         0.0
@@ -3592,6 +3635,13 @@ fn card_height(w: &WidgetData, mini: bool) -> f32 {
     let caption = if w.line.is_empty() { 0.0 } else { line * if w.kind == "text" { 2.0 } else { 1.0 } };
     let bar = if w.kind == "progress" { 14.0 } else { 0.0 };
     base - line + big + lines + caption + bar
+}
+
+/// What a custom widget's card has besides its parts: its padding, its title and a note.
+fn custom_extra(w: &WidgetData, mini: bool) -> f32 {
+    let (padding, line) = if mini { (13.0, 15.0) } else { (21.0, 18.0) };
+    let rows = u8::from(!w.title.is_empty()) + u8::from(!w.line.is_empty());
+    padding + f32::from(rows) * line
 }
 
 /// About how many characters of the Spotify card's title, and of its artist, fit on a line.
@@ -3654,6 +3704,16 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, ta
     };
     let gap = if mini { 6.0 } else { 10.0 };
     let room = if taken > 0.0 { room - taken - gap } else { room };
+    let widgets = widgets.into_iter().map(|mut w| {
+        if w.kind == "custom" && card_height(&w, mini) > room {
+            let space = parts::Space { mini, width: 0.0 };
+            let mut kept: Vec<PartRow> = w.parts.iter().collect();
+            w.cut |= parts::trim(&mut kept, room - custom_extra(&w, mini), space);
+            w.parts_height = parts::height(&kept, space);
+            w.parts = ModelRc::new(VecModel::from(kept));
+        }
+        w
+    });
     let mut rows: Vec<WidgetRow> = Vec::new();
     let mut waiting: Option<WidgetData> = None;
     let push = |rows: &mut Vec<WidgetRow>, a: WidgetData, b: Option<WidgetData>| {
@@ -3692,7 +3752,7 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, ta
 }
 
 /// One lock-screen widget, drawn by its type (ui/src/components/Widgets.tsx).
-fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
+fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetData> {
     let kind = w.get("type").and_then(Value::as_str)?.to_string();
     let d = w.get("data").cloned().unwrap_or(Value::Null);
     let title = w.get("title").and_then(Value::as_str).unwrap_or("").to_string();
@@ -3707,6 +3767,7 @@ fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
         }
     };
     let mut out = WidgetData {
+        id: w.get("id").and_then(Value::as_str).unwrap_or("").into(),
         kind: kind.clone().into(),
         title: title.into(),
         wide: w.get("size").and_then(Value::as_str) == Some("wide"),
@@ -3758,12 +3819,32 @@ fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
             if lines.is_empty() {
                 out.line = "Nothing here".into();
             }
+            out.cut = items.len() > lines.len();
             out.lines = ModelRc::new(VecModel::from(lines));
         }
         "progress" => {
             out.progress = d.get("value").and_then(Value::as_f64).unwrap_or(0.0) as f32;
             out.big = format!("{}%", (out.progress * 100.0).round()).into();
             out.line = d.get("caption").and_then(Value::as_str).unwrap_or("").into();
+        }
+        "image" | "custom" => {
+            let rows = if kind == "image" {
+                // A picture and its words are two parts.
+                let mut art = d.clone();
+                art["type"] = "pixels".into();
+                let words = d.get("caption").and_then(Value::as_str).unwrap_or("");
+                art["caption"] = "".into();
+                let words = (!words.is_empty()).then(|| json!({"type": "text", "text": words, "size": "small"}));
+                parts::rows(&[Some(art), words].into_iter().flatten().collect::<Vec<_>>(), space)
+            } else {
+                parts::rows(w.get("parts").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]), space)
+            };
+            if rows.is_empty() {
+                out.line = "Nothing here".into();
+            }
+            out.kind = "custom".into();
+            out.parts_height = parts::height(&rows, space);
+            out.parts = ModelRc::new(VecModel::from(rows));
         }
         "system" => {
             let mut parts: Vec<String> = Vec::new();
@@ -3923,6 +4004,8 @@ pub fn picture_thread(
 
 #[cfg(test)]
 mod tests {
+    const SPACE: super::parts::Space = super::parts::Space { mini: true, width: 136.0 };
+
     #[test]
     fn long_titles_are_shortened_and_the_rest_left_alone() {
         // The artwork fits beside the time, or under it, at each size the screen is drawn at.
@@ -3940,7 +4023,7 @@ mod tests {
         let w = serde_json::json!({"id": "pi", "type": "system", "title": "Pi", "size": "wide",
             "data": {"cpu": 5, "memory": 13, "storage": 3, "memory_used_mb": 238,
                      "memory_total_mb": 1845, "storage_used_gb": 4.1, "storage_total_gb": 116.8}});
-        let card = super::widget(&w, 3).expect("a system widget is drawn");
+        let card = super::widget(&w, 3, SPACE).expect("a system widget is drawn");
         assert_eq!(card.title.as_str(), "Pi");
         assert!(card.wide);
         assert!(card.line.starts_with("CPU 5% · RAM 13% · Disk 3%"), "{}", card.line);
@@ -3948,7 +4031,7 @@ mod tests {
         assert!(card.line.contains("Disk 4.1/116.8 GB"), "{}", card.line);
         // No data yet: it says what it is doing, and the card still has a height.
         let blank = serde_json::json!({"type": "system", "title": "Pi", "data": {}});
-        let card = super::widget(&blank, 3).expect("a blank system widget is drawn");
+        let card = super::widget(&blank, 3, SPACE).expect("a blank system widget is drawn");
         assert_eq!(card.line.as_str(), "Reading this machine");
         assert!(super::card_height(&card, true) > 0.0);
     }

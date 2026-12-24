@@ -254,7 +254,7 @@ Hermes's: a file it cannot use leaves the desk's own look, and `lantern config c
 Edits show within a few seconds. A file named like one of the desk's own looks replaces it.
 
 **Widgets of their own colour.** A look can give lock-screen widgets colours of their own, by a
-widget's id or by its type (`clock`, `weather`, `stat`, `text`, `list`, `progress`, `image`, `system`): an `accent`
+widget's id or by its type (`clock`, `weather`, `stat`, `text`, `list`, `progress`, `image`, `system`, `custom`): an `accent`
 for its title and big number, and a `background` for its card, which must stay dark enough for
 its words to read (in the light theme it becomes a hint of that colour).
 
@@ -269,6 +269,14 @@ accent = "#7ad7ff"
 
 Hermes can do the same for one widget (its `style`, when it sets it) or for many (`widgets` in
 `set_theme`). A widget's own style goes over its id's, which goes over its type's.
+
+**Widgets Hermes designs.** Ask Hermes for a widget the ready-made types do not cover and it lays one out itself, as
+a `custom` widget, through the desk's own tools: no change to Lantern, and nothing to install. It picks from fixed
+parts (words, a big number, a bar, a chart, a list, a tiny picture, a clock, a countdown, columns) and names the
+values that go in them. Those are pushed by Hermes, fetched by the desk from a public JSON address, or read from this
+computer, which offers only its processor, memory, storage, temperature and uptime. A widget is data, checked before
+it is shown: it cannot run anything, read a file, reach your network or carry a link, and Hermes is told if it does
+not fit. The lock screen can be read by anyone in the room.
 
 **Hermes can choose colours too**, through the desk's tools (`hermes_tools`). They go over the
 look, and the last one chosen wins: Hermes's colours (its widgets' too) stay until you choose or

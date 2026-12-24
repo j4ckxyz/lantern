@@ -20,7 +20,7 @@ import logging
 import secrets
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from . import __version__
+from . import __version__, parts
 
 log = logging.getLogger("lantern.mcp")
 
@@ -44,7 +44,8 @@ INSTRUCTIONS = (
     "Messages typed or spoken on it end with a note in brackets, \"Sent from my Lantern desk\", saying how long to answer; follow it for that message only. "
     "When the owner is away from the conversation the desk shows a lock screen: a clock and up to "
     "8 widgets you define as JSON with these tools (weather, clocks in other time zones, an inbox count, a "
-    "short list, anything). Widgets can fetch their own data from a public JSON address, or you can push "
+    "short list, or a custom one you design yourself). When the owner wants a widget the ready-made types do not "
+    "cover, design a custom one with put_widget: never change Lantern's code or its repository for a widget. Widgets can fetch their own data from a public JSON address, or you can push "
     "new values with update_widget_data (for example from a scheduled job). You can also change the "
     "desk's colours with set_theme, and do for the owner what they could do on the desk's keyboard: lock "
     "the screen, start or open a chat, change its settings (text size, theme, look, sleep times and more) "
@@ -55,6 +56,8 @@ INSTRUCTIONS = (
     "what the desk shows.")
 
 _WIDGET_HELP = (
+    "The ready-made types come first; for anything else use type custom and design it here, with no change to "
+    "Lantern's code or repository. "
     "A widget is an object: id (lower-case, unique), type, title, size ('small' or 'wide'), and by type: "
     "clock: zone (an IANA time zone such as 'Asia/Tokyo'); "
     "weather: latitude, longitude, units ('C' or 'F'), fetched by the desk from Open-Meteo; "
@@ -65,11 +68,17 @@ _WIDGET_HELP = (
     "system: this computer's CPU, memory and storage, filled in by the desk every 10 seconds (no data or source); "
     "image: a tiny picture pushed by you, not fetched: data {cols, rows (each 1 to 64, cols times rows at "
     "most 1024), colours (1 to 16 as '#rrggbb'), cells (one hex digit per pixel into colours), caption?}. "
+    + parts.CUSTOM_HELP +
     "Optional source {url: an https JSON address, fields: {widget field: path such as 'price.gbp' or "
     "'items[0].name'}, every_s: seconds, at least 300} makes the desk fetch the values itself. "
     "Optional stale_after_s marks pushed data as out of date after that long. "
     "Optional style {accent, background} as '#rrggbb' gives the widget its own colours (a red weather card, "
-    "say): accent colours its title and big number and must read on the card; background must stay dark.")
+    "say): accent colours its title and big number and must read on the card; background must stay dark. "
+    "The lock screen is about 320x240 pixels with half of that for widgets, so two or three small ones or one "
+    "custom one of three or four parts fit: the answer's on_screen says which are showing and which are cut short; "
+    "if one is, make it smaller. Anyone in the room can read the lock screen without unlocking it: never put "
+    "passwords, sign-in codes or keys on it (nor a key in a source's url), and put private messages there only if "
+    "the owner asked for that.")
 
 TOOLS: List[Dict[str, Any]] = [
     {"name": "desk_status",
@@ -77,7 +86,8 @@ TOOLS: List[Dict[str, Any]] = [
                     "recently, and its screen. Call this before changing anything.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "set_widgets",
-     "description": "Replace every widget on the desk's lock screen (up to 8, in order). " + _WIDGET_HELP,
+     "description": "Replace every widget on the desk's lock screen (up to 8, in order). Each is an object as "
+                    "put_widget takes: read its description first. To add or change one, use put_widget.",
      "inputSchema": {"type": "object", "properties": {"widgets": {"type": "array", "items": {"type": "object"}}},
                      "required": ["widgets"]}},
     {"name": "put_widget",

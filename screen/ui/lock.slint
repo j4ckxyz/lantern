@@ -5,6 +5,7 @@
 import { Palette, Metrics } from "theme.slint";
 import { MusicData, WidgetData, WidgetRow } from "types.slint";
 import { Avatar } from "parts.slint";
+import { WidgetParts } from "widget-parts.slint";
 
 component WidgetCard inherits Rectangle {
     in property <WidgetData> w;
@@ -22,7 +23,7 @@ component WidgetCard inherits Rectangle {
         padding-bottom: mini ? 7px : 11px;
         spacing: mini ? 1px : 3px;
         alignment: start;
-        Text {
+        if root.w.title != "" || root.w.kind != "custom": Text {
             text: root.w.title;
             color: root.w.has-ink ? root.w.ink : Palette.text-2;
             font-size: root.meta;
@@ -96,6 +97,11 @@ component WidgetCard inherits Rectangle {
                     horizontal-stretch: 1;
                 }
             }
+        }
+        if root.w.kind == "custom": WidgetParts {
+            rows: root.w.parts;
+            ink: root.w.ink;
+            has-ink: root.w.has-ink;
         }
         if root.w.line != "": Text {
             text: root.w.line;
