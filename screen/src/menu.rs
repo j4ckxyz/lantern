@@ -17,6 +17,8 @@ pub enum Do {
     Chats,
     NewChat,
     Lock,
+    /// Line the touch panel up with the picture.
+    Calibrate,
 }
 
 #[derive(Debug, Clone, PartialEq)]

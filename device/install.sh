@@ -21,7 +21,9 @@
 #   --overlay dtparam=spi=on
 #   --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270
 #   --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
-# Without the touch layer's links, leave out the ads7846 line; a push button between GPIO 26 and
+# With the touch layer on wires of its own instead (no soldering; docs/small-display.md):
+#   --overlay dtoverlay=lantern-touch
+# Without touch, leave both out; a push button between GPIO 26 and
 # ground (pins 37 and 39) then does what touch would, with this line:
 #   --overlay dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern
 # (582 is a key nothing else uses; without keycode= the button would be the power key.)
@@ -304,6 +306,11 @@ configure_boot() {
         [ "${#panel[@]}" -gt 0 ] ||
             warn "No --overlay given, so the small panel's driver is not set up. See docs/small-display.md."
     fi
+    # Lantern's own overlay is not one the Pi's firmware package brings.
+    case " ${panel[*]} " in
+        *" dtoverlay=lantern-touch"*)
+            install -m 0644 "$PREFIX/current/device/overlays/lantern-touch.dtbo" "$BOOT/overlays/lantern-touch.dtbo" ;;
+    esac
     say "Setting up the boot for $screen and a quiet start (backups: *.lantern-$stamp)"
     cp "$config" "$config.lantern-$stamp"
     cp "$cmdline" "$cmdline.lantern-$stamp"
