@@ -672,6 +672,24 @@ stand-in Hermes and the real service. Nothing here has run on a Pi.
   the proxy (the sandbox had no outside network), the refusals while locked, resting, recording or
   typed into on a real panel, and the 120 ms wait before the picture on a Pi's slower frames.
 
+## Touch on the native screen, on a development machine (24 December 2026)
+
+`screen/` headless at 320x240 and 240x320, against the stand-in Hermes and OpenRouter through the
+real service. The stylus was a pipe of `input_event`s (`--touch-from`), turned and noisy as a real
+layer is; pictures from `--snapshot`, looked at by eye.
+
+| Check | Result |
+|---|---|
+| Calibration | The first touch opened the rings; a missed fourth ring started again and saved nothing; four good ones saved `touch_calibration` |
+| Hold to talk | A tap on the bar sent nothing; a hold was transcribed and sent; sliding up cancelled |
+| Approvals | A tap on Allow once did nothing, a whole hold answered `once`, and Deny denied. A hold that slid off the button still allowed the command, which was a fault; it now ends the hold |
+| The rest | The chat and the menu scrolled; the touch that woke the screen did nothing else; the lock screen locked and opened by touch |
+| The overlay | `lantern-touch.dtbo` merged into the Pi 4's device tree with the Raspberry Pi's own `dtmerge`, and put SPI1, its pins, the chip select and the interrupt where the wiring table has them |
+| `device/touch.sh` | Against a boot folder, a `/sys` and a `dtoverlay` of the test's own (`tests/test_touch_setup.py`): on, off, a refused overlay and a panel that never appears |
+
+**Not run on a Pi or with a real touch layer yet**: the wiring, the overlay in a running kernel,
+and how the stylus feels are all untried.
+
 ## Not run yet
 
 - **The native screen on the Pi.** Not run yet: the desk went offline before the build reached

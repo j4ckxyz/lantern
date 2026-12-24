@@ -124,7 +124,7 @@ lantern-screen (Rust, one process, about 20 MB)                 lantern run (Pyt
 | `button.rs` | The one button's rules (section 8) | Yes, tested; F8 stands in for it |
 | `sleep.rs`, `backlight.rs` | Dim, off, lock and what wakes the screen (section 9); the backlight in sysfs | Yes, tested; the backlight not yet on a panel |
 | `shots.rs` | A scripted tour against a running service, written as PNGs, with the numbers in section 5 | Yes |
-| `input/` | evdev touch (with `touch_calibration`), keyboards (with the gb or us keymap), the GPIO button | Not yet (the desktop window has mouse and keyboard) |
+| `input/` | evdev touch (with `touch_calibration`), keyboards (with the gb or us keymap), the GPIO button | Built: `src/touch.rs`, `src/evdev.rs`, `src/button.rs` |
 | `wake.rs` | The wake word, off unless `wake_word` is set (docs/configuration.md): the phrase is found on the desk, then a voice message that ends by itself | Not yet |
 | `voice.rs` | `arecord` while the button or the screen is held, sent as `voice.*` | Not yet |
 | `speech.rs` | Spoken replies (PCM frames) to `aplay` | Not yet |
@@ -318,7 +318,12 @@ few places that differ (header or panel, drawer or sheet) switch on it.
 
 **Touch.** evdev, as the Python display reads it now: the Touch Display 2's capacitive panel, or
 the ILI9341's resistive layer through `ads7846` with the saved `touch_calibration`. Touches
-become Slint pointer events, so scrolling and buttons work as they do on a desktop.
+become Slint pointer events, so scrolling and buttons work as they do on a desktop. Built
+(`src/touch.rs`): a press needs enough pressure and two readings that agree, and ends 60 ms after
+the pen lifts. The first touch on a panel with no `touch_calibration` opens four rings: three give
+the map, the fourth has to land where the map says, or it starts again and nothing is saved.
+Holding the bar at the bottom talks (250 ms, so a tap does nothing); letting go sends, sliding up
+60 px cancels. Allow once needs its whole hold by touch too, and sliding off it ends the hold.
 
 **Keyboard.** evdev with the gb or us keymap (from `/etc/default/keyboard` or `display_keymap`),
 grabbed so keys never reach the console, as in PR #5. The Logitech K380 is a Bluetooth HID

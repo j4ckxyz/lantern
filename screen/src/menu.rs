@@ -348,7 +348,7 @@ impl Menu {
         }
         let note = if !screen {
             if key == "touch_calibration" {
-                "Calibrating sets this: lantern display --calibrate.".to_string()
+                "Line up the stylus, in the menu, sets this.".to_string()
             } else {
                 format!("Changed in settings.toml only: lantern config set {key}=…")
             }
