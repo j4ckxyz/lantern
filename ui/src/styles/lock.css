@@ -189,6 +189,14 @@
   opacity: 0.7;
 }
 
+.widget .w-art {
+  display: block;
+  width: 84px;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
 .w-title {
   margin: 0;
   font-size: var(--fs-meta);
