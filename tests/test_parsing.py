@@ -106,6 +106,11 @@ def test_brackets_become_a_pause_a_voice_can_say():
     assert speakable("(Quietly) yes, call main() [sic]") == "Quietly, yes, call main, sic"
 
 
+def test_quotes_tables_and_names_read_naturally():
+    assert speakable("> Tip: run this_week") == "Tip: run this week"
+    assert speakable("| Day | Event |\n|---|---|\n| Tue | Dentist |").split() == ["Day", "Event", "Tue", "Dentist"]
+
+
 def _said(*texts, end=None):
     """What a Reading says after each of ``texts``, the reply as it grows, then the whole of it."""
     r = Reading("a1")

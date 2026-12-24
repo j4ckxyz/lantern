@@ -39,6 +39,9 @@ def speakable(markdown: str) -> str:
     text = re.sub(r"`([^`]*)`", r"\1", text)
     text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.MULTILINE)
     text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*>\s?", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^[ \t]*[-|: \t]*---[-|: \t]*$", "", text, flags=re.MULTILINE)  # a table's rule, or a line across
+    text = re.sub(r"(?<=\w)_(?=\w)", " ", text)  # a name like this_week
     text = re.sub(r"(\*\*|__|\*|_|~~)", "", text)
     text = re.sub(r"\|", " ", text)
     text = _BRACKETS.sub(_aside, text)

@@ -507,13 +507,11 @@ class FakeHermes:
         await ws.prepare(request)
         # Like the real one: each sentence is spoken as soon as it has all come, and the socket
         # stays open for the rest of the reply.
-        text, spoken = "", 0
+        text, spoken, done = "", 0, False
         async for msg in ws:
             frame = json.loads(msg.data)
             if frame.get("stop"):
-                self.speech_stops += 1
-                await ws.close()
-                return ws
+                break
             text += frame.get("text") or ""
             done = bool(frame.get("done"))
             if self.flavour == "silent" and text.strip():  # a voice that can only make whole clips
@@ -526,11 +524,21 @@ class FakeHermes:
                     continue
                 if spoken == 0:
                     await ws.send_str(json.dumps({"type": "start", "sample_rate": 24000}))
-                await ws.send_bytes(tone_pcm(0.6, freq=200 + 30 * (i % 6)))
+                try:
+                    await ws.send_bytes(tone_pcm(0.6, freq=200 + 30 * (i % 6)))
+                except ConnectionError:  # stopped, and gone already
+                    self.speech_stops += 1
+                    return ws
                 await asyncio.sleep(0.05)
                 spoken = i + 1
             if done:
                 break
+        else:
+            done = False
+        if not done:  # stopped, by a word or by hanging up
+            self.speech_stops += 1
+            await ws.close()
+            return ws
         self.speech_texts.append(text)
         await ws.send_str(json.dumps({"type": "end"}))
         await ws.close()

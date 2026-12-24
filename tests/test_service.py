@@ -221,7 +221,7 @@ def test_reading_aloud_streams_pcm(run, short_tmp, desk_ctx):
 
 def test_a_reply_is_spoken_while_it_is_still_being_written(run, short_tmp, desk_ctx):
     async def main():
-        async with desk_ctx(short_tmp) as (fake, service, screen):
+        async with desk_ctx(short_tmp, word_delay=0.05) as (fake, service, screen):
             await screen.wait("link", where=lambda e: e["state"] == "ready")
             await screen.op("settings.set", changes={"read_aloud": True, "short_replies": False})
             start = len(screen.events)
