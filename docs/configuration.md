@@ -370,10 +370,35 @@ Sounds, and replies read aloud.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `read_aloud` | true or false | `false` | Speak each reply as it finishes, on the touch screen's speaker |
+| `read_aloud` | true or false | `false` | Speak each reply as it finishes. On the native screen, only answers to what was asked at the desk, and only with speaker set |
+| `speaker` (file only) | an ALSA device such as "bluealsa", or "" | `""` | The native screen's speaker for replies read aloud, as an ALSA device (screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks |
 | `speech_volume` | a number from 0 to 1 | `0.8` | How loud replies are read aloud |
 | `sounds` | true or false | `false` | Thinking sounds while Hermes works. Not used yet |
 | `sound_volume` | a number from 0 to 1 | `0.4` | Their volume. Not used yet |
+
+#### A Bluetooth speaker
+
+With the native screen, a desk can read Hermes's answers out on a Bluetooth speaker. Pair it once
+(`bluetoothctl`, then `scan on`, `pair`, `trust`), then, with its address:
+
+```sh
+sudo bash ~/lantern-screen/speaker.sh 00:11:22:33:44:55
+sudo bash ~/lantern-screen/speaker.sh --undo     # as it was before
+```
+
+It installs BlueALSA, keeps the desk connected to the speaker, and sets `speaker` and
+`read_aloud`. What to know:
+
+- **Anyone in the room hears it**, and Hermes can read your email. So only the answer to something
+  asked at this desk is read out, by voice or typed: never a message from your phone, a routine or
+  an approval, and never anything while the clock shows or the screen rests. Locking the desk stops
+  it part way.
+- **To stop one answer**, press Esc, or start talking with Space or the button. **To turn it off**,
+  use Read replies aloud in the menu (Ctrl+,). Its volume is there too.
+- **It does not hear itself.** While it speaks, and for 0.8 seconds after, the microphone is
+  ignored: the wake word cannot be set off by an answer, and cannot interrupt one either.
+- Bluetooth shares the Pi 4's radio with 2.4 GHz Wi-Fi. If the sound stutters, use 5 GHz.
+- Many speakers switch themselves off after a quiet spell. The desk cannot switch one back on.
 
 ### `[voice]`
 
@@ -561,7 +586,7 @@ told the reason when it tries:
   file.
 - **The wake word.** `wake_word` and `wake_sensitivity` decide when the microphone is open.
 - **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.
-- **The hardware.** `mic`, `touch_calibration` and every `display_*` setting but `display_font`.
+- **The hardware.** `mic`, `speaker`, `touch_calibration` and every `display_*` setting but `display_font`.
 - **Secrets.** The sign-in and the OpenRouter key never cross to Hermes: no tool reads them and
   `desk_status` does not include them.
 - **The machine.** No tool reaches SSH, the network, Tailscale, packages, `sudo` or a shell. The

@@ -340,6 +340,14 @@ fn listen(
             }
             continue;
         }
+        if crate::speech::hushed() {
+            // The desk is reading a reply out: silence, as far as the model knows, so that it is
+            // ready for the phrase the moment the speaking is over.
+            if let Err(e) = detector.score(&[0; FRAME]) {
+                return format!("the model failed: {e}");
+            }
+            continue;
+        }
         keep_last(&mut loud, (4.0 * FRAMES_PER_S) as usize - 1);
         loud.push(level);
         match detector.score(&frame) {
