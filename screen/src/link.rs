@@ -49,6 +49,8 @@ impl Endpoint {
 /// What the link tells the UI thread.
 pub enum Incoming {
     Event(Value),
+    /// Spoken audio, between `speech.start` and `speech.end`.
+    Audio(Vec<u8>),
     Closed,
 }
 
@@ -72,7 +74,8 @@ pub fn run(endpoint: impl Fn() -> Option<Endpoint>, ops: Receiver<Value>, delive
                                 }
                             }
                             Ok(tungstenite::Message::Close(_)) => break 'open,
-                            Ok(_) => {} // binary frames are spoken audio: not played yet
+                            Ok(tungstenite::Message::Binary(pcm)) => deliver(Incoming::Audio(pcm.to_vec())),
+                            Ok(_) => {}
                             Err(tungstenite::Error::Io(e))
                                 if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                             Err(_) => break 'open,

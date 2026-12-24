@@ -13,6 +13,7 @@ use crate::media::{self, Cache, Picture};
 use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Row as MenuItem};
 use crate::model::{Changed, Model, Mood, Pacer};
 use crate::sleep::{self, Screen, Sleep, Wake};
+use crate::speech::{self, Asked, Speech};
 use crate::voice::{self, Phase, Recording};
 use crate::wake::{self, Listener};
 use crate::{
@@ -166,6 +167,14 @@ pub struct App {
     wake_file: Option<std::time::SystemTime>,
     wake: Option<Listener>,
     wake_retry: Option<Instant>,
+    /// Reading replies aloud: the `speaker` setting ("": silent), the reply being read, the clip
+    /// being fetched, and whether the next one answers something asked here.
+    speaker: String,
+    speech: Option<Speech>,
+    clip: Option<String>,
+    asked: Asked,
+    /// Fetches a path from the service, for clips.
+    pub fetch: Fetch,
     waiting: HashMap<String, Pending>,
     chats: Option<ChatsList>,
     notice: Option<(String, bool, Instant)>,
@@ -185,6 +194,8 @@ pub struct App {
     /// A picture shown whole: the chat's pictures (address, description) and the one shown.
     viewer: Option<(Vec<(String, String)>, usize)>,
 }
+
+pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
 
 pub struct PictureRequest {
     pub url: String,
@@ -297,6 +308,11 @@ impl App {
             wake_file: None,
             wake: None,
             wake_retry: None,
+            speaker: String::new(),
+            speech: None,
+            clip: None,
+            asked: Asked::No,
+            fetch: Arc::new(|_| Err("no service".into())),
             waiting: HashMap::new(),
             chats: None,
             notice: None,
@@ -535,6 +551,15 @@ impl App {
                     });
                     return;
                 }
+                if kind.starts_with("speech.") {
+                    a.speech_event(&kind, &v);
+                    return;
+                }
+                match kind.as_str() {
+                    "turn.start" => a.asked.turn_started(),
+                    "turn.end" => a.asked.turn_ended(Instant::now()),
+                    _ => {}
+                }
                 let c = a.model.apply(&v);
                 if kind == "hello" {
                     let view = if a.locked { "lock" } else { "chat" };
@@ -557,7 +582,15 @@ impl App {
                 }
                 c
             }
+            link::Incoming::Audio(pcm) => {
+                if let Some(s) = a.speech.as_mut() {
+                    s.push(&pcm);
+                }
+                return;
+            }
             link::Incoming::Closed => {
+                a.hush();
+                a.asked = Asked::No;
                 // Whatever was waiting for an answer will not get one.
                 a.waiting.clear();
                 if let Some(r) = a.voice.take() {
@@ -602,6 +635,9 @@ impl App {
             self.refresh_widgets();
         }
         if c.settings {
+            if !self.model.setting_bool("read_aloud", false) {
+                self.hush(); // switched off part way through a reply
+            }
             let code = crate::evdev::button_code(&self.model.setting_str("button", "")).unwrap_or(0);
             self.button_code.store(code as u32, Ordering::Relaxed);
             self.tell_size();
@@ -849,7 +885,11 @@ impl App {
         let name = self.model.name();
         ui.set_initial(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into());
         ui.set_name(name.into());
-        let (l1, l2) = self.model.header_lines();
+        let (mut l1, mut l2) = self.model.header_lines();
+        if self.speaking() && mood == Mood::Idle {
+            l1 = "Speaking".into();
+            l2 = if self.controls.keyboard { "Esc to stop" } else { "" }.into();
+        }
         ui.set_line1(l1.into());
         ui.set_line2(l2.into());
         ui.set_working(self.model.turn.is_some());
@@ -1245,6 +1285,8 @@ impl App {
         if text.starts_with('/') {
             self.ops.fire("command", json!({"text": text}));
         } else {
+            self.hush();
+            self.asked = Asked::Sent;
             self.ops.fire("send", json!({"text": text}));
         }
     }
@@ -1262,6 +1304,9 @@ impl App {
         self.locked = locked;
         self.ui().set_locked(locked);
         self.ops.fire("screen", json!({"view": if locked { "lock" } else { "chat" }}));
+        if locked {
+            self.hush();
+        }
     }
 
     /// Closes the menu and a picture shown whole.
@@ -1415,8 +1460,12 @@ impl App {
             self.refresh_voice();
         }
         self.wake_tick(now);
+        if self.speech.as_ref().is_some_and(Speech::stuck) {
+            link::log::info("reading aloud: the speaker stopped taking sound");
+            self.hush();
+        }
         let s = self.sleep_settings();
-        let busy = self.model.turn.is_some() || self.model.prompt.is_some() || self.voice_busy();
+        let busy = self.model.turn.is_some() || self.model.prompt.is_some() || self.voice_busy() || self.speaking();
         let (now, minute) = (self.now(), self.minute());
         let out = self.sleep.tick(now, minute, busy, &s);
         if out.lock && !busy && self.model.connected {
@@ -1747,6 +1796,12 @@ impl App {
     pub fn key(&mut self, text: &str, mods: Mods, repeat: bool, down: bool) -> bool {
         let key = Key::from_text(text);
         let screen = self.key_screen();
+        let chat = !(screen.menu || screen.viewer || screen.voice || screen.chats.is_some() || screen.prompt.is_some());
+        if down && key == Key::Esc && self.speaking() && chat && screen.draft_empty {
+            self.activity();
+            self.hush();
+            return true;
+        }
         let (acts, taken) =
             if down { self.keys.press(key, mods, repeat, &screen) } else { self.keys.release(key, &screen) };
         if down && key != Key::Modifier {
@@ -1807,6 +1862,7 @@ impl App {
             }
             Act::Longer => match self.model.newest_reply().map(|m| m.id.clone()) {
                 Some(id) => {
+                    self.asked = Asked::Sent;
                     self.op("expand", json!({"message_id": id}), Pending::Say);
                 }
                 None => self.say("There is no answer here to make longer yet.", false, 6.0),
@@ -2391,6 +2447,7 @@ impl App {
     }
 
     fn voice_begin(&mut self) {
+        self.hush();
         if self.voice.is_some() || self.cannot_talk().is_some() {
             return;
         }
@@ -2425,6 +2482,119 @@ impl App {
         self.refresh_voice();
     }
 
+    // -- reading replies aloud ----------------------------------------------------------------------
+
+    fn speaking(&self) -> bool {
+        self.speech.is_some() || self.clip.is_some()
+    }
+
+    /// Stops reading aloud, here and in the service.
+    fn hush(&mut self) {
+        if self.speaking() {
+            (self.speech, self.clip) = (None, None);
+            self.ops.fire("speak.stop", json!({}));
+            self.refresh_header();
+        }
+    }
+
+    fn speech_event(&mut self, kind: &str, v: &Value) {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let id = text("id");
+        match kind {
+            "speech.start" | "speech.clip" => {
+                if self.speaker.is_empty() || (self.speaking() && self.clip.as_ref() == Some(&id)) {
+                    return;
+                }
+                let asked = self.asked.take(Instant::now());
+                if !asked || self.locked || self.asleep() || self.voice_busy() {
+                    // Not for the room: the phone's or a routine's, or nobody is at the chat, or
+                    // someone is talking.
+                    if self.model.setting_bool("read_aloud", false) {
+                        self.ops.fire("speak.stop", json!({}));
+                    }
+                    return;
+                }
+                if kind == "speech.start" {
+                    let rate = v.get("sample_rate").and_then(Value::as_u64).unwrap_or(24_000);
+                    self.speech_start(&id, rate.clamp(8_000, 48_000) as u32);
+                } else {
+                    let (fetch, url) = (self.fetch.clone(), text("url"));
+                    self.clip = Some(id.clone());
+                    std::thread::spawn(move || {
+                        let sound = fetch(&url).and_then(speech::decode);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            crate::with_app(|app| app.borrow_mut().speech_clip(&id, sound))
+                        });
+                    });
+                }
+                self.refresh_header();
+            }
+            "speech.end" if self.speech.as_ref().is_some_and(|s| s.id == id) => {
+                if text("reason") == "done" {
+                    if let Some(s) = self.speech.as_mut() {
+                        s.finish();
+                    }
+                    return;
+                }
+                self.speech = None;
+                self.refresh_header();
+                self.say(&text("error"), true, 8.0);
+            }
+            _ => {}
+        }
+    }
+
+    fn speech_start(&mut self, id: &str, rate: u32) {
+        self.speech = None; // the last one stops before this one starts
+        let volume = self.model.setting_f64("speech_volume", 0.8);
+        let over = id.to_string();
+        let tell = move |ended| {
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| app.borrow_mut().speech_over(&over, ended))
+            });
+        };
+        match Speech::start(&["aplay"], &self.speaker, id, rate, volume, tell) {
+            Ok(s) => self.speech = Some(s),
+            Err(why) => self.say(&why, true, 8.0),
+        }
+    }
+
+    /// A clip has come, unless it was stopped meanwhile.
+    fn speech_clip(&mut self, id: &str, sound: Result<(u32, Vec<u8>), String>) {
+        if self.clip.as_deref() != Some(id) {
+            return;
+        }
+        self.clip = None;
+        match sound {
+            Ok((rate, pcm)) => {
+                self.speech_start(id, rate);
+                if let Some(s) = self.speech.as_mut() {
+                    s.push(&pcm);
+                    s.finish();
+                }
+            }
+            Err(why) => {
+                link::log::info(&format!("reading aloud: {why}"));
+                self.say("Hermes's voice came in a form this desk can't play.", true, 8.0);
+            }
+        }
+        self.refresh_header();
+    }
+
+    fn speech_over(&mut self, id: &str, ended: speech::Ended) {
+        if self.speech.as_ref().is_none_or(|s| s.id != id) {
+            return;
+        }
+        self.speech = None;
+        self.activity(); // the clock's wait begins now
+        if let Err(why) = ended {
+            link::log::info(&format!("reading aloud: aplay could not play on \"{}\"", self.speaker));
+            self.ops.fire("speak.stop", json!({}));
+            self.say(&why, true, 8.0);
+        }
+        self.refresh_header();
+    }
+
     // -- the wake word ----------------------------------------------------------------------------
 
     /// Once a second: follows `wake_word` in settings.toml (only the file has it, so nothing that
@@ -2434,7 +2604,12 @@ impl App {
         let changed = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
         if changed != self.wake_file {
             self.wake_file = changed;
-            let settings = wake::Settings::read(&crate::config::load(&path));
+            let file = crate::config::load(&path);
+            self.speaker = crate::config::string(&file, "speaker");
+            if self.speaker.is_empty() {
+                self.hush();
+            }
+            let settings = wake::Settings::read(&file);
             if settings != self.wake_word {
                 self.wake_word = settings;
                 self.wake_retry = None;
@@ -2525,6 +2700,7 @@ impl App {
         let Some(r) = &self.voice else { return };
         if r.phase() == Phase::Holding {
             r.release();
+            self.asked = Asked::Sent;
             self.voice_ui.state = "transcribing".into();
             self.refresh_voice();
         }
