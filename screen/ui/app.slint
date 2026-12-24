@@ -17,6 +17,7 @@ import { ChatView, Composer, VoiceBar, ChatsSheet } from "chat.slint";
 import { PromptCard } from "prompt.slint";
 import { LockView } from "lock.slint";
 import { MenuSheet, PictureViewer } from "menu.slint";
+import { TargetView } from "touch.slint";
 
 export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow, MenuRow, MenuOption }
 
@@ -420,6 +421,19 @@ export component AppWindow inherits Window {
     in property <string> viewer-caption;
     in property <string> viewer-hint;
 
+    // The touch panel: there is one, holding the message box talks, and what the box says
+    in property <bool> touchable;
+    in property <bool> talkable;
+    in property <string> message-hint: "Message Hermes";
+    // Lining it up with the picture: the target to press, counting from 0
+    in property <bool> calibrating;
+    in property <length> target-x;
+    in property <length> target-y;
+    in property <int> target-at;
+    in property <bool> target-again;
+
+    callback talk-down();
+    callback voice-tapped();
     callback send(string);
     callback stop();
     callback retry();
@@ -580,12 +594,20 @@ export component AppWindow inherits Window {
                         level: root.voice-level;
                         title: root.voice-title;
                         hint: root.voice-hint;
+                        tapped => {
+                            root.voice-tapped();
+                        }
                     }
                     composer := Composer {
                         visible: (!root.prompt.shown || root.prompt.free-text) && root.voice-state == "";
                         height: self.visible ? Metrics.hit + 6px : 0px;
                         working: root.working;
                         enabled: root.can-send;
+                        talkable: root.talkable && !root.prompt.shown;
+                        placeholder: root.message-hint;
+                        talk-down => {
+                            root.talk-down();
+                        }
                         text <=> root.draft;
                         send(t) => {
                             root.send(t);
@@ -689,6 +711,15 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    // The targets, over everything.
+    if root.calibrating: TargetView {
+        target-x: root.target-x;
+        target-y: root.target-y;
+        at: root.target-at;
+        again: root.target-again;
+        keyboard: root.keyboard;
     }
 
     // Dimmed or off: the first touch wakes the screen and does nothing else.

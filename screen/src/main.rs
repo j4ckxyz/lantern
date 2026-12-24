@@ -23,6 +23,7 @@ mod platform;
 mod shots;
 mod sleep;
 mod speech;
+mod touch;
 mod voice;
 mod wake;
 
@@ -54,6 +55,8 @@ Options:
   --no-keys           read no keyboards or buttons from /dev/input
   --keys-from PATH    also read raw key reports from this file or FIFO, as a keyboard
   --button-from PATH  the same, as the one button (any key in it is the button)
+  --no-touch          read no touch panel (settings.toml's display_touch = \"off\" does the same)
+  --touch-from PATH   read raw touch reports from this file or FIFO instead of a panel
   --stats SECONDS     log frame times and memory this often
   --snapshot PATH     write the screen to this PNG whenever the program gets SIGUSR1
   --restart-on-update exit when this program's file changes, for systemd to start the new one
@@ -75,6 +78,8 @@ struct Args {
     no_keys: bool,
     keys_from: Vec<PathBuf>,
     button_from: Vec<PathBuf>,
+    no_touch: bool,
+    touch_from: Option<PathBuf>,
     stats: Option<u64>,
     snapshot: Option<PathBuf>,
     restart_on_update: bool,
@@ -103,6 +108,8 @@ fn args() -> Result<Args, String> {
         no_keys: false,
         keys_from: Vec::new(),
         button_from: Vec::new(),
+        no_touch: false,
+        touch_from: None,
         stats: None,
         snapshot: None,
         restart_on_update: false,
@@ -127,6 +134,8 @@ fn args() -> Result<Args, String> {
             "--no-keys" => a.no_keys = true,
             "--keys-from" => a.keys_from.push(PathBuf::from(value()?)),
             "--button-from" => a.button_from.push(PathBuf::from(value()?)),
+            "--no-touch" => a.no_touch = true,
+            "--touch-from" => a.touch_from = Some(PathBuf::from(value()?)),
             "--stats" => a.stats = Some(value()?.parse().map_err(|_| "--stats: seconds")?),
             "--snapshot" => a.snapshot = Some(PathBuf::from(value()?)),
             "--restart-on-update" => a.restart_on_update = true,
@@ -332,6 +341,11 @@ fn run(a: Args) -> Result<(), String> {
             {
                 with_app(|app| app.borrow_mut().activity());
             }
+            if let WindowEvent::MouseInput { state, .. } = event {
+                if !state.is_pressed() {
+                    with_app(|app| app.borrow_mut().talk_up());
+                }
+            }
             EventResult::Propagate
         });
     }
@@ -383,6 +397,25 @@ fn run(a: Args) -> Result<(), String> {
                         })
                     }),
                 }
+            });
+        });
+    }
+
+    // The touch panel, through evdev (or touches from a file, anywhere).
+    let wanted = config::string(&settings, "display_touch");
+    let source = match &a.touch_from {
+        Some(path) => Some(touch::Source::File(path.clone())),
+        None if a.fb.is_some() && !a.no_touch && wanted != "off" => Some(touch::Source::Device(wanted)),
+        None => None,
+    };
+    if let Some(source) = source {
+        touch::spawn(source, |event| {
+            let _ = slint::invoke_from_event_loop(move || {
+                // What the touch is for the window, once the app no longer needs it: the window's
+                // own touch areas call back into the app.
+                let mut events = Vec::new();
+                with_app(|app| events = app.borrow_mut().touch(event));
+                events.into_iter().for_each(dispatch);
             });
         });
     }

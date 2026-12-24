@@ -14,6 +14,7 @@ use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Ro
 use crate::model::{Changed, Model, Mood, Pacer};
 use crate::sleep::{self, Screen, Sleep, Wake};
 use crate::speech::{self, Asked, Speech};
+use crate::touch::{self, Calibration};
 use crate::voice::{self, Phase, Recording};
 use crate::wake::{self, Listener};
 use crate::{
@@ -119,6 +120,29 @@ struct VoiceUi {
     hands_free: bool,
 }
 
+/// A touch on the panel, from when it lands until it lifts.
+#[derive(Default)]
+struct Finger {
+    /// The window was told it landed, so it must be told of the rest.
+    told: bool,
+    /// Where it landed and where it is, in logical pixels.
+    from: (f32, f32),
+    at: (f32, f32),
+}
+
+/// Holding the message box to talk.
+struct Talk {
+    since: Instant,
+    /// It has been held long enough to be a voice message, not a tap.
+    held: bool,
+}
+
+/// Holding the message box this long talks; sliding up this far (logical pixels) cancels.
+const TALK_HOLD: Duration = Duration::from_millis(250);
+const TALK_CANCEL: f32 = 60.0;
+/// Calibration that nobody goes on with closes by itself.
+const CALIBRATE_FOR: Duration = Duration::from_secs(60);
+
 /// What can talk to the screen besides touch: a keyboard, the one button.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Controls {
@@ -179,6 +203,12 @@ pub struct App {
     chats: Option<ChatsList>,
     notice: Option<(String, bool, Instant)>,
     controls: Controls,
+    /// A touch panel is there, what lines it up with the picture, and what is touching it.
+    touchable: bool,
+    touch_matrix: Option<touch::Matrix>,
+    finger: Finger,
+    talk: Option<Talk>,
+    calibration: Option<Calibration>,
     told_size: (i32, i32),
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
@@ -317,6 +347,11 @@ impl App {
             chats: None,
             notice: None,
             controls: Controls::default(),
+            touchable: false,
+            touch_matrix: None,
+            finger: Finger::default(),
+            talk: None,
+            calibration: None,
             told_size: (0, 0),
             button_code: Arc::new(AtomicU32::new(0)),
             asound: std::path::PathBuf::from("/proc/asound"),
@@ -429,6 +464,18 @@ impl App {
             let Some(app) = a.upgrade() else { return false };
             let Ok(mut app) = app.try_borrow_mut() else { return false };
             app.key(text.as_str(), Mods { ctrl, shift, alt }, repeat, down)
+        });
+        let a = Rc::downgrade(app);
+        ui.on_talk_down(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().talk_down();
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_voice_tapped(move || {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().voice_tapped();
+            }
         });
         let a = Rc::downgrade(app);
         ui.on_pick_chat(move |i| {
@@ -635,6 +682,10 @@ impl App {
             self.refresh_widgets();
         }
         if c.settings {
+            let saved = touch::matrix(self.model.settings.get("touch_calibration"));
+            if saved.is_some() {
+                self.touch_matrix = saved;
+            }
             if !self.model.setting_bool("read_aloud", false) {
                 self.hush(); // switched off part way through a reply
             }
@@ -1499,6 +1550,10 @@ impl App {
             self.refresh_voice();
         }
         self.wake_tick(now);
+        if self.calibration.as_ref().is_some_and(|c| c.since.elapsed() >= CALIBRATE_FOR) {
+            self.calibration = None;
+            self.refresh_calibration();
+        }
         if self.speech.as_ref().is_some_and(Speech::stuck) {
             link::log::info("reading aloud: the speaker stopped taking sound");
             self.hush();
@@ -1834,6 +1889,14 @@ impl App {
     /// A key from the window (a keyboard through evdev on the desk). True if it was taken.
     pub fn key(&mut self, text: &str, mods: Mods, repeat: bool, down: bool) -> bool {
         let key = Key::from_text(text);
+        if self.calibration.is_some() && !self.asleep() {
+            // The targets have the screen: Esc or the button closes them, and no key does more.
+            if down && matches!(key, Key::Esc | Key::Button) {
+                self.calibration = None;
+                self.refresh_calibration();
+            }
+            return true;
+        }
         let screen = self.key_screen();
         let chat = !(screen.menu || screen.viewer || screen.voice || screen.chats.is_some() || screen.prompt.is_some());
         if down && key == Key::Esc && self.speaking() && chat && screen.draft_empty {
@@ -1957,6 +2020,160 @@ impl App {
             self.controls = controls;
             self.ui().set_keyboard(controls.keyboard);
             self.refresh_hints();
+        }
+    }
+
+    // -- touch ------------------------------------------------------------------------------------
+
+    /// Something happened on the touch panel. Returns what to tell the window, whose own touch
+    /// areas do the rest (they call back in here, so not while the app is borrowed).
+    pub fn touch(&mut self, event: touch::Event) -> Vec<slint::platform::WindowEvent> {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        use slint::LogicalPosition;
+        let button = PointerEventButton::Left;
+        match event {
+            touch::Event::Present(there) => {
+                self.touchable = there;
+                self.ui().set_touchable(there);
+                self.refresh_hints();
+                Vec::new()
+            }
+            touch::Event::Down(x, y) => {
+                self.finger = Finger::default();
+                if self.input().swallow {
+                    return Vec::new(); // it woke the screen, and does nothing else until it lifts
+                }
+                if let Some(c) = self.calibration.as_mut() {
+                    c.sample(x, y);
+                    return Vec::new();
+                }
+                let Some(m) = self.touch_matrix else {
+                    // Nobody can say where this landed, so it can only ask for the targets.
+                    if self.model.connected {
+                        self.calibrate();
+                    }
+                    return Vec::new();
+                };
+                let at = self.on_screen(&m, x, y);
+                self.finger = Finger { told: true, from: at, at };
+                vec![WindowEvent::PointerPressed { position: LogicalPosition::new(at.0, at.1), button }]
+            }
+            touch::Event::Move(x, y) => {
+                self.activity();
+                if let Some(c) = self.calibration.as_mut() {
+                    // Only a touch that landed on a target: not the one that opened the targets.
+                    if c.sampling() {
+                        c.sample(x, y);
+                    }
+                    return Vec::new();
+                }
+                let Some(m) = self.touch_matrix.filter(|_| self.finger.told) else { return Vec::new() };
+                let at = self.on_screen(&m, x, y);
+                if (at.0 - self.finger.at.0).abs() < 1.0 && (at.1 - self.finger.at.1).abs() < 1.0 {
+                    return Vec::new(); // the panel's own noise
+                }
+                self.finger.at = at;
+                if self.talk.as_ref().is_some_and(|t| t.held) && self.finger.from.1 - at.1 >= TALK_CANCEL {
+                    self.talk = None;
+                    self.voice_cancel();
+                }
+                vec![WindowEvent::PointerMoved { position: LogicalPosition::new(at.0, at.1) }]
+            }
+            touch::Event::Up => {
+                if let Some(tap) = self.calibration.as_mut().and_then(|c| c.lifted(Instant::now())) {
+                    self.calibration_tap(tap);
+                }
+                self.talk_up();
+                let finger = std::mem::take(&mut self.finger);
+                if !finger.told {
+                    return Vec::new();
+                }
+                let position = LogicalPosition::new(finger.at.0, finger.at.1);
+                vec![WindowEvent::PointerReleased { position, button }, WindowEvent::PointerExited]
+            }
+        }
+    }
+
+    /// Where a raw reading is on the screen, in logical pixels.
+    fn on_screen(&self, m: &touch::Matrix, x: f64, y: f64) -> (f32, f32) {
+        let (d, (x, y)) = (self.display, touch::apply(m, (x, y)));
+        ((x as f32 / d.scale).clamp(0.0, d.width - 1.0), (y as f32 / d.scale).clamp(0.0, d.height - 1.0))
+    }
+
+    /// Shows the targets that line the panel up with the picture.
+    fn calibrate(&mut self) {
+        let d = self.display;
+        let (w, h) = ((d.width * d.scale) as f64, (d.height * d.scale) as f64);
+        self.calibration = Some(Calibration::new(w, h, Instant::now()));
+        self.refresh_calibration();
+    }
+
+    fn calibration_tap(&mut self, tap: touch::Tap) {
+        if let touch::Tap::Done(m) = tap {
+            link::log::info(&format!("touch: calibrated, {m:?}"));
+            self.calibration = None;
+            self.touch_matrix = Some(m);
+            self.op("settings.set", json!({ "changes": { "touch_calibration": m } }), Pending::Say);
+            self.say("The stylus is lined up.", false, 5.0);
+        }
+        self.refresh_calibration();
+    }
+
+    fn refresh_calibration(&mut self) {
+        let ui = self.ui();
+        let scale = self.display.scale;
+        if let Some(c) = &self.calibration {
+            let (x, y) = c.target();
+            ui.set_target_x(x as f32 / scale);
+            ui.set_target_y(y as f32 / scale);
+            ui.set_target_at(c.at() as i32);
+            ui.set_target_again(c.again);
+        }
+        ui.set_calibrating(self.calibration.is_some());
+        self.refresh_hints();
+    }
+
+    /// The message box was pressed with nothing typed: held, it talks.
+    fn talk_down(&mut self) {
+        self.activity();
+        if self.talk.is_some() || self.voice_busy() || self.button_down {
+            return;
+        }
+        let since = Instant::now();
+        self.talk = Some(Talk { since, held: false });
+        // Recording starts as the finger lands, so the first word is not clipped; a tap throws it
+        // away.
+        self.voice_begin();
+        let me = self.me.clone();
+        Timer::single_shot(TALK_HOLD, move || {
+            let Some(app) = me.upgrade() else { return };
+            let mut app = app.borrow_mut();
+            if let Some(t) = app.talk.as_mut().filter(|t| t.since == since) {
+                t.held = true;
+                app.voice_hold();
+                app.kick();
+            }
+        });
+    }
+
+    /// The finger lifted, wherever it was.
+    pub fn talk_up(&mut self) {
+        match self.talk.take() {
+            Some(t) if t.held => self.voice_release(),
+            Some(_) => self.voice_drop(),
+            None => {}
+        }
+        self.kick();
+    }
+
+    /// A tap on a voice message: no voice message after all, or its error has been read.
+    fn voice_tapped(&mut self) {
+        self.activity();
+        if self.voice_ui.state == "error" {
+            self.voice_ui = VoiceUi::default();
+            self.refresh_voice();
+        } else if self.talk.is_none() && !self.button_down {
+            self.voice_cancel();
         }
     }
 
@@ -2085,6 +2302,9 @@ impl App {
         out.push((MenuDo::Chats, "Earlier chats".into()));
         out.push((MenuDo::NewChat, "New chat".into()));
         out.push((MenuDo::Lock, "Lock the screen".into()));
+        if self.touchable {
+            out.push((MenuDo::Calibrate, "Line up the stylus".into()));
+        }
         out
     }
 
@@ -2146,6 +2366,7 @@ impl App {
                         self.op("chat.new", json!({"main": true}), Pending::Say);
                     }
                     MenuDo::Lock => self.set_locked(true),
+                    MenuDo::Calibrate => self.calibrate(),
                 }
             }
             MenuOutcome::Set(key, value) => {
@@ -2418,6 +2639,16 @@ impl App {
         let ui = self.ui();
         let talk = self.model.voice_available;
         let c = self.controls;
+        let touch = self.touchable && self.touch_matrix.is_some();
+        ui.set_talkable(talk && touch);
+        ui.set_message_hint(
+            match (talk && touch, c.keyboard) {
+                (true, true) => "Type, or hold here to talk",
+                (true, false) => "Hold here to talk",
+                _ => "Message Hermes",
+            }
+            .into(),
+        );
         let phrase = self.wake_word.as_ref().filter(|_| talk).map(wake::Settings::phrase);
         ui.set_wake_phrase(phrase.clone().unwrap_or_default().into());
         if let Some(e) = self.model.going_back() {
@@ -2446,6 +2677,8 @@ impl App {
             (true, _, true) => "Type, or hold Space to talk.".to_string(),
             (true, _, false) => "Type a message to Hermes.".to_string(),
             (false, true, _) => self.gestures().chat_hint(talk, false),
+            _ if self.touchable && !touch => "Touch the screen to line up the stylus.".to_string(),
+            _ if touch && talk => "Hold the bar below to talk.".to_string(),
             _ => "Type, or hold the button to talk.".to_string(),
         };
         ui.set_empty_title(self.model.name().into());
@@ -2816,12 +3049,18 @@ impl App {
         let ui = self.ui();
         let v = &self.voice_ui;
         let keyboard = self.controls.keyboard;
+        let touch = self.touchable && self.touch_matrix.is_some();
+        let narrow = self.display.width < 300.0;
         let (title, hint) = match v.state.as_str() {
             "listening" => {
                 let secs = self.voice.as_ref().map(|r| r.seconds() as u32).unwrap_or(0);
                 (
                     format!("Listening {}:{:02}", secs / 60, secs % 60),
                     match (v.hands_free, keyboard) {
+                        (false, _) if self.talk.is_some() && narrow => "Slide up to cancel",
+                        (false, _) if self.talk.is_some() => "Let go to send. Slide up to cancel",
+                        (true, false) if touch && narrow => "Tap to cancel",
+                        (true, false) if touch => "Sends when you stop. Tap to cancel",
                         (true, true) => "Sends when you stop. Esc to cancel",
                         (true, false) => "Sends when you stop",
                         (false, true) => "Let go to send. Esc to cancel",
@@ -2829,7 +3068,14 @@ impl App {
                     },
                 )
             }
-            "transcribing" => ("Transcribing".to_string(), if keyboard { "Esc to cancel" } else { "" }),
+            "transcribing" => (
+                "Transcribing".to_string(),
+                match (keyboard, touch) {
+                    (true, _) => "Esc to cancel",
+                    (false, true) => "Tap to cancel",
+                    _ => "",
+                },
+            ),
             "error" => (v.error.clone(), ""),
             _ => (String::new(), ""),
         };

@@ -188,7 +188,15 @@ export component MenuSheet inherits Rectangle {
             interactive: true;
             content-height: root.options.length * root.step;
             // Keep the choice in focus in view.
-            content-y: min(0px, max(self.height - (root.option-at + 1) * root.step, self.height - self.content-height));
+            pure function follow() -> length {
+                min(0px, max(self.height - (root.option-at + 1) * root.step, self.height - self.content-height))
+            }
+            content-y: self.follow();
+            // After a flick too, which replaces what content-y was.
+            property <int> at: root.option-at;
+            changed at => {
+                self.content-y = self.follow();
+            }
             for o[i] in root.options: Line {
                 x: 0;
                 y: i * root.step;
@@ -205,11 +213,18 @@ export component MenuSheet inherits Rectangle {
                 }
             }
         }
-        if !root.detail: list := Flickable {
+        if !root.detail && root.visible: list := Flickable {
             vertical-stretch: 1;
             interactive: true;
             content-height: root.rows.length * root.step;
-            content-y: min(0px, max(self.height - (root.at + 1) * root.step, self.height - self.content-height));
+            pure function follow() -> length {
+                min(0px, max(self.height - (root.at + 1) * root.step, self.height - self.content-height))
+            }
+            content-y: self.follow();
+            property <int> at: root.at;
+            changed at => {
+                self.content-y = self.follow();
+            }
             for r[i] in root.rows: Rectangle {
                 x: 0;
                 y: i * root.step;

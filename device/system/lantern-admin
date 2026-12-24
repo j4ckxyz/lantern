@@ -27,12 +27,15 @@ case "${1:-}" in
         # Calibrating needs the panel and its touch to itself: pause the display while it runs.
         # Stopping the display gives the text console its framebuffer back (console.sh restore),
         # so take it off again for the crosshairs when the panel is that framebuffer.
-        if [ "$calibrate" = 1 ] && systemctl is-active --quiet lantern-display; then
-            sudo systemctl stop lantern-display
+        # The native screen (lantern-screen), where that is the one running, likewise.
+        unit=lantern-display
+        systemctl is-active --quiet lantern-screen && unit=lantern-screen
+        if [ "$calibrate" = 1 ] && systemctl is-active --quiet "$unit"; then
+            sudo systemctl stop "$unit"
             sudo /opt/lantern/current/device/console.sh release || true
             "$@"
             status=$?
-            sudo systemctl start lantern-display
+            sudo systemctl start "$unit"
             exit "$status"
         fi
         exec "$@"

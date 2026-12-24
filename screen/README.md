@@ -25,7 +25,8 @@ are the button too, with a tap and a hold of their own, so holding Space talks; 
 menu and every setting. `docs/native-ui.md` section 8 lists the
 keys. `--help` lists the options, among them `--fb auto` for the panel's framebuffer,
 `--headless WxH` for drawing in memory, `--keys-from PATH` for keys from a named pipe, and
-`--button-from PATH` for a pipe read as the one button alone (to try a desk with no keyboard).
+`--button-from PATH` for a pipe read as the one button alone (to try a desk with no keyboard), and
+`--touch-from PATH` for a pipe read as the touch layer.
 `device/README.md` covers a desk.
 
 `make screen-shots` (with `make fake` and `make dev` stopped) runs a scripted conversation at
@@ -60,6 +61,7 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/evdev.rs` | Keyboards and buttons from `/dev/input`, grabbed, in the gb or us layout; found again when they reconnect |
 | `src/wake.rs` | The wake word: listens for the phrase on the desk itself with openWakeWord's models (`device/wake-models.sh`), then makes a voice message that ends when the talking does |
 | `src/speech.rs` | Replies read aloud through `aplay` (`speaker`): which ones, stopping, and not hearing itself |
+| `src/touch.rs` | A resistive touch layer from `/dev/input`: steady presses out of noisy readings, finding the panel, and the four rings that line it up with the picture |
 | `src/voice.rs` | The microphone: `arecord` while the button is held, sent to the service as `voice.audio` |
 | `src/config.rs` | The few `[display]` settings read from `settings.toml` as it starts |
 | `device/` | Installing it on a desk beside the text display, switching between them, and trying it against the stand-ins (`device/README.md`) |

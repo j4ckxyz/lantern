@@ -349,6 +349,10 @@ export component ChatView inherits Flickable {
 export component Composer inherits Rectangle {
     in property <bool> working;
     in property <bool> enabled: true;
+    // With a touch panel and a microphone: holding the box, with nothing typed, talks.
+    in property <bool> talkable;
+    in property <string> placeholder: "Message Hermes";
+    callback talk-down();
     in-out property <string> text <=> input.text;
     callback send(string);
     callback stop();
@@ -385,7 +389,8 @@ export component Composer inherits Rectangle {
             if input.text == "": Text {
                 width: 100%;
                 height: 100%;
-                text: "Message Hermes";
+                text: root.placeholder;
+                overflow: elide;
                 color: Palette.text-3;
                 font-size: Metrics.fs-body;
                 vertical-alignment: center;
@@ -414,6 +419,16 @@ export component Composer inherits Rectangle {
             }
         }
     }
+    // Over the whole box, Send too: with nothing typed there is nothing to send. Letting go is
+    // told by the touch panel itself (bind.rs), since the box is gone by then.
+    if root.talkable && root.enabled && !root.working && input.text == "": TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                input.focus();
+                root.talk-down();
+            }
+        }
+    }
 }
 
 // A voice message in place of the message box: listening (with how loud, and how long), being
@@ -424,7 +439,13 @@ export component VoiceBar inherits Rectangle {
     in property <float> level;
     in property <string> title;
     in property <string> hint;
+    callback tapped();
     height: Metrics.hit + 6px;
+    TouchArea {
+        clicked => {
+            root.tapped();
+        }
+    }
     border-radius: self.height / 2;
     background: root.state == "error" ? Palette.danger-soft : Palette.surface;
     border-width: 1px;
@@ -521,8 +542,15 @@ export component ChatsSheet inherits Rectangle {
             vertical-stretch: 1;
             interactive: true;
             content-height: root.rows.length * (root.row-height + 4px) + (root.count > 0 ? root.back-height : 0px);
-            // Keep the chosen row in view.
-            content-y: min(0px, max(self.height - min((root.at + 1) * (root.row-height + 4px), self.content-height), self.height - self.content-height));
+            // Keep the chosen row in view (after a flick as well, which replaces what content-y was).
+            pure function follow() -> length {
+                min(0px, max(self.height - min((root.at + 1) * (root.row-height + 4px), self.content-height), self.height - self.content-height))
+            }
+            content-y: self.follow();
+            property <int> at: root.at;
+            changed at => {
+                self.content-y = self.follow();
+            }
             for r[i] in root.rows: Rectangle {
                 x: 0;
                 y: i * (root.row-height + 4px);

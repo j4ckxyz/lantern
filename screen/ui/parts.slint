@@ -264,6 +264,9 @@ export component Pill inherits Rectangle {
                 root.down();
             } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                 root.up();
+            } else if e.kind == PointerEventKind.move && (self.mouse-x < -8px || self.mouse-y < -8px || self.mouse-x > self.width + 8px || self.mouse-y > self.height + 8px) {
+                // Slid off it (has-hover stays true while a touch is held): the hold is over.
+                root.up();
             }
         }
     }

@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Lining the touch panel up with the picture: one target at a time to press with the stylus.
+// touch.rs (Calibration) places them and checks the last; nothing here takes touches, since until
+// it is done nobody can say where one lands.
+import { Palette, Metrics } from "theme.slint";
+
+export component TargetView inherits Rectangle {
+    in property <length> target-x;
+    in property <length> target-y;
+    in property <int> at;
+    in property <bool> again;
+    in property <bool> keyboard;
+    background: Palette.bg;
+
+    // The words, in the middle, clear of every target.
+    VerticalLayout {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.width * 0.7 - 48px;
+        height: self.preferred-height;
+        spacing: 6px;
+        Text {
+            text: root.again && root.at == 0 ? "Not quite. Once more" : root.at == 3 ? "One last check" : "Line up the stylus";
+            color: Palette.text;
+            font-size: Metrics.fs-name;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "Press the centre of each ring, then lift.";
+            color: Palette.text-2;
+            font-size: Metrics.fs-small;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            padding-top: 4px;
+            for i in 4: Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: i <= root.at ? Palette.accent : Palette.surface-3;
+            }
+        }
+    }
+    if root.keyboard: Text {
+        x: parent.width - self.width - 10px;
+        y: parent.height - self.height - 8px;
+        text: "Esc closes";
+        color: Palette.text-3;
+        font-size: Metrics.fs-meta;
+    }
+
+    Rectangle {
+        x: root.target-x - self.width / 2;
+        y: root.target-y - self.height / 2;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        border-width: 2px;
+        border-color: Palette.accent;
+        Rectangle {
+            width: 18px;
+            height: 1px;
+            background: Palette.text;
+        }
+        Rectangle {
+            width: 1px;
+            height: 18px;
+            background: Palette.text;
+        }
+        Rectangle {
+            width: 5px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Palette.accent;
+        }
+    }
+}

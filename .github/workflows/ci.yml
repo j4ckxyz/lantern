@@ -15,9 +15,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[dev]" shellcheck-py
+      - run: sudo apt-get install -y device-tree-compiler  # tests/test_touch_setup.py
       - run: python -m pyflakes src tests
       - run: python -m pytest -q
-      - run: shellcheck device/install.sh device/build-bundle.sh device/kiosk.sh device/console.sh device/system/lantern-admin
+      - run: shellcheck device/install.sh device/build-bundle.sh device/kiosk.sh device/console.sh device/touch.sh device/system/lantern-admin
       - name: No em dashes where people read
         run: make copy-check
 

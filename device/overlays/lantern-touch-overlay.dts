@@ -1,0 +1,93 @@
+/*
+ * lantern-touch: the small display's touch layer (an XPT2046, which Linux drives as an ADS7846)
+ * on the Pi's second SPI bus, SPI1, with a wire for each of its five pins. The display keeps SPI0
+ * to itself, so nothing has to be joined or soldered (docs/small-display.md).
+ *
+ *   T_CLK  GPIO 21 (pin 40)    T_CS   GPIO 16 (pin 36)    T_DIN  GPIO 20 (pin 38)
+ *   T_DO   GPIO 19 (pin 35)    T_IRQ  GPIO 17 (pin 11)
+ *
+ * The kernel's own ads7846 overlay only knows SPI0, which is why this one exists. SPI1's usual
+ * chip select is GPIO 18, which switches the display's backlight, so this uses GPIO 16.
+ *
+ * Build it: dtc -@ -Hepapr -I dts -O dtb -o lantern-touch.dtbo lantern-touch-overlay.dts
+ * Load it:  dtoverlay=lantern-touch in config.txt, with lantern-touch.dtbo in overlays/ beside it
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	fragment@0 {
+		target = <&gpio>;
+		__overlay__ {
+			lantern_touch_bus: lantern_touch_bus {
+				brcm,pins = <19 20 21>;
+				brcm,function = <3>; /* alt4: SPI1 MISO, MOSI, SCLK */
+			};
+
+			lantern_touch_cs: lantern_touch_cs {
+				brcm,pins = <16>;
+				brcm,function = <1>; /* output */
+			};
+
+			lantern_touch_irq: lantern_touch_irq {
+				brcm,pins = <17>;
+				brcm,function = <0>; /* input */
+				brcm,pull = <2>; /* up: the controller pulls it to ground while touched */
+			};
+		};
+	};
+
+	fragment@1 {
+		target = <&spi1>;
+		lantern_touch_spi: __overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&lantern_touch_bus &lantern_touch_cs>;
+			cs-gpios = <&gpio 16 1>; /* active low */
+			status = "okay";
+
+			lantern_touch: touchscreen@0 {
+				compatible = "ti,ads7846";
+				reg = <0>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&lantern_touch_irq>;
+
+				spi-max-frequency = <1000000>;
+				interrupts = <17 2>; /* high to low */
+				interrupt-parent = <&gpio>;
+				pendown-gpio = <&gpio 17 1>;
+
+				ti,x-min = /bits/ 16 <0>;
+				ti,y-min = /bits/ 16 <0>;
+				ti,x-max = /bits/ 16 <0x0FFF>;
+				ti,y-max = /bits/ 16 <0x0FFF>;
+				ti,pressure-min = /bits/ 16 <0>;
+				ti,pressure-max = /bits/ 16 <255>;
+				ti,x-plate-ohms = /bits/ 16 <80>;
+			};
+		};
+	};
+
+	/* SPI1 is one of the auxiliary block's devices, which has to be on for it. */
+	fragment@2 {
+		target = <&aux>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	__overrides__ {
+		speed = <&lantern_touch>,"spi-max-frequency:0";
+		cs = <&lantern_touch_cs>,"brcm,pins:0",
+		     <&lantern_touch_spi>,"cs-gpios:4";
+		penirq = <&lantern_touch_irq>,"brcm,pins:0",
+			 <&lantern_touch>,"interrupts:0",
+			 <&lantern_touch>,"pendown-gpio:4";
+		xohms = <&lantern_touch>,"ti,x-plate-ohms;0";
+		pmax = <&lantern_touch>,"ti,pressure-max;0";
+	};
+};

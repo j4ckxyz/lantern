@@ -20,7 +20,7 @@ should read [The settings file](#the-settings-file) and then
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
 | What is playing on Spotify, on the lock screen | `lantern spotify` once ([more](#spotify-on-the-lock-screen)); off with `lantern config set now_playing=false` |
-| Lining the small display's touch up with its picture | `lantern display --calibrate` |
+| Lining the small display's touch up with its picture | **Line up the stylus** in the native screen's menu, or `lantern display --calibrate` for the text display |
 | Whether Hermes may see the screen | `hermes_screenshots = true` in the file ([off unless you turn it on](#letting-hermes-see-the-screen)) |
 | What Hermes may change for you, and what it never can | [What Hermes may change](#what-hermes-may-change) |
 | Which screen, the boot overlays, Tailscale, SSH | the installer's [options](#install-options) |

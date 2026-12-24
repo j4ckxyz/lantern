@@ -573,7 +573,7 @@ fn event(code: u16, value: i32) -> Vec<u8> {
     out
 }
 
-fn open_device(path: &Path, grab: bool) -> std::io::Result<File> {
+pub(crate) fn open_device(path: &Path, grab: bool) -> std::io::Result<File> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
     // A FIFO is opened for writing too, so it never reads as closed when a writer goes away.

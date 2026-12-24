@@ -37,7 +37,7 @@ echo "==> Fetching dependencies for 64-bit ARM (Python 3.13, Raspberry Pi OS Tri
 
 echo "==> Adding the device files"
 mkdir -p "$STAGE/device"
-cp -R device/kiosk.sh device/console.sh device/install.sh device/systemd device/plymouth device/system "$STAGE/device/"
+cp -R device/kiosk.sh device/console.sh device/install.sh device/touch.sh device/overlays device/systemd device/plymouth device/system "$STAGE/device/"
 # The release key's public half, once there is one: a desk installed from this bundle then only
 # takes bundles signed with it (install.sh check_signature).
 if [ -f device/minisign.pub ]; then cp device/minisign.pub "$STAGE/device/"; fi

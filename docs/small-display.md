@@ -9,8 +9,9 @@ dock along the bottom. Tap to turn pages, answer Hermes's approvals with two big
 Hermes as your message ([Voice messages](#voice-messages)). There is no browser, so it suits a
 2 GB Pi with room to spare.
 
-Touch is optional. On this board it needs three short solder links
-([Touch needs three links](#touch-needs-three-links)). Without them, **one push button on the
+Touch is optional. On this board it needs either five more plain jumper wires
+([Touch without soldering](#touch-without-soldering)) or three short solder links
+([Touch with three links](#touch-with-three-links)). Without them, **one push button on the
 Pi's header, a USB or Bluetooth keyboard or a mouse does everything touch would**, with no
 soldering: hold it to talk, press it to turn the page, and answer approvals with it
 ([Without touch](#without-touch)). A keyboard also types: messages, Hermes's commands and answers
@@ -157,7 +158,10 @@ Power the Pi off before wiring.
 | SDO (MISO) | GPIO 9 (SPI0 MISO) | 21 |
 | T_CS | GPIO 7 (SPI0 CE1) | 26 |
 | T_IRQ | GPIO 17 | 11 |
-| T_CLK, T_DIN, T_DO | No wire to the Pi: linked to SCK, SDI and SDO on the module ([below](#touch-needs-three-links)) | |
+| T_CLK, T_DIN, T_DO | No wire to the Pi: linked to SCK, SDI and SDO on the module ([below](#touch-with-three-links)) | |
+
+The last two rows are the soldered way. Without soldering, the five touch pins go elsewhere
+([next](#touch-without-soldering)).
 
 Without touch, T_CS and T_IRQ need no wires either, and a button goes on pins 37 and 39
 ([Without touch](#without-touch)).
@@ -172,9 +176,41 @@ Without touch, T_CS and T_IRQ need no wires either, and a button goes on pins 37
 - Keep the jumper wires short. Long or loose wires show up as speckles or a white screen; lower
   the SPI speed (below) if you see them.
 
-### Touch needs three links
+### Touch without soldering
 
-The touch controller shares the SPI bus with the display, so its clock, data in and data out
+The Pi has a second SPI bus (SPI1), and on it each touch pin gets a Pi pin of its own. Five
+female-to-female jumpers do it, straight from the module to the Pi, with nothing joined:
+
+| Module pin | Pi | Header pin |
+|---|---|---|
+| T_CLK | GPIO 21 (SPI1 SCLK) | 40 |
+| T_CS | GPIO 16 (SPI1 CE2) | 36 |
+| T_DIN | GPIO 20 (SPI1 MOSI) | 38 |
+| T_DO | GPIO 19 (SPI1 MISO) | 35 |
+| T_IRQ | GPIO 17 | 11 |
+
+The display's own wires stay as they are (SDO can stay unconnected), and pins 37 and 39 stay
+free for a button. The Pi's stock `ads7846` overlay only knows the first bus, so Lantern brings
+its own, `lantern-touch` ([source](../device/overlays/lantern-touch-overlay.dts)). With Lantern
+installed and the wires on:
+
+```sh
+sudo bash /opt/lantern/current/device/touch.sh on       # try it now, and keep it if it loads
+sudo bash /opt/lantern/current/device/touch.sh status   # is it loaded, and is the pen on the glass?
+sudo bash /opt/lantern/current/device/touch.sh off      # not at boot any more
+```
+
+`on` loads the driver first and changes `config.txt` (keeping a copy) only once the kernel has
+taken it. That shows the driver is happy, not that the wires are right: hold the stylus on the
+glass and run `status` to check T_IRQ, then calibrate to check the rest. On a new desk, give the
+installer `--overlay dtoverlay=lantern-touch` in place of the `ads7846` line below.
+
+If a boot goes wrong, put the card in a computer and delete the `dtoverlay=lantern-touch` line
+from `config.txt`.
+
+### Touch with three links
+
+The soldered way: the touch controller shares the SPI bus with the display, so its clock, data in and data out
 (T_CLK, T_DIN, T_DO) must reach the same three Pi pins as SCK, SDI and SDO. The Pi has one pin for
 each, and a female jumper fits one pin, so on this board that takes three short links on the
 module itself, soldered on the back of its header:
@@ -192,7 +228,7 @@ insulated, and check with a multimeter that each link joins only its two pins.
 - **Two links instead of three.** The display never sends anything back (`fbtft` only writes to
   it), so the Pi's MISO wire (pin 21) can go to T_DO instead of SDO, with SDO left unconnected.
   Then only SCK to T_CLK and SDI to T_DIN need joining.
-- **Without soldering.** Each joint needs a junction somewhere else: a mini breadboard (a
+- **A junction instead of solder.** Each joint can be made somewhere else: a mini breadboard (a
   female-to-male jumper from the Pi's pin into one row, then two male-to-female jumpers from that
   row, one to each module pin), or a GPIO splitter board that repeats the Pi's header. Both work
   with the jumpers in a DuPont kit, but need a part the kit does not include, and room in the
@@ -239,14 +275,17 @@ is described here.
 ### Touch
 
 The `ads7846` line loads the kernel's driver for the touch layer, on chip select 1 (T_CS) with its
-interrupt on GPIO 17 (T_IRQ). It needs the three links above. If touches are jumpy or missed, add
+interrupt on GPIO 17 (T_IRQ). It needs the three links above; on wires of its own, the line is
+`dtoverlay=lantern-touch` instead, and the rest here is the same. If touches are jumpy or missed, add
 `speed=1000000` to the end of that line, which reads the controller more slowly.
 
 It appears as an input device named `ADS7846 Touchscreen` (`lantern display --list` shows it).
 Lantern reads it straight from `/dev/input` with the standard library, and finds it by itself;
 `LANTERN_DISPLAY_TOUCH` (below) can name it or turn touch off.
 
-**Calibrate it once**, with the stylus:
+**On the native screen**, the first touch opens the calibration by itself: press four rings, the
+last of which checks the other three. **Line up the stylus** in the menu does it again, which a
+change of `rotate=` needs. With the text display, **calibrate it once**, with the stylus:
 
 ```sh
 lantern display --calibrate
@@ -395,7 +434,7 @@ Lantern reading keys at all, set `LANTERN_DISPLAY_KEYS=off`.
 
 1. Flash Raspberry Pi OS Lite (64-bit) and set Wi-Fi, a user and your SSH key in Raspberry Pi
    Imager, as for the Touch Display 2 (the [README](../README.md#set-it-up) has the rest).
-2. Wire the panel as above, with the Pi off, and make the three touch links, or wire a button
+2. Wire the panel as above, with the Pi off, and the five touch wires (or three links), or a button
    instead ([Without touch](#without-touch)).
 3. Plug the USB microphone into one of the Pi's USB ports.
 4. Fetch the installer from the newest release and install with `--small-display`, giving the
@@ -411,8 +450,8 @@ Lantern reading keys at all, set `LANTERN_DISPLAY_KEYS=off`.
    sudo reboot
    ```
 
-   Without the touch links, leave out the last `--overlay`; for a button on the header, give its
-   line instead:
+   With touch on five wires of its own, make the last line `--overlay dtoverlay=lantern-touch`.
+   Without touch, leave it out; for a button on the header, give its line instead:
 
    ```sh
    sudo bash install.sh --latest --small-display \
@@ -520,7 +559,7 @@ needed.
 | "Starting Lantern", then "Lantern isn't running" | The service is down: `systemctl status lantern` |
 | "Waiting for an address" | Run `lantern setup <address>` |
 | Taps land in the wrong place, or turn the wrong page | `lantern display --calibrate` |
-| Touch does nothing | `lantern display --list` should show the touch panel; if not, check the `ads7846` line, T_CS and T_IRQ. If it is listed but taps do nothing, check the three links (T_CLK, T_DIN, T_DO). `journalctl -u lantern-display -b` says which device it reads |
+| Touch does nothing | `lantern display --list` should show the touch panel; if not, check the `ads7846` or `lantern-touch` line, T_CS and T_IRQ. If it is listed but taps do nothing, check T_CLK, T_DIN and T_DO. `device/touch.sh status` says whether the pen is felt. `journalctl -u lantern-display -b` says which device it reads |
 | The button does nothing | `lantern display --list` should list it, as a button; if not, check the `gpio-key` line. If it is listed, check the wires are on pins 37 and 39 |
 | A press of the button shuts the Pi down | The `gpio-key` line is missing `keycode=582`, so the button is the power key |
 | A keyboard does nothing | `lantern display --list` should list it as a keyboard. `journalctl -u lantern-display -b` says if it could not be read. A Bluetooth keyboard must be paired and connected (`bluetoothctl devices Connected`) |
