@@ -57,6 +57,22 @@ fn idle(a: &App) -> bool {
     a.model.turn.is_none() && a.model.prompt.is_none() && a.settled()
 }
 
+/// A scene for the tour: most kinds of layer, a program, the clock and the widgets.
+fn scene() -> Value {
+    let hills = "fn draw(t, frame) { for x in 0..W { let h = (noise(x / 24.0 + t * 0.2, 0, 0) * 34).to_int(); \
+                 rect(x, H - h, 1, h, \"#12203c\"); } }";
+    json!({"name": "tour", "canvas": [160, 120], "fps": 10, "background": "#0b1030", "shade": 0.1,
+        "palette": {"y": "#ffd76a", "o": "#f2a33c"},
+        "sprites": {"moon": {"frames": [[".yyyy.", "yyyoyy", "yyyyyy", "yoyyyy", "yyyyoy", ".yyyy."]], "fps": 0}},
+        "layers": [
+            {"type": "gradient", "w": 160, "h": 120, "colours": ["#0b1030", "#3a2a68", "#c4576a"], "bands": 9,
+             "dither": true},
+            {"type": "particles", "kind": "stars", "count": 60, "colours": ["#ffffff", "#aab0d6"]},
+            {"type": "sprite", "sprite": "moon", "x": 20, "y": 70, "scale": 3, "wave": {"y": 3, "every_s": 6}},
+            {"type": "program", "code": hills}],
+        "clock": {"place": "top-left", "size": "normal", "colour": "#ffffff"}, "widgets": "right"})
+}
+
 impl Tour {
     fn capture(&mut self, name: &str) {
         let path = self.out.join(format!("{}-{name}.png", self.prefix));
@@ -211,6 +227,17 @@ impl Tour {
                 |app, _| app.borrow_mut().fire("send", json!({"text": "The long version, please.", "length": "full"})),
             ),
             step("a long reply", |a| idle(a) && a.model.view.messages.len() >= 8, 500, shot("long")),
+            // Behind the chat: a bright picture (shots.sh makes it), the hardest to read over.
+            step(
+                "",
+                |_| true,
+                0,
+                |app, _| {
+                    app.borrow_mut().backdrop_try(json!({"picture": "tour", "url": "/scene/picture/tour", "dim": 0.6}));
+                },
+            ),
+            step("a picture behind the chat", |a| a.backdrop_shown(), 400, shot("background")),
+            step("", |_| true, 0, |app, _| app.borrow_mut().backdrop_try(Value::Null)),
             step("", |_| true, 0, send("Set up my lock screen.")),
             step(
                 "widgets",
@@ -219,6 +246,9 @@ impl Tour {
                 |app, _| app.borrow_mut().set_locked(true),
             ),
             step("the lock screen", |_| true, 800, shot("lock")),
+            step("", |_| true, 0, |app, _| app.borrow_mut().scene_try(scene())),
+            step("a scene", |a| a.scene_shown(), 500, shot("lock-scene")),
+            step("", |_| true, 0, |app, _| app.borrow_mut().scene_try(Value::Null)),
             step(
                 "",
                 |_| true,

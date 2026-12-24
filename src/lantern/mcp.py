@@ -14,20 +14,22 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import json
 import logging
 import secrets
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
-from . import __version__, parts
+from . import __version__, guide, parts, scenes
 
 log = logging.getLogger("lantern.mcp")
 
 PORT = 8771
 PATH = "/mcp"
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-MAX_BODY = 256_000
+MAX_BODY = 3_000_000  # a picture for add_picture, as base64
+CALLS_A_MINUTE, CALLS_AT_ONCE = 120, 60
 IDLE_S = 120
 
 ToolHandler = Callable[[str, Dict[str, Any]], Awaitable[Tuple[Any, bool]]]
@@ -46,8 +48,12 @@ INSTRUCTIONS = (
     "8 widgets you define as JSON with these tools (weather, clocks in other time zones, an inbox count, a "
     "short list, or a custom one you design yourself). When the owner wants a widget the ready-made types do not "
     "cover, design a custom one with put_widget: never change Lantern's code or its repository for a widget. Widgets can fetch their own data from a public JSON address, or you can push "
-    "new values with update_widget_data (for example from a scheduled job). You can also change the "
-    "desk's colours with set_theme, and do for the owner what they could do on the desk's keyboard: lock "
+    "new values with update_widget_data (for example from a scheduled job). How the desk "
+    "looks is as open as a Linux desktop: colours, a picture behind the chat, and anything you can draw on the lock "
+    "screen (pixel art, animation, wallpapers, the cover of what is playing), kept in files you can read and write "
+    "(desk.toml, scenes, themes) with rules by time, day or music. When the owner asks for a look no tool is named "
+    "after, do not say it cannot be done: call desk_guide first, which says how to compose it. Nothing you change "
+    "there can break the desk: every file is checked, and list_changes and undo_change put it back. You can also do for the owner what they could do on the desk's keyboard: lock "
     "the screen, start or open a chat, change its settings (text size, theme, look, sleep times and more) "
     "and put them back. Call desk_status first: it lists each setting you may change, its value and its "
     "default. The owner keeps a few things to themselves, and the desk refuses them whatever you send: "
@@ -79,6 +85,10 @@ _WIDGET_HELP = (
     "if one is, make it smaller. Anyone in the room can read the lock screen without unlocking it: never put "
     "passwords, sign-in codes or keys on it (nor a key in a source's url), and put private messages there only if "
     "the owner asked for that.")
+
+_NO_ARGS = {"type": "object", "properties": {}, "additionalProperties": False}
+_PATH = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False}
+_NAMED = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"], "additionalProperties": False}
 
 TOOLS: List[Dict[str, Any]] = [
     {"name": "desk_status",
@@ -182,14 +192,102 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {
          "text": {"type": "string"}, "seconds": {"type": "number"},
          "level": {"type": "string", "enum": ["info", "warning"]}}, "required": ["text"]}},
+    {"name": "desk_guide",
+     "description": "How to change anything about how this desk looks, short and with examples to copy. Call it "
+                    "before the first such change in a chat, and whenever a wish has no tool of its own. topic: start "
+                    "(which way to go for a wish), files, scene, program, background, rules or look.",
+     "inputSchema": {"type": "object", "properties": {"topic": {"type": "string", "enum": list(guide.TOPICS)}},
+                     "additionalProperties": False}},
+    {"name": "list_files",
+     "description": "The files the desk's look is made of (desk.toml, scenes/, themes/, pictures/), what is wrong with "
+                    "any, and what is showing now.",
+     "inputSchema": _NO_ARGS},
+    {"name": "read_file",
+     "description": "One of those files: its text and version. For a picture, its size and what uses it.",
+     "inputSchema": _PATH},
+    {"name": "write_file",
+     "description": "Write desk.toml, scenes/NAME.toml or themes/NAME.toml: text is the whole file as TOML "
+                    "(desk_guide has each format). It is checked first; one that will not do changes nothing and the "
+                    "answer says why. was: the version from read_file, needed to replace a file. check_only: true "
+                    "only checks.",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}, "text": {"type": "string"},
+                                                      "was": {"type": "string"}, "check_only": {"type": "boolean"}},
+                     "required": ["path", "text"], "additionalProperties": False}},
+    {"name": "delete_file",
+     "description": "Delete a scene, a look, a picture nothing uses, or desk.toml (which gives the plain desk back). "
+                    "undo_change brings it back.",
+     "inputSchema": _PATH},
+    {"name": "add_picture",
+     "description": "Give the desk a picture, by name, for the chat's background or a scene. One of: file (a path on "
+                    "your own machine: a picture the owner sent you, or one you made or downloaded), url (public "
+                    f"https), data (base64). PNG, JPEG, GIF (its first frame) or WebP, up to {scenes.MAX_PICTURE // 1_000_000} MB, "
+                    "of any size: the desk scales it.",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "file": {"type": "string"},
+                                                      "url": {"type": "string"}, "data": {"type": "string"}},
+                     "required": ["name"], "additionalProperties": False}},
+    {"name": "set_background",
+     "description": "Put a picture from add_picture behind the chat. fit: cover or contain. dim: 0.6 to 1, how far it "
+                    "fades into the page so that words over it read (default 0.7). pixels (1 to 32), colours, palette "
+                    f"({', '.join(scenes.LIMITED)}) and dither make it pixel art. With no picture, the plain background.",
+     "inputSchema": {"type": "object", "properties": {
+         "picture": {"type": "string"}, "fit": {"type": "string", "enum": ["cover", "contain"]}, "dim": {"type": "number"},
+         "pixels": {"type": "integer"}, "colours": {"type": "integer"}, "palette": {"type": "string"},
+         "dither": {"type": "boolean"}}, "additionalProperties": False}},
+    {"name": "set_scene",
+     "description": "Draw the lock screen: art, animation, a wallpaper, the cover of what is playing. scene is {name, "
+                    "layers: [...]} with a small canvas, sprites as rows of characters, pictures, particles, text, and "
+                    "more: read desk_guide, topic scene, first. It is kept as scenes/NAME.toml and shown.",
+     "inputSchema": {"type": "object", "properties": {"scene": {"type": "object"}}, "required": ["scene"],
+                     "additionalProperties": False}},
+    {"name": "show_scene", "description": "Show a saved scene on the lock screen, by name; \"\" is the plain lock screen.",
+     "inputSchema": _NAMED},
+    {"name": "preview_scene",
+     "description": "A picture of a scene, drawn by the desk's own screen but not shown on it: scene (as set_scene "
+                    "takes it), text (a scene file's TOML), name (a saved one) or background (as set_background takes "
+                    "it), and at: up to 4 times in seconds, side by side (default 0, 1, 2 and 3). Boxes mark where the "
+                    "clock and widgets go. A stand-in takes the place of the cover of what is playing. Use it: you "
+                    "cannot look at the lock screen itself.",
+     "inputSchema": {"type": "object", "properties": {
+         "scene": {"type": "object"}, "text": {"type": "string"}, "name": {"type": "string"},
+         "background": {"type": "object"},
+         "at": {"type": "array", "items": {"type": "number"}, "maxItems": 4}}, "additionalProperties": False}},
+    {"name": "list_changes",
+     "description": "What you changed on this desk, newest first: id, at, tool, what, and the parts it touched.",
+     "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 40}},
+                     "additionalProperties": False}},
+    {"name": "undo_change",
+     "description": "Put back what a change touched, exactly as it was before it: id from list_changes, or none for "
+                    "the newest. Later changes to the same parts are undone with it.",
+     "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "additionalProperties": False}},
 ]
+
+# The owner's hermes_may setting allows tools by group. A tool in no group here is always there; the
+# file tools are, and deskhost.py asks for the group each file comes under.
+GROUPS: Dict[str, str] = {
+    **dict.fromkeys(("set_widgets", "put_widget", "update_widget_data", "remove_widget"), "widgets"),
+    **dict.fromkeys(("set_theme", "reset_theme", "list_fonts", "install_font"), "look"),
+    **dict.fromkeys(("set_scene", "preview_scene", "show_scene", "add_picture", "set_background"), "scenes"),
+    **dict.fromkeys(("change_settings", "restore_defaults"), "settings"),
+    **dict.fromkeys(("new_chat", "list_chats", "open_chat"), "chats"),
+    **dict.fromkeys(("list_voices", "change_voice"), "voice"),
+    **dict.fromkeys(("lock_screen", "look_at_screen", "show_notice"), "screen"),
+}
+
+
+def signature() -> str:
+    """Changes when the tools do, so the desk knows to have Hermes read them again after an update."""
+    return hashlib.sha256(json.dumps([INSTRUCTIONS, TOOLS], sort_keys=True).encode()).hexdigest()[:16]
 
 
 class McpServer:
     """Streamable HTTP MCP endpoint on ``host:port`` at ``/mcp``, for tools only."""
 
-    def __init__(self, token: str, handler: ToolHandler, host: str = "0.0.0.0", port: int = PORT):
+    def __init__(self, token: str, handler: ToolHandler, host: Union[str, Sequence[str]] = "0.0.0.0", port: int = PORT,
+                 allowed: Callable[[str], bool] = lambda group: True, near: Callable[[str], bool] = lambda peer: True):
         self.token, self.handler, self.host, self.port = token, handler, host, port
+        self.allowed = allowed  # whether the owner lets Hermes use a group of tools
+        self.near = near        # whether an address may connect at all
+        self._credit, self._credit_at = float(CALLS_AT_ONCE), 0.0
         self._server: Optional[asyncio.base_events.Server] = None
         self.calls = 0          # tool calls answered, for the status line
         self.last_call = 0.0
@@ -213,6 +311,8 @@ class McpServer:
 
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
+            if not self.near(str((writer.get_extra_info("peername") or ("",))[0])):
+                return
             while True:
                 try:
                     head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), IDLE_S)
@@ -222,12 +322,17 @@ class McpServer:
                 method, target, version = (lines[0].split(" ") + ["", "", ""])[:3]
                 headers = {k.strip().lower(): v.strip() for k, _, v in (ln.partition(":") for ln in lines[1:] if ln)}
                 length = int(headers.get("content-length") or 0)
+                refused = self._refuse(target.split("?")[0], headers)
+                if refused is not None:  # before reading a word of what a stranger sends
+                    await asyncio.sleep(0.3)
+                    await self._send(writer, *refused[:2], extra=refused[2], close=True)
+                    return
                 if length > MAX_BODY:
                     await self._send(writer, 413, {"error": "too large"}, close=True)
                     return
                 body = await asyncio.wait_for(reader.readexactly(length), 30) if length else b""
                 keep = version == "HTTP/1.1" and headers.get("connection", "").lower() != "close"
-                status, payload, extra = await self._route(method, target.split("?")[0], headers, body)
+                status, payload, extra = await self._route(method, body)
                 await self._send(writer, status, payload, extra=extra, close=not keep)
                 if not keep:
                     return
@@ -236,7 +341,8 @@ class McpServer:
         finally:
             writer.close()
 
-    async def _route(self, method: str, path: str, headers: Dict[str, str], body: bytes):
+    def _refuse(self, path: str, headers: Dict[str, str]) -> Optional[Tuple[int, Any, Dict[str, str]]]:
+        """The answer to a request that is not Hermes's, or None for one that is."""
         if path != PATH:
             return 404, {"error": "not found"}, {}
         if headers.get("origin"):
@@ -244,6 +350,22 @@ class McpServer:
         given = headers.get("authorization", "")
         if not (given.startswith("Bearer ") and hmac.compare_digest(given[7:].strip(), self.token)):
             return 401, {"error": "unauthorised"}, {"WWW-Authenticate": "Bearer"}
+        return None
+
+    def _too_many(self) -> bool:
+        """Whether Hermes is calling faster than anything useful needs (a loop gone wrong)."""
+        now = asyncio.get_running_loop().time()
+        self._credit = min(float(CALLS_AT_ONCE), self._credit + (now - self._credit_at) * CALLS_A_MINUTE / 60)
+        self._credit_at = now
+        if self._credit < 1:
+            return True
+        self._credit -= 1
+        return False
+
+    def _tools(self) -> List[Dict[str, Any]]:
+        return [t for t in TOOLS if t["name"] not in GROUPS or self.allowed(GROUPS[t["name"]])]
+
+    async def _route(self, method: str, body: bytes):
         if method == "GET":
             return 405, {"error": "no event stream here"}, {"Allow": "POST"}
         if method == "DELETE":
@@ -294,7 +416,7 @@ class McpServer:
         if method == "ping":
             return _result(mid, {})
         if method == "tools/list":
-            return _result(mid, {"tools": TOOLS})
+            return _result(mid, {"tools": self._tools()})
         if method == "tools/call":
             name = str(params.get("name") or "")
             args = params.get("arguments") or {}
@@ -303,9 +425,17 @@ class McpServer:
             if not isinstance(args, dict):
                 return _error(mid, -32602, "arguments must be an object")
             try:
-                value, failed = await self.handler(name, args)
+                if name in GROUPS and not self.allowed(GROUPS[name]):
+                    value, failed = (f"The desk's owner has not allowed this ({GROUPS[name]} in hermes_may, in "
+                                     "settings.toml). Nothing was changed."), True
+                elif self._too_many():
+                    value, failed = "Too many calls at once. Wait a minute. Nothing was changed.", True
+                else:
+                    value, failed = await self.handler(name, args)
             except Exception as exc:  # the tool's own error, for Hermes to read and correct
                 value, failed = str(exc) or type(exc).__name__, True
+            if failed:  # so that "why does Hermes say it cannot?" has an answer
+                log.info("Hermes's %s was refused: %s", name, " ".join(str(value).split())[:240])
             self.calls += 1
             self.last_call = asyncio.get_running_loop().time()
             if isinstance(value, Picture) and not failed:

@@ -166,9 +166,11 @@ _CHOICES = {
     "button_hold": ("talk", "ok", "next", "back", "menu", "none"),
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
+    "display_turn": ("", "0", "90", "180", "270"),
+    "hermes_from": ("tailscale", "anywhere"),
 }
 _BOOLS = ("now_playing", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
-          "off_during_quiet")
+          "off_during_quiet", "restyle_covers")
 _UNIT = {"speech_volume": (0.0, 1.0), "speech_speed": (0.7, 1.6), "brightness": (0.05, 1.0),
          "wake_sensitivity": (0.05, 0.95)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
@@ -188,7 +190,7 @@ _TOUCH_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_ /.:()-]{0,79})$")
 ACCENTS = ("amber", "green", "blue", "white")  # the highlight colours that have a name
 ACCENT_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 # A look's name: a file in themes/ (without .toml), or one of the desk's own (theme.PRESETS).
-LOOK_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+LOOK_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
 # A typeface by its family name: never quotes, brackets or semicolons.
 FONT_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9 ._-]{0,63})$")
 FONT_DIR_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$")  # a folder in fonts/
@@ -214,12 +216,21 @@ FILE_DEFAULTS: Dict[str, Any] = {
     "display_keymap": "",
     # The screen switches this off when it sleeps (bl_power): "" for the panel's own.
     "display_backlight": "",
+    "display_turn": "",
     # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
     "colours": "lantern",
     # Hermes may ask for a picture of the screen (its look_at_screen tool). Off unless the person
     # turns it on here: no screen, and nothing Hermes can reach, can change it.
     "hermes_screenshots": False,
+    # Which of the desk's tools Hermes may use, by group (mcp.GROUPS). Programs, which are scripts
+    # Hermes writes, are left out until the owner adds them.
+    "hermes_may": ["widgets", "look", "scenes", "settings", "chats", "voice", "screen"],
+    # Where Hermes may reach those tools from: over Tailscale only, or any network the desk is on.
+    "hermes_from": "tailscale",
+    # Spotify asks for its covers to be shown whole and unaltered, so scenes leave them so.
+    "restyle_covers": False,
 }
+HERMES_GROUPS = ("widgets", "look", "scenes", "programs", "settings", "chats", "voice", "screen")
 ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
 
 # Settings of the screens Lantern had before the one in screen/. A settings.toml that still sets one
@@ -240,6 +251,9 @@ OWNER_ONLY: Dict[str, str] = {
     "now_playing": "Whether anyone in the room can see what is playing is the owner's to decide.",
     "hermes_tools": "Which tools Hermes has is the owner's to decide.",
     "hermes_screenshots": "Whether Hermes may see the screen is the owner's to decide, in settings.toml only.",
+    "hermes_may": "Which tools Hermes has is the owner's to decide, in settings.toml only.",
+    "hermes_from": "Who can reach the desk's tools is the owner's to decide, in settings.toml only.",
+    "restyle_covers": "Whether Spotify's covers may be altered is the owner's to decide, in settings.toml only.",
     "button": "It decides how approvals are answered, which is the owner's alone.",
     "stt_model": "Where voice messages are sent is the owner's to decide.",
     "stt_providers": "Where voice messages are sent is the owner's to decide.",
@@ -248,7 +262,7 @@ OWNER_ONLY: Dict[str, str] = {
     "wake_sensitivity": "When the microphone is open is the owner's to decide, in settings.toml only.",
     "mic": _HARDWARE, "speaker": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE,
     "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
-    "display_backlight": _HARDWARE,
+    "display_backlight": _HARDWARE, "display_turn": _HARDWARE,
 }
 
 
@@ -301,8 +315,10 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                "chat itself, shared with the phone and computer, is not changed"),
     "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen "
                                    "shows at once (about 55 on the 2.8 inch panel)"),
-    "now_playing": ("sleep", "Show what is playing on Spotify on the lock screen, where anyone in "
-                             "the room can see it. Needs lantern spotify once"),
+    "now_playing": ("sleep", "Show what is playing on Jellyfin or Spotify on the lock screen, where anyone in "
+                             "the room can see it. Needs lantern jellyfin or lantern spotify once"),
+    "restyle_covers": ("sleep", "Let scenes turn Spotify's covers into pixel art or change their colours. Spotify "
+                                "asks for them to be shown unaltered; Jellyfin's are your own and always may be"),
     "dim_after_s": ("sleep", "Seconds with nothing new before the screen rests on its lock screen (the "
                              "clock and widgets), if lock_after_s is not sooner. 0: never"),
     "off_after_s": ("sleep", "Seconds with nothing new before the screen switches off. 0: never"),
@@ -343,6 +359,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                      "the stylus in the screen's menu. [] or not set: not calibrated"),
     "display_fb": ("display", "Which framebuffer is the panel: a driver's name such as fb_ili9341, or a "
                               "device such as /dev/fb1. Empty: found by itself"),
+    "display_turn": ("display", "How far the picture is turned, clockwise in degrees, for a panel mounted another way "
+                                "round. Empty: a tall HDMI or DSI panel is turned to landscape"),
     "display_touch": ("display", "The touch panel: a device such as /dev/input/event0, its name, or off. "
                                  "Empty: found by itself"),
     "display_keys": ("display", "off: read no keyboards, mice or buttons. Empty: every one plugged in"),
@@ -355,6 +373,12 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "hermes_screenshots": ("hermes", "Let Hermes see a picture of the screen when it asks (look_at_screen). "
                                      "Never of the lock screen, while the desk is set up, resting or off, or while "
                                      "you type; the screen says so each time. Only this file can turn it on"),
+    "hermes_may": ("hermes", "Which of the desk's tools Hermes may use: widgets, look (colours and fonts), scenes "
+                             "(the lock screen's art and wallpapers), programs (small scripts Hermes writes for a "
+                             "scene, run where they can only draw), settings, chats, voice and screen"),
+    "hermes_from": ("hermes", "Where Hermes may reach those tools from. tailscale: only over your tailnet. "
+                              "anywhere: any network the desk is on, for a Hermes on the home network. Read as "
+                              "the service starts: sudo systemctl restart lantern"),
 }
 
 
@@ -436,6 +460,8 @@ def allowed(key: str) -> str:
         "stt_model": 'an OpenRouter model, such as "openai/whisper-large-v3-turbo"',
         "stt_providers": 'a list of OpenRouter providers, such as ["groq", "deepinfra"], or []',
         "stt_language": 'a language code such as "en", or ""',
+        "hermes_may": 'a list from "widgets", "look", "scenes", "programs", "settings", "chats", "voice" and '
+                      '"screen", or []',
         "wake_word": 'a phrase\'s model, such as "hey_hermes", or ""',
         "display_fb": 'a framebuffer\'s driver name or device, or ""',
         "display_touch": 'a device, a device\'s name, "off", or ""',
@@ -500,6 +526,10 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
                 and all(isinstance(v, str) and _PROVIDER_RE.match(v) for v in value)):
             raise bad
         return list(value)
+    if key == "hermes_may":
+        if not isinstance(value, list) or not all(v in HERMES_GROUPS for v in value):
+            raise bad
+        return [g for g in HERMES_GROUPS if g in value]
     if not isinstance(value, str):
         raise bad
     if key == "button":
@@ -545,7 +575,7 @@ def parse_setting(key: str, text: str) -> Any:
                 value = float(text)
                 if value.is_integer():
                     value = int(value)
-        elif key == "stt_providers":
+        elif key in ("stt_providers", "hermes_may"):
             value = [p.strip() for p in text.split(",") if p.strip()]
         elif key == "touch_calibration":
             with contextlib.suppress(ValueError):
@@ -586,8 +616,10 @@ LABELS: Dict[str, str] = {
     "button_press": "Button: a press", "button_double": "Button: two presses", "button_hold": "Button: a hold",
     "touch_calibration": "Touch calibration", "display_fb": "Panel",
     "display_touch": "Touch panel", "display_keys": "Keyboards",
-    "display_keymap": "Keyboard layout", "display_backlight": "Backlight",
+    "display_keymap": "Keyboard layout", "display_backlight": "Backlight", "display_turn": "Turned",
     "hermes_tools": "Hermes's desk tools", "hermes_screenshots": "Hermes may see the screen",
+    "hermes_may": "What Hermes may use", "hermes_from": "Where Hermes reaches the desk from",
+    "restyle_covers": "Restyle Spotify covers",
 }
 _STEP_SECONDS = (0, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200)
 _STEP_NEW_CHAT = (0, 1800, 3600, 7200, 14400, 28800, 43200, 86400, WEEK_S)
@@ -598,6 +630,7 @@ _CHOICE_LABELS: Dict[str, Dict[Any, str]] = {
        for key in ("button_press", "button_double", "button_hold")},
     "touch_keyboard": {"auto": "When no keyboard is plugged in", "always": "Always"},
     "display_keys": {"": "Every one plugged in", "off": "None"},
+    "display_turn": {"": "By itself", "0": "Not turned", "90": "90 degrees", "180": "180 degrees", "270": "270 degrees"},
     "display_keymap": {"": "The Pi's own", "gb": "British (gb)", "us": "American (us)"},
 }
 _EMPTY: Dict[str, str] = {

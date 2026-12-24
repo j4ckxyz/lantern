@@ -11,7 +11,7 @@ import "../fonts/Inter-Italic.ttf";
 import "../fonts/JetBrainsMonoNL-Regular.ttf";
 
 import { Palette, Metrics, Motion } from "theme.slint";
-import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, PartData, PartItem, PartCell, PartRow, MusicData, ToolData, ChatRow, MenuRow, MenuOption, PadKey } from "types.slint";
+import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, PartData, PartItem, PartCell, PartRow, MusicData, SceneData, ToolData, ChatRow, MenuRow, MenuOption, PadKey } from "types.slint";
 import { Avatar, Ring, Thinking, More, StopIcon } from "parts.slint";
 import { ChatView, Composer, VoiceBar, ChatsSheet } from "chat.slint";
 import { PromptCard } from "prompt.slint";
@@ -368,11 +368,15 @@ export component AppWindow inherits Window {
     in property <length> light-width;
     in property <length> light-height;
     in property <image> lock-light;
+    // The picture behind the chat, already mixed into the page's colour (scene.rs, backdrop)
+    in property <image> backdrop;
+    in property <bool> has-backdrop;
     in property <[MessageData]> messages;
     in property <PromptData> prompt;
     in property <bool> locked;
     in property <[WidgetRow]> widgets;
     in property <MusicData> music;
+    in property <SceneData> scene;
     in property <string> link-text;
     in property <bool> link-warn;
     in property <string> link-action;
@@ -511,6 +515,18 @@ export component AppWindow inherits Window {
         width: root.light-width;
         height: root.light-height;
         source: root.light;
+        image-fit: fill;
+        visible: !root.has-backdrop;
+    }
+
+    // In the light's place: the picture desk.toml puts behind the chat. Everything with a colour of
+    // its own (bubbles, cards, prompts, sheets) stays over it.
+    if root.has-backdrop: Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source: root.backdrop;
         image-fit: fill;
     }
 
@@ -770,6 +786,7 @@ export component AppWindow inherits Window {
                 name: root.name;
                 phrase: root.wake-phrase;
                 light: root.lock-light;
+                scene: root.scene;
             }
             TouchArea {
                 enabled: root.locked;

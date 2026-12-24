@@ -165,7 +165,9 @@ def test_hermess_widget_and_colour_tools_never_change_a_setting(tmp_path, monkey
     monkeypatch.setenv("LANTERN_CONFIG", str(tmp_path))
     assert {t["name"] for t in mcp.TOOLS} == {"desk_status", "set_widgets", "put_widget", "update_widget_data",
                                               "remove_widget", "set_theme", "reset_theme", "show_notice",
-                                              "look_at_screen", "lock_screen", "change_settings", "restore_defaults",
+                                              "look_at_screen", "set_scene", "preview_scene",
+                                              "show_scene", "set_background", "add_picture", "desk_guide",
+                                              "list_files", "read_file", "write_file", "delete_file", "list_changes", "undo_change", "lock_screen", "change_settings", "restore_defaults",
                                               "new_chat", "list_chats", "open_chat", "list_fonts", "install_font",
                                               "list_voices", "change_voice"}
     desk = DeskHost(tmp_path, lambda event: None, port=0)
@@ -180,7 +182,7 @@ def test_hermess_widget_and_colour_tools_never_change_a_setting(tmp_path, monkey
     assert "lock_after_s" not in kept and "script" not in kept
     status = desk._call("desk_status", {})
     assert set(status) == {"device", "screen", "someone_there", "last_used_seconds_ago", "widgets", "on_screen", "theme",
-                           "limits"}
+                           "scene", "you_may_use", "limits"}
     after = config.settings_path().read_text() if config.settings_path().exists() else None
     assert before == after and not (tmp_path / "credentials.json").exists()
 
@@ -193,4 +195,5 @@ def test_the_installer_leaves_your_files_alone():
               and re.search(r">\s*/etc/lantern|(install|cp|mv|rm|tee|chmod|chown|sed -\S*i)\b[^#]*(/etc/lantern|settings\.toml)",
                             line)]
     assert sorted(writes) == sorted(["install -d -m 0755 -o lantern -g lantern /etc/lantern",
-                                     "install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts"])
+                                     "install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts",
+                                     "install -d -m 0755 -o lantern -g lantern /etc/lantern/scenes /etc/lantern/pictures"])

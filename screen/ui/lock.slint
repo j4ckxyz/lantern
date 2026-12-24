@@ -3,7 +3,7 @@
 // bind.rs arranges the widgets in rows: two to a row on a roomy screen (a wide one alone), one to
 // a row on the small panel's landscape, and only as many rows as fit.
 import { Palette, Metrics } from "theme.slint";
-import { MusicData, WidgetData, WidgetRow } from "types.slint";
+import { MusicData, SceneData, WidgetData, WidgetRow } from "types.slint";
 import { Avatar } from "parts.slint";
 import { WidgetParts } from "widget-parts.slint";
 
@@ -160,7 +160,8 @@ component MusicWords inherits VerticalLayout {
     }
 }
 
-// What is playing on Spotify when there is no artwork to show: the words and Spotify's mark.
+// What is playing when there is no artwork to show: the words, and Spotify's mark when it is
+// Spotify that says so.
 component MusicCard inherits Rectangle {
     in property <MusicData> m;
     property <bool> mini: Metrics.layout == "mini";
@@ -175,7 +176,7 @@ component MusicCard inherits Rectangle {
             m: root.m;
             horizontal-stretch: 1;
         }
-        VerticalLayout {
+        if root.m.spotify: VerticalLayout {
             alignment: start;
             SpotifyMark { }
         }
@@ -321,7 +322,7 @@ component CoverView inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: start;
-                SpotifyMark { }
+                if root.m.spotify: SpotifyMark { }
             }
         }
         VerticalLayout {
@@ -344,7 +345,7 @@ component CoverView inherits Rectangle {
             }
             VerticalLayout {
                 alignment: end;
-                SpotifyMark { }
+                if root.m.spotify: SpotifyMark { }
             }
         }
         HorizontalLayout {
@@ -352,6 +353,61 @@ component CoverView inherits Rectangle {
             Artwork {
                 m: root.m;
             }
+        }
+    }
+}
+
+// A scene, scaled to fill the screen with hard edges, and the clock and widgets over it.
+component SceneView inherits Rectangle {
+    in property <SceneData> s;
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    in property <[WidgetRow]> widgets;
+    in property <MusicData> music;
+    clip: true;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.s.picture;
+        image-fit: cover;
+        image-rendering: pixelated;
+    }
+    if root.s.clock: Rectangle {
+        x: root.s.clock-x;
+        y: root.s.clock-y;
+        width: root.s.clock-width;
+        height: root.s.clock-height;
+        property <TextHorizontalAlignment> side: root.s.clock-align < 0.3 ? left : root.s.clock-align > 0.7 ? right : center;
+        Text {
+            y: 0;
+            width: 100%;
+            text: root.time;
+            color: root.s.clock-colour;
+            font-size: root.s.clock-size;
+            font-weight: 600;
+            letter-spacing: -0.045 * self.font-size;
+            horizontal-alignment: parent.side;
+        }
+        Text {
+            y: parent.height - self.height;
+            width: 100%;
+            text: root.day + " " + root.date;
+            color: root.s.clock-colour;
+            font-size: Metrics.layout == "mini" ? 13px : Metrics.fs-body;
+            font-weight: 500;
+            horizontal-alignment: parent.side;
+        }
+    }
+    if root.s.widgets: VerticalLayout {
+        x: root.s.widgets-x;
+        y: root.s.widgets-y;
+        width: root.s.widgets-width;
+        height: root.s.widgets-height;
+        alignment: center;
+        Widgets {
+            rows: root.widgets;
+            music: root.music;
         }
     }
 }
@@ -369,6 +425,7 @@ export component LockView inherits Rectangle {
     // The wake word as it is said, or "" while it is off.
     in property <string> phrase;
     in property <image> light;
+    in property <SceneData> scene;
     property <bool> mini: Metrics.layout == "mini";
     property <bool> tall: Metrics.portrait;
 
@@ -381,7 +438,17 @@ export component LockView inherits Rectangle {
         source: root.light;
         image-fit: fill;
     }
-    if root.music.has-art: CoverView {
+    if root.scene.shown: SceneView {
+        width: 100%;
+        height: 100%;
+        s: root.scene;
+        time: root.time;
+        day: root.day;
+        date: root.date;
+        widgets: root.widgets;
+        music: root.music;
+    }
+    if !root.scene.shown && root.music.has-art: CoverView {
         width: 100%;
         height: 100%;
         m: root.music;
@@ -389,7 +456,7 @@ export component LockView inherits Rectangle {
         day: root.day;
         date: root.date;
     }
-    if !root.music.has-art && !root.tall: HorizontalLayout {
+    if !root.scene.shown && !root.music.has-art && !root.tall: HorizontalLayout {
         padding-left: root.mini ? 16px : 28px;
         padding-right: root.mini ? 8px : 18px;
         padding-top: root.mini ? 8px : 18px;
@@ -415,7 +482,7 @@ export component LockView inherits Rectangle {
             }
         }
     }
-    if !root.music.has-art && root.tall: VerticalLayout {
+    if !root.scene.shown && !root.music.has-art && root.tall: VerticalLayout {
         padding-left: root.mini ? 10px : 18px;
         padding-right: root.mini ? 10px : 18px;
         padding-top: root.mini ? 18px : 28px;

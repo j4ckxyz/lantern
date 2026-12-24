@@ -6,7 +6,7 @@ protocol it serves. ``lantern.connect()`` is a small client for scripts on the s
 
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .client import Lantern, connect  # noqa: E402
 from .errors import LanternError, NeedsSignIn  # noqa: E402

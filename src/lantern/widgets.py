@@ -351,6 +351,11 @@ class Widgets:
             self.styles = dict(styles)
             self._tell()
 
+    def put_back(self, items: List[Dict[str, Any]]) -> None:
+        """The widgets as they were before a change (changes.py)."""
+        self.items = [dict(w) for w in items if _kept(w)]
+        self._changed()
+
     def drop_styles(self) -> None:
         """Take away the colours Hermes gave its widgets (Reset colours, or a look chosen)."""
         if any("style" in w for w in self.items):

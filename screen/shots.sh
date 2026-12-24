@@ -43,11 +43,33 @@ wait_for() {
 	return 1
 }
 
+# A bright picture for behind the chat: sky, sun, sand and a hard black and white edge.
+mkdir "$home/pictures"
+"$py" - "$home/pictures/tour.png" <<'PY'
+import struct, sys, zlib
+w, h, rows = 640, 480, b""
+for y in range(h):
+    row = bytearray(b"\0")
+    for x in range(w):
+        if (x - 470) ** 2 + (y - 120) ** 2 < 4900:
+            row += b"\xff\xf6\xd0"
+        elif y > 330:
+            row += b"\xff\xff\xff" if (x // 40 + y // 40) % 2 else b"\x10\x10\x10"
+        else:
+            row += bytes((90 + y // 3, 170 + y // 6, 255))
+    rows += bytes(row)
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                              + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+PY
+
 "$py" -m lantern fakehermes --port "$hermes_port" >"$home/fake.log" 2>&1 &
 pids+=($!)
 wait_for "http://127.0.0.1:$hermes_port/"
 LANTERN_HOME=$home LANTERN_PASSWORD=pw "$py" -m lantern setup "http://127.0.0.1:$hermes_port" --username ada >"$home/setup.log" 2>&1
-LANTERN_HOME=$home "$py" -m lantern run --dev --port "$port" >"$home/service.log" 2>&1 &
+# Hermes is on this machine, with or without Tailscale.
+LANTERN_MCP_HOST=127.0.0.1 LANTERN_HOME=$home "$py" -m lantern run --dev --port "$port" >"$home/service.log" 2>&1 &
 pids+=($!)
 wait_for "http://127.0.0.1:$port/?t=dev"
 

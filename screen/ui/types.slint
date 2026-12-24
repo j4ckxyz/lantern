@@ -148,6 +148,29 @@ export struct MusicData {
     has-art: bool,
     art-loaded: bool,
     art-size: length,
+    // It plays on Spotify, whose mark goes with it
+    spotify: bool,
+}
+
+// A scene Hermes made for the lock screen (scene.rs draws it), and where the clock and the widgets
+// go over it. bind.rs works out the places, so a preview can mark the same ones.
+export struct SceneData {
+    shown: bool,
+    picture: image,
+    clock: bool,
+    clock-x: length,
+    clock-y: length,
+    clock-width: length,
+    clock-height: length,
+    clock-size: length,
+    clock-colour: color,
+    // 0 left, 0.5 centre, 1 right
+    clock-align: float,
+    widgets: bool,
+    widgets-x: length,
+    widgets-y: length,
+    widgets-width: length,
+    widgets-height: length,
 }
 
 // One row of the lock screen: one widget, or two side by side.

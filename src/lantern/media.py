@@ -186,7 +186,7 @@ class Registry:
     def get(self, media_id: str) -> Optional[Dict[str, Any]]:
         return self._items.get(media_id)
 
-    async def fetch(self, http, media_id: str) -> Tuple[bytes, str]:
+    async def fetch(self, http, media_id: str, max_bytes: int = 100_000_000) -> Tuple[bytes, str]:
         """The bytes and type of one item, from the cache or from Hermes."""
         if media_id in self._clips:
             return self._clips[media_id]
@@ -202,7 +202,7 @@ class Registry:
         if item["profile"] and item["profile"] != "default":
             query["profile"] = item["profile"]
         response = await http.raw("GET", "/api/files/download?" + urlencode(query), timeout=60,
-                                  max_bytes=100_000_000, headers={"Accept": "*/*"})
+                                  max_bytes=max_bytes, headers={"Accept": "*/*"})
         if response.status == 404:
             raise LanternError(f"Hermes no longer has {item['name']}.")
         if response.status >= 400:

@@ -22,6 +22,8 @@ mod model;
 mod pad;
 mod parts;
 mod platform;
+mod program;
+mod scene;
 mod shots;
 mod sleep;
 mod speech;
@@ -47,8 +49,10 @@ Options:
   --url URL           the service's start URL (default: the file below)
   --url-file PATH     where the start URL is (default /run/lantern/start-url, or $LANTERN_URL_FILE)
   --fb DEV|NAME|auto  the framebuffer: a device, a driver's name (fb_ili9341), or auto: settings.toml's
-                      display_fb, else the first fbtft panel, else /dev/fb0
-  --scale S           logical pixel size in physical pixels (headless and framebuffer; default 1)
+                      display_fb, else the first fbtft panel, else /dev/fb0 (HDMI, DSI)
+  --scale S           logical pixel size in physical pixels (default: 1 headless, and on a panel what suits it)
+  --turn DEG          show the picture turned clockwise by 0, 90, 180 or 270 (default: settings.toml's
+                      display_turn, else a tall HDMI or DSI panel is turned to landscape)
   --depth 16|32       colour depth (headless; a framebuffer says its own)
   --fps N             frames a second at most (default 30 on 16-bit, 60 otherwise)
   --backlight NAME    a backlight in /sys/class/backlight, a path to one, or none (default:
@@ -72,7 +76,8 @@ struct Args {
     window: Option<(u32, u32)>,
     headless: Option<(u32, u32)>,
     fb: Option<String>,
-    scale: f32,
+    scale: Option<f32>,
+    turn: Option<String>,
     depth: u32,
     fps: Option<u32>,
     backlight: Option<String>,
@@ -102,7 +107,8 @@ fn args() -> Result<Args, String> {
         window: None,
         headless: None,
         fb: None,
-        scale: 1.0,
+        scale: None,
+        turn: None,
         depth: 32,
         fps: None,
         backlight: None,
@@ -128,7 +134,12 @@ fn args() -> Result<Args, String> {
             "--window" => a.window = Some(size(&value()?)?),
             "--headless" => a.headless = Some(size(&value()?)?),
             "--fb" => a.fb = Some(value()?),
-            "--scale" => a.scale = value()?.parse().map_err(|_| "--scale: a number")?,
+            "--scale" => {
+                let s: f32 = value()?.parse().map_err(|_| "--scale: a number")?;
+                a.scale = Some(s).filter(|s| (0.5..=8.0).contains(s));
+                a.scale.ok_or("--scale: from 0.5 to 8")?;
+            }
+            "--turn" => a.turn = Some(value()?),
             "--depth" => a.depth = value()?.parse().map_err(|_| "--depth: 16 or 32")?,
             "--fps" => a.fps = Some(value()?.parse().map_err(|_| "--fps: a number")?),
             "--backlight" => a.backlight = Some(value()?),
@@ -182,6 +193,10 @@ fn dispatch(event: slint::platform::WindowEvent) {
 }
 
 fn main() {
+    // A scene's program, started by the screen (program.rs): nothing else may run before it.
+    if std::env::args().nth(1).as_deref() == Some("--program") {
+        program::main();
+    }
     let a = match args() {
         Ok(a) => a,
         Err(e) => {
@@ -247,34 +262,41 @@ fn run(a: Args) -> Result<(), String> {
     let settings = config::load(&config::path());
 
     // The platform: our own for a framebuffer or screenshots, Slint's window otherwise.
-    let mut display = Display { width: 640.0, height: 360.0, scale: 1.0, depth16: false, fps: 60 };
+    let mut display = Display { width: 640.0, height: 360.0, scale: 1.0, depth16: false, fps: 60, turn: 0 };
     let mut light_backlight = None;
     if let Some(wanted) = &a.fb {
         let wanted = if wanted == "auto" { config::string(&settings, "display_fb") } else { wanted.clone() };
         let path = platform::find_fb(&wanted, Path::new("/sys/class/graphics"))
             .ok_or_else(|| format!("no framebuffer {wanted:?} (is the panel's dtoverlay line in config.txt?)"))?;
-        let fb = platform::Fbdev::open(&path)?;
+        let mut fb = platform::Fbdev::open(&path)?;
         let driver = std::fs::read_to_string(format!("/sys/class/graphics/{}/name", path.trim_start_matches("/dev/")))
             .unwrap_or_default()
             .trim()
             .to_string();
         let depth16 = fb.depth16();
-        let fps = a.fps.unwrap_or(if depth16 { 30 } else { 60 });
+        let fps = a.fps.unwrap_or(if fb.spi { 30 } else { 60 });
+        fb.turn = match a.turn.clone().unwrap_or_else(|| config::string(&settings, "display_turn")).as_str() {
+            "0" => 0,
+            "90" => 90,
+            "180" => 180,
+            "270" => 270,
+            // The desk stands landscape, and the Touch Display 2 is a tall panel. fbtft's drivers have
+            // turned an SPI panel already.
+            "" if !fb.spi && fb.height > fb.width => 90,
+            "" => 0,
+            other => return Err(format!("--turn {other}: 0, 90, 180 or 270")),
+        };
+        let (w, h) = if fb.turn % 180 == 0 { (fb.width, fb.height) } else { (fb.height, fb.width) };
+        let scale = a.scale.unwrap_or_else(|| platform::scale_for(w, h));
         link::log::info(&format!(
-            "drawing on {path} ({driver}, {}x{}, {} bits)",
+            "drawing on {path} ({driver}, {}x{}, {} bits, turned {}, at scale {scale})",
             fb.width,
             fb.height,
-            if depth16 { 16 } else { 32 }
+            if depth16 { 16 } else { 32 },
+            fb.turn
         ));
-        display = Display {
-            width: fb.width as f32 / a.scale,
-            height: fb.height as f32 / a.scale,
-            scale: a.scale,
-            depth16,
-            fps,
-        };
-        let (w, h) = (fb.width, fb.height);
-        let p = platform::DeskPlatform::new(w, h, a.scale, depth16, fps, platform::Sink::Fbdev(fb));
+        display = Display { width: w as f32 / scale, height: h as f32 / scale, scale, depth16, fps, turn: fb.turn };
+        let p = platform::DeskPlatform::new(w, h, scale, depth16, fps, platform::Sink::Fbdev(fb));
         slint::platform::set_platform(Box::new(p)).map_err(|e| e.to_string())?;
         let named = a.backlight.clone().unwrap_or_else(|| config::string(&settings, "display_backlight"));
         if named != "none" && named != "off" {
@@ -293,8 +315,9 @@ fn run(a: Args) -> Result<(), String> {
     } else if let Some((w, h)) = a.headless {
         let depth16 = a.depth == 16;
         let fps = a.fps.unwrap_or(if depth16 { 30 } else { 60 });
-        display = Display { width: w as f32 / a.scale, height: h as f32 / a.scale, scale: a.scale, depth16, fps };
-        let p = platform::DeskPlatform::new(w, h, a.scale, depth16, fps, platform::Sink::Memory);
+        let scale = a.scale.unwrap_or(1.0);
+        display = Display { width: w as f32 / scale, height: h as f32 / scale, scale, depth16, fps, turn: 0 };
+        let p = platform::DeskPlatform::new(w, h, scale, depth16, fps, platform::Sink::Memory);
         slint::platform::set_platform(Box::new(p)).map_err(|e| e.to_string())?;
     } else if cfg!(not(feature = "window")) {
         return Err("built without a desktop window: use --fb or --headless".into());
@@ -311,8 +334,8 @@ fn run(a: Args) -> Result<(), String> {
     if a.fb.is_none() && a.headless.is_none() {
         let (w, h) = a.window.unwrap_or((640, 360));
         ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
-        display =
-            Display { width: w as f32, height: h as f32, scale: ui.window().scale_factor(), depth16: false, fps: 60 };
+        let scale = ui.window().scale_factor();
+        display = Display { width: w as f32, height: h as f32, scale, depth16: false, fps: 60, turn: 0 };
     } else {
         // No window system to say so: this window is the active one, so the message box takes keys.
         ui.window().dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));

@@ -7,6 +7,24 @@ the Touch Display 2) and a text display in Python ("the small display"). What wa
 taken out below. Where a section from before that day still names one, or gives a count of Vitest or
 Playwright tests, it is a record of that day, not of anything in the repository now.
 
+## Version 0.4: scenes, the desk's files and bigger displays (24 December 2026)
+
+**On a Linux laptop only.** Nothing in this section has run on the Pi, on its panel, with a real Hermes, a real
+Jellyfin, an HDMI display or the Touch Display 2.
+
+| Check | Result |
+|---|---|
+| The Python suite (321 tests, one skipped) and the Rust tests (137) | Pass. On a busy machine a few Python tests can time out as the service starts |
+| Hermes's tools, the real service and the real screen program (no panel) together: a picture added, previewed, put behind the chat and seen in a picture of the screen, a scene and a program previewed, a scene shown, bad files refused, all of it undone | Works |
+| The screenshot tour, against the real service and the stand-in Hermes, at 320x240, 240x320, 1280x720 and 720x1280 | Works. Looked at: a scene with a program, the clock and widgets, and a bright picture behind a long reply |
+| A picture on the stand-in Hermes's machine, put behind the chat through the desk's tools, and undone | Works |
+| Files written by Hermes and by hand, a mistake in each, a rule taking over, undo over the owner's own edit | Work, in tests against the real service |
+| Names outside the desk's files (`settings.toml`, `../`, links) | Refused |
+| A program that tries to open a file, connect, or start another program | Ended by the kernel (x86_64; the list of allowed calls for the Pi's 64-bit ARM has not run) |
+| ShellCheck on the installers | Clean. The new `--hdmi` and `--touch-display` options have not been run |
+
+Not measured: frame times, CPU and memory of a moving scene on the Pi.
+
 ## Retiring the older screens, on a simulated desk (24 December 2026)
 
 **Not a Pi, and not Raspberry Pi OS.** An Ubuntu 24.04 container on x86_64 with a real systemd (255),

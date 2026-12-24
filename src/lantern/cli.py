@@ -335,8 +335,75 @@ def cmd_spotify(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_jellyfin(args: argparse.Namespace) -> int:
+    """Follow what plays on the owner's Jellyfin, for the lock screen."""
+    from . import jellyfin
+
+    home = config.home()
+    saved = jellyfin.load(home)
+    if args.status:
+        if not saved:
+            say("Not following a Jellyfin. To follow one: lantern jellyfin http://jellyfin.local:8096")
+            return 1
+        say(f"Following {saved.get('user') or 'everyone'} on {saved['url']}.")
+        track = jellyfin.Client(saved["url"], saved["key"], str(saved.get("user") or "")).playing()
+        say("Something is playing now." if track else "Nothing is playing now.")
+        return 0
+    if args.clear:
+        jellyfin.forget(home)
+        say("The desk has forgotten Jellyfin. To end the key too: Jellyfin's Dashboard, API Keys.")
+        _music_check()
+        return 0
+    url = jellyfin.clean_url(args.url or input("Jellyfin's address, like http://jellyfin.local:8096: "))
+    if args.key_stdin:
+        key = sys.stdin.readline()
+    else:
+        key = getpass.getpass("API key, from Jellyfin's Dashboard, API Keys (it does not show): ")
+    key = jellyfin.clean_key(key)
+    users = jellyfin.Client(url, key).users()
+    user = args.user or ""
+    if not user and len(users) == 1:
+        user = users[0]
+    if not user and not args.key_stdin and users:
+        user = input(f"Whose music should the desk follow? ({', '.join(users)}; empty for everyone) ").strip()
+    if user and user.lower() not in (u.lower() for u in users):
+        return fail(f"there is no {user} on that Jellyfin. It has: {', '.join(users)}")
+    home.mkdir(parents=True, exist_ok=True)
+    jellyfin.save(home, url, key, user)
+    say(f"Saved, readable only by this account ({jellyfin.store_path(home)}). Following {user or 'everyone'}.")
+    if url.startswith("http://"):
+        say("The address is plain http, so anyone on that network could read the key as it passes. Over Tailscale "
+            "that is fine; on a shared network, prefer https.")
+    _music_check()
+    return 0
+
+
+def cmd_changes(args: argparse.Namespace) -> int:
+    """What Hermes changed on the desk."""
+    with connect() as h:
+        rows = h.request("changes.list").get("changes") or []
+    if args.json:
+        say(json.dumps(rows, indent=1))
+        return 0
+    if not rows:
+        say("Hermes has changed nothing the desk remembers.")
+    for row in rows:
+        say(f"{row['id']:>4}  {time.strftime('%d %b %H:%M', time.localtime(row['at']))}  {row['what']}")
+    return 0
+
+
+def cmd_undo(args: argparse.Namespace) -> int:
+    """Put back something Hermes changed."""
+    with connect() as h:
+        done = h.request("changes.undo", id=args.id)
+    say(f"Undone: {done['undone']['what']}.")
+    if done.get("undone_with_it"):
+        say(f"Later changes to the same things went with it: {', '.join(map(str, done['undone_with_it']))}.")
+    return 0
+
+
 def _music_check() -> None:
-    """Tell the service the Spotify sign-in changed."""
+    """Tell the service the Spotify or Jellyfin sign-in changed."""
     if _service_running():
         with contextlib.suppress(LanternError), connect() as h:
             h.request("music.check")
@@ -402,21 +469,26 @@ def _looks(chosen: str, name: str, show: bool, as_json: bool) -> int:
 # What `lantern config export` packs and `import` takes: your files, never a secret (those live in
 # the desk's own folder, /var/lib/lantern, and are never part of this).
 _PACK_MAX_FILE = 8 * 1024 * 1024
-_PACK_MAX_TOTAL = 32 * 1024 * 1024
+_PACK_MAX_TOTAL = 64 * 1024 * 1024
 _PACK_MAX_FILES = 200
 # (.psf: bitmap fonts in a pack from an earlier version, kept though no screen draws with them now.)
 _FONT_SUFFIXES = (".ttf", ".otf", ".ttc", ".psf", ".psf.gz")
 
 
 def _pack_name_ok(name: str) -> bool:
-    """A path inside the pack that import may write: settings.toml, themes/NAME.toml, or a font
-    file in fonts/ (or one folder below it)."""
+    """A path inside the pack that import may write: settings.toml, desk.toml, themes/ and
+    scenes/NAME.toml, a picture in pictures/, or a font file in fonts/ (or one folder below it)."""
+    from .scenes import PICTURE_EXTS
+
     parts = name.split("/")
     if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
         return False
-    if parts == [config.SETTINGS_FILE]:
+    if parts in ([config.SETTINGS_FILE], ["desk.toml"]):
         return True
-    if len(parts) == 2 and parts[0] == config.THEMES_DIR:
+    if len(parts) == 2 and parts[0] == "pictures":
+        stem, dot, suffix = parts[1].rpartition(".")
+        return dot + suffix in PICTURE_EXTS and bool(config.LOOK_RE.match(stem))
+    if len(parts) == 2 and parts[0] in (config.THEMES_DIR, "scenes"):
         return parts[1].endswith(".toml") and bool(config.LOOK_RE.match(parts[1][:-5]))
     if parts[0] == config.FONTS_DIR and len(parts) in (2, 3):
         return parts[-1].lower().endswith(_FONT_SUFFIXES) and all(config.FONT_DIR_RE.match(p) for p in parts[1:])
@@ -424,13 +496,13 @@ def _pack_name_ok(name: str) -> bool:
 
 
 def _export(target: str) -> int:
-    """settings.toml, your looks and your fonts, as one .tar.gz: your desk's dotfiles."""
+    """settings.toml, desk.toml, and your looks, scenes, pictures and fonts, as one .tar.gz: your desk's dotfiles."""
     import io
     import tarfile
 
     root = config.config_dir()
-    names = [config.SETTINGS_FILE] if (root / config.SETTINGS_FILE).is_file() else []
-    for folder in (config.THEMES_DIR, config.FONTS_DIR):
+    names = [n for n in (config.SETTINGS_FILE, "desk.toml") if (root / n).is_file()]
+    for folder in (config.THEMES_DIR, "scenes", "pictures", config.FONTS_DIR):
         base = root / folder
         if base.is_dir():
             names += sorted(str(p.relative_to(root)) for p in base.rglob("*") if p.is_file() and not p.is_symlink())
@@ -460,6 +532,8 @@ def _import(source: str) -> int:
     import tomllib
 
     from . import theme
+    from .deskfiles import clean_desk
+    from .scenes import picture_kind, scene_of
 
     data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
     files: Dict[str, bytes] = {}
@@ -469,8 +543,8 @@ def _import(source: str) -> int:
                 if member.isdir():
                     continue
                 if not member.isfile() or not _pack_name_ok(member.name):
-                    return fail(f"{member.name} is not something a desk's pack holds (settings.toml, themes/NAME.toml, "
-                                "fonts/...), so nothing was imported.")
+                    return fail(f"{member.name} is not something a desk's pack holds (settings.toml, desk.toml, "
+                                "themes/, scenes/, pictures/, fonts/), so nothing was imported.")
                 if member.size > _PACK_MAX_FILE or len(files) >= _PACK_MAX_FILES:
                     return fail(f"{member.name} is too big, or there are too many files; nothing was imported.")
                 files[member.name] = tar.extractfile(member).read()  # type: ignore[union-attr]
@@ -486,13 +560,19 @@ def _import(source: str) -> int:
         except (config.SettingsFileError, UnicodeDecodeError) as exc:
             problems.append(f"settings.toml: {exc}")
     for name, body in files.items():
-        if name.startswith(config.THEMES_DIR + "/"):
+        if name == "desk.toml" or name.startswith((config.THEMES_DIR + "/", "scenes/")):
             try:
                 raw = tomllib.loads(body.decode("utf-8"))
-                raw.pop("schema", None)
-                theme.clean_theme(raw)
+                if name == "desk.toml":
+                    clean_desk(raw)
+                elif name.startswith("scenes/"):
+                    scene_of(raw, Path(name).stem)
+                else:
+                    theme.look_of(raw)
             except Exception as exc:  # noqa: BLE001 - any reason is the file's
                 problems.append(f"{name}: {exc}")
+        elif name.startswith("pictures/") and not picture_kind(body):
+            problems.append(f"{name}: not a PNG, JPEG, GIF or WebP picture")
     if problems:
         return fail("nothing was imported:\n  " + "\n  ".join(problems))
     root = config.config_dir()
@@ -513,11 +593,12 @@ def _import(source: str) -> int:
 
 
 def _beside_problems(values: Dict[str, Any]) -> List[str]:
-    """What is wrong with the file settings.toml names: the look in themes/."""
+    """What is wrong with the files beside settings.toml: the look it names, desk.toml and the scenes."""
     from . import theme
+    from .deskfiles import file_problems
 
     _, problem = theme.load_look(str(values.get("colours") or "lantern"))
-    return [problem] if problem else []
+    return ([problem] if problem else []) + file_problems(config.home())
 
 
 def _after_change(keys: List[str]) -> None:
@@ -843,6 +924,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--status", action="store_true", help="say whether the desk is signed in")
     p.add_argument("--clear", action="store_true", help="forget the sign-in, and show nothing")
     p.set_defaults(fn=cmd_spotify)
+
+    p = sub.add_parser("jellyfin", help="show what is playing on your Jellyfin on the lock screen, with an API key of "
+                       "its own")
+    p.add_argument("url", nargs="?", help="Jellyfin's address, like http://jellyfin.local:8096")
+    p.add_argument("--user", help="whose music to follow (default: ask)")
+    p.add_argument("--key-stdin", action="store_true", help="read the API key from standard input")
+    p.add_argument("--status", action="store_true", help="say what it follows, and whether anything plays")
+    p.add_argument("--clear", action="store_true", help="forget it")
+    p.set_defaults(fn=cmd_jellyfin)
+
+    p = sub.add_parser("changes", help="what Hermes changed on the desk, newest first")
+    p.add_argument("--json", action="store_true", help="as JSON, for scripts and agents")
+    p.set_defaults(fn=cmd_changes)
+
+    p = sub.add_parser("undo", help="put back something Hermes changed (default: the newest)")
+    p.add_argument("id", nargs="?", type=int, help="its number in lantern changes")
+    p.set_defaults(fn=cmd_undo)
 
     p = sub.add_parser("stt-model", help="the speech-to-text model voice messages use, and its providers")
     p.add_argument("model", nargs="?", help="an OpenRouter speech-to-text model, like openai/whisper-large-v3-turbo")

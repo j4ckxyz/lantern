@@ -14,6 +14,8 @@ use crate::menu::{Do as MenuDo, Menu, Opt as MenuOpt, Outcome as MenuOutcome, Ro
 use crate::model::{Changed, Model, Mood, Pacer};
 use crate::pad::{self, Field, Pad};
 use crate::parts;
+use crate::program::Runner;
+use crate::scene::{Renderer, Spec, Words};
 use crate::sleep::{self, Screen, Sleep, Wake};
 use crate::speech::{self, Asked, Speech};
 use crate::touch::{self, Calibration};
@@ -21,7 +23,7 @@ use crate::voice::{self, Phase, Recording};
 use crate::wake::{self, Listener};
 use crate::{
     backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
-    MusicData, PadKey, Palette, PartRow, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
+    MusicData, PadKey, Palette, PartRow, PromptData, SceneData, ToolData, WidgetData, WidgetLine, WidgetRow,
 };
 use serde_json::{json, Value};
 use slint::{
@@ -44,6 +46,8 @@ pub struct Display {
     pub depth16: bool,
     /// Frames a second the panel affords: 30 or less means SPI, and light motion.
     pub fps: u32,
+    /// How far the panel shows the picture turned, clockwise, for a touch panel that is one with it.
+    pub turn: u32,
 }
 
 impl Display {
@@ -245,6 +249,28 @@ pub struct App {
     menu_typed: Option<String>,
     /// A picture shown whole: the chat's pictures (address, description) and the one shown.
     viewer: Option<(Vec<(String, String)>, usize)>,
+    /// The lock screen's scene, and the timer that draws it while it is seen.
+    scene: Option<Showing>,
+    scene_timer: Timer,
+    /// Which picture behind the chat is wanted; one made ready for an older wish is dropped.
+    backdrop: u64,
+}
+
+/// A scene on the lock screen.
+struct Showing {
+    /// As the service sent it.
+    from: Value,
+    spec: Spec,
+    /// Ready to draw, once its pictures have come.
+    renderer: Option<Renderer>,
+    /// Which preparation is the latest; an earlier one that ends late is dropped.
+    build: u64,
+    program: Option<Runner>,
+    /// Its program stopped, and why was said.
+    stopped: bool,
+    began: Instant,
+    frame: u64,
+    words: Words,
 }
 
 pub type Fetch = Arc<dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync>;
@@ -270,6 +296,11 @@ fn image_of(p: &Picture) -> Image {
     buf.make_mut_bytes().copy_from_slice(&p.rgba);
     Image::from_rgba8(buf)
 }
+
+/// RGB pixels, their width and their height.
+type Pixels = (Vec<u8>, u32, u32);
+/// x, y, width and height.
+type Area = (f32, f32, f32, f32);
 
 fn image_rgb(pixels: &[u8], w: u32, h: u32) -> Image {
     let mut buf = SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
@@ -388,6 +419,9 @@ impl App {
             menu: None,
             menu_typed: None,
             viewer: None,
+            scene: None,
+            scene_timer: Timer::default(),
+            backdrop: 0,
         }));
         app.borrow_mut().me = Rc::downgrade(&app);
         App::wire(&app, ui);
@@ -684,6 +718,10 @@ impl App {
                     });
                     return;
                 }
+                if kind == "scene.preview" {
+                    a.scene_preview(&v);
+                    return;
+                }
                 if kind.starts_with("speech.") {
                     a.speech_event(&kind, &v);
                     return;
@@ -700,6 +738,7 @@ impl App {
                     if crate::platform::with_frame(|_| ()).is_some() {
                         a.ops.fire("capture.able", json!({})); // a desktop window cannot picture itself
                     }
+                    a.ops.fire("scene.able", json!({}));
                     a.told_size = (0, 0, false);
                     a.told_widgets = Value::Null;
                     a.tell_size();
@@ -768,7 +807,13 @@ impl App {
         if c.header || c.link || c.prompt || c.turn {
             self.refresh_header();
         }
-        if c.widgets || c.music || c.settings || c.theme {
+        if c.scene {
+            self.scene_changed();
+        }
+        if c.background || c.theme || c.settings {
+            self.backdrop_changed();
+        }
+        if c.widgets || c.music || c.scene || c.settings || c.theme {
             self.refresh_widgets();
         }
         if c.settings {
@@ -1501,6 +1546,7 @@ impl App {
         self.locked = locked;
         self.ui().set_locked(locked);
         if locked {
+            self.scene_step(true);
             self.pad_drop(); // a message stays in its box; a password does not stay anywhere
         }
         self.ops.fire("screen", json!({"view": if locked { "lock" } else { "chat" }}));
@@ -1550,7 +1596,12 @@ impl App {
             .filter_map(|w| widget(w, list_lines, card_space(w, mini, portrait, d.width)))
             .map(|w| w.coloured(dark))
             .collect();
-        let music = self.playing();
+        let mut music = self.playing();
+        if let Some(s) = &self.scene {
+            // A scene stands in place of the artwork; one that follows the music says enough of it.
+            music.has_art = false;
+            music.shown &= !s.spec.follows_music();
+        }
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
         self.ui().set_music(music);
         // What fits without a song playing: that is what Hermes can do something about.
@@ -1571,7 +1622,7 @@ impl App {
         }
     }
 
-    /// What is playing on Spotify, for the lock screen: the artwork alone, as large as fits and in
+    /// What is playing, for the lock screen: the artwork alone, as large as fits and in
     /// place of the widgets, or the words in a card when there is none or it would not load. The
     /// artwork is shown whole and unaltered but for its corners, as Spotify asks.
     fn playing(&mut self) -> MusicData {
@@ -1587,9 +1638,10 @@ impl App {
             shown: true,
             title: shorten(&track.title, title * 4).into(),
             by: shorten(&track.by, by * 2).into(),
+            spotify: track.source == "spotify",
             ..Default::default()
         };
-        if let Some(url) = track.art.filter(|u| self.art_failed.as_ref() != Some(u)) {
+        if let Some(url) = track.art.filter(|u| self.scene.is_none() && self.art_failed.as_ref() != Some(u)) {
             out.has_art = true;
             out.art_size = cover_side(d.width, d.height, mini);
             let side = (out.art_size * d.scale) as u32;
@@ -1740,6 +1792,238 @@ impl App {
             self.set_locked(true);
         }
         self.apply_sleep();
+        self.scene_step(false);
+    }
+
+    // -- the lock screen's scene ------------------------------------------------------------------
+
+    /// A new scene, none, or a new cover for the one there is.
+    fn scene_changed(&mut self) {
+        let Some(v) = self.model.scene.clone() else {
+            self.scene = None;
+            self.scene_timer.stop();
+            self.ui().set_scene(SceneData::default());
+            return;
+        };
+        if self.scene.as_ref().is_none_or(|s| s.from != v) {
+            let spec = match Spec::parse(&v) {
+                Ok(spec) => spec,
+                Err(e) => {
+                    link::log::info(&e);
+                    self.ops.fire("scene.trouble", json!({ "error": e }));
+                    self.model.scene = None;
+                    return self.scene_changed();
+                }
+            };
+            let (w, h) = spec.canvas();
+            let program = spec.program().map(|code| Runner::start(code.to_string(), w, h));
+            let build = self.scene.as_ref().map_or(0, |s| s.build);
+            self.scene = Some(Showing {
+                from: v,
+                spec,
+                renderer: None,
+                build,
+                program,
+                stopped: false,
+                began: Instant::now(),
+                frame: 0,
+                words: Words::default(),
+            });
+        }
+        // Its pictures are fetched and made ready off this thread; what is on show stays till then.
+        let Some(s) = self.scene.as_mut() else { return };
+        s.build += 1;
+        let (build, spec, art, fetch) = (s.build, s.spec.clone(), self.model.art.clone(), self.fetch.clone());
+        let depth16 = self.display.depth16;
+        std::thread::spawn(move || {
+            let ready = Renderer::new(&spec, &art, depth16, |p| fetch(p));
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| app.borrow_mut().scene_ready(build, ready))
+            });
+        });
+    }
+
+    fn scene_ready(&mut self, build: u64, ready: Renderer) {
+        let Some(s) = self.scene.as_mut().filter(|s| s.build == build) else { return };
+        s.renderer = Some(ready);
+        self.scene_step(true);
+        self.refresh_widgets();
+    }
+
+    /// Draws the scene as it is now, if anyone can see it: from its own timer while it moves, and
+    /// from the clock's second while it does not (`now`: something else changed).
+    fn scene_step(&mut self, now: bool) {
+        let seen = self.locked && self.sleep.drawing();
+        let words = self.scene_words();
+        let (display, ui) = (self.display, self.ui());
+        let Some(s) = self.scene.as_mut() else { return };
+        let Some(r) = s.renderer.as_mut() else { return };
+        if !seen {
+            self.scene_timer.stop();
+            return;
+        }
+        if r.animated() && !self.scene_timer.running() {
+            let me = self.me.clone();
+            self.scene_timer.start(TimerMode::Repeated, Duration::from_secs_f32(1.0 / r.fps), move || {
+                if let Some(app) = me.upgrade() {
+                    app.borrow_mut().scene_step(true);
+                }
+            });
+        }
+        if !now && (r.animated() || s.words == words) {
+            return;
+        }
+        let t = s.began.elapsed().as_secs_f64();
+        if let Some(p) = s.program.as_mut().filter(|_| !s.stopped) {
+            if let Err(e) = p.step(t, s.frame) {
+                link::log::info(&format!("the scene's program: {e}"));
+                self.ops.fire("scene.trouble", json!({ "error": e }));
+                s.stopped = true;
+            }
+        }
+        s.frame += 1;
+        s.words = words;
+        let picture = s.program.as_ref().and_then(|p| p.picture.as_deref());
+        let (w, h) = (r.w, r.h);
+        let image = image_rgb(r.frame(t, &s.words, picture), w, h);
+        let [cr, cg, cb] = r.named(s.spec.clock.get("colour").and_then(Value::as_str).unwrap_or("#ffffff"));
+        let (clock, widgets) = scene_places(&s.spec, &display);
+        let mut out = SceneData {
+            shown: true,
+            picture: image,
+            clock_colour: Color::from_rgb_u8(cr, cg, cb),
+            ..Default::default()
+        };
+        if let Some(c) = clock {
+            out.clock = true;
+            (out.clock_x, out.clock_y, out.clock_width, out.clock_height) = c.at;
+            out.clock_size = c.size;
+            out.clock_align = c.align;
+        }
+        if let Some(at) = widgets {
+            out.widgets = true;
+            (out.widgets_x, out.widgets_y, out.widgets_width, out.widgets_height) = at;
+        }
+        ui.set_scene(out);
+    }
+
+    /// What draws the picture behind the chat, on any thread: at this window's size, in this theme's
+    /// colours. None when there is none.
+    fn backdrop_maker(&self, v: &Value) -> Option<impl FnOnce() -> Result<Pixels, String> + Send + use<>> {
+        let url = v.get("url").and_then(Value::as_str)?.to_string();
+        let (v, d, fetch) = (v.clone(), self.display, self.fetch.clone());
+        let ui = self.ui();
+        let palette = ui.global::<Palette>();
+        let plain = |c: Color| [c.red(), c.green(), c.blue()];
+        let (bg, words) = (plain(palette.get_bg()), plain(palette.get_text_2()));
+        let (w, h) = (((d.width * d.scale).round() as u32).max(1), ((d.height * d.scale).round() as u32).max(1));
+        Some(move || Ok((crate::scene::backdrop(&v, &fetch(&url)?, w, h, bg, words, d.depth16)?, w, h)))
+    }
+
+    /// Another picture behind the chat, none, or another theme to mix it into.
+    fn backdrop_changed(&mut self) {
+        self.backdrop += 1;
+        let wish = self.backdrop;
+        let Some(make) = self.backdrop_maker(&self.model.background) else {
+            let ui = self.ui();
+            ui.set_has_backdrop(false);
+            ui.set_backdrop(Image::default());
+            return;
+        };
+        std::thread::spawn(move || {
+            let made = make();
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| {
+                    let mut app = app.borrow_mut();
+                    if app.backdrop != wish {
+                        return;
+                    }
+                    match made {
+                        Ok((px, w, h)) => {
+                            app.ui().set_backdrop(image_rgb(&px, w, h));
+                            app.ui().set_has_backdrop(true);
+                        }
+                        Err(e) => {
+                            let e = format!("The picture behind the chat cannot be drawn: {e}");
+                            link::log::info(&e);
+                            app.ui().set_has_backdrop(false);
+                            app.ops.fire("scene.trouble", json!({ "error": e }));
+                        }
+                    }
+                })
+            });
+        });
+    }
+
+    /// For the tour: a picture behind the chat, as if the service had sent it.
+    pub fn backdrop_try(&mut self, v: Value) {
+        self.model.background = v;
+        self.backdrop_changed();
+    }
+
+    pub fn backdrop_shown(&self) -> bool {
+        self.ui().get_has_backdrop()
+    }
+
+    fn scene_words(&self) -> Words {
+        let (time, day, date) = self.clock.now();
+        let art = self.model.art.as_ref();
+        Words {
+            time,
+            day,
+            date,
+            title: art.map(|a| a.title.clone()).unwrap_or_default(),
+            by: art.map(|a| a.by.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// Hermes's `preview_scene`: drawn off the panel, on another thread, and never from what the
+    /// desk knows. The words, the time and the cover in it are made up.
+    fn scene_preview(&mut self, v: &Value) {
+        let id = v.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let scene = v.get("scene").cloned().unwrap_or(Value::Null);
+        let at = v.get("at").and_then(Value::as_array).cloned().unwrap_or_default();
+        let at: Vec<f64> = at.iter().filter_map(Value::as_f64).map(|t| t.clamp(0.0, 3600.0)).take(4).collect();
+        let (display, fetch) = (self.display, self.fetch.clone());
+        let backdrop = self.backdrop_maker(v.get("background").unwrap_or(&Value::Null));
+        std::thread::spawn(move || {
+            let share = |(x, y, w, h): (f32, f32, f32, f32)| {
+                [x / display.width, y / display.height, w / display.width, h / display.height]
+            };
+            let behind = backdrop.map(|make| make().and_then(|(px, w, h)| crate::scene::small_png(px, w, h)));
+            let drawn = behind.unwrap_or_else(|| {
+                Spec::parse(&scene).and_then(|spec| {
+                    let (clock, widgets) = scene_places(&spec, &display);
+                    let mut boxes = Vec::new();
+                    boxes.extend(clock.map(|c| ("clock", share(c.at))));
+                    boxes.extend(widgets.map(|w| ("widgets", share(w))));
+                    let screen = (display.width, display.height);
+                    crate::scene::preview(&scene, &at, screen, &boxes, display.depth16, |p| fetch(p))
+                })
+            });
+            let _ = slint::invoke_from_event_loop(move || {
+                crate::with_app(|app| {
+                    let answer = match drawn {
+                        Ok(png) => json!({"id": id, "png": base64(&png)}),
+                        Err(e) => json!({"id": id, "error": e}),
+                    };
+                    app.borrow_mut().fire("capture.done", answer);
+                })
+            });
+        });
+    }
+
+    /// For the tour: a scene on the lock screen, as if the service had sent it.
+    pub fn scene_try(&mut self, scene: Value) {
+        self.model.scene = Some(scene).filter(Value::is_object);
+        self.scene_changed();
+        self.refresh_widgets();
+    }
+
+    pub fn scene_shown(&self) -> bool {
+        self.scene.as_ref().is_some_and(|s| {
+            s.frame > 3 && s.renderer.is_some() && s.program.as_ref().is_none_or(|p| p.picture.is_some())
+        })
     }
 
     fn apply_sleep(&mut self) {
@@ -2237,6 +2521,15 @@ impl App {
                 self.touchable = there;
                 self.ui().set_touchable(there);
                 self.refresh_hints();
+                Vec::new()
+            }
+            touch::Event::Direct(ranges) => {
+                if self.touch_matrix.is_none() {
+                    let d = self.display;
+                    let (w, h) = ((d.width * d.scale) as f64, (d.height * d.scale) as f64);
+                    self.touch_matrix = Some(touch::direct(&ranges, w, h, d.turn));
+                    self.refresh_hints();
+                }
                 Vec::new()
             }
             touch::Event::Down(x, y) => {
@@ -3732,6 +4025,65 @@ fn music_columns(mini: bool) -> (usize, usize) {
 
 /// The artwork's side on the lock screen: what lock.slint's CoverView leaves beside the time, or
 /// under it in portrait.
+/// A scene's clock: x, y, width and height, the size of its figures, and which way it lines up.
+struct ClockPlace {
+    at: (f32, f32, f32, f32),
+    size: f32,
+    align: f32,
+}
+
+/// Where a scene's clock and widgets go. The widgets' column is as wide as on the plain lock screen,
+/// so what fits there fits here.
+fn scene_places(spec: &Spec, d: &Display) -> (Option<ClockPlace>, Option<Area>) {
+    let mini = d.layout() == "mini";
+    let pad = if mini { 10.0 } else { 20.0 };
+    let clock = spec.clock.is_object().then(|| {
+        let is = |key: &str| spec.clock.get(key).and_then(Value::as_str).unwrap_or("");
+        let size: f32 = match (is("size"), mini) {
+            ("small", true) => 28.0,
+            ("large", true) => 72.0,
+            ("huge", true) => 96.0,
+            (_, true) => 52.0,
+            ("small", _) => 44.0,
+            ("large", _) => 120.0,
+            ("huge", _) => 180.0,
+            _ => 80.0,
+        };
+        let size = size.min((d.width - 2.0 * pad) / 2.75);
+        let words: f32 = if mini { 18.0 } else { 26.0 };
+        let w = (size * 2.75).max(if mini { 150.0 } else { 220.0 }).min(d.width - 2.0 * pad);
+        let h = size * 1.22 + words;
+        let place = is("place");
+        let across = if place.ends_with("left") {
+            0.0
+        } else if place.ends_with("right") {
+            1.0
+        } else {
+            0.5
+        };
+        let down = if place.starts_with("top") {
+            0.0
+        } else if place.starts_with("bottom") {
+            1.0
+        } else {
+            0.5
+        };
+        let (x, y) = (pad + across * (d.width - 2.0 * pad - w), pad + down * (d.height - 2.0 * pad - h));
+        ClockPlace { at: (x, y, w, h), size, align: across }
+    });
+    let widgets = spec.widgets.as_str().map(|side| {
+        let pad = if mini { 8.0 } else { 18.0 };
+        if d.height > d.width {
+            let top = d.height * 0.42;
+            (pad, top, d.width - 2.0 * pad, d.height - top - pad)
+        } else {
+            let w = if mini { d.width - 166.0 } else { d.width - 282.0 };
+            (if side == "left" { pad } else { d.width - pad - w }, pad, w, d.height - 2.0 * pad)
+        }
+    });
+    (clock, widgets)
+}
+
 fn cover_side(width: f32, height: f32, mini: bool) -> f32 {
     let (pad, column, header) = if mini { (8.0, 78.0, 64.0) } else { (18.0, 150.0, 100.0) };
     if width >= height {

@@ -22,11 +22,15 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, config
 from . import address
+from . import jellyfin
 from . import mcp
+from . import media as media_mod
+from . import scenes as scenes_mod
 from . import theme as theme_mod
 from . import voices
 from .auth import Auth
@@ -57,6 +61,7 @@ PICTURES_HELP = ("To show a picture on the desk, put it in your reply: MEDIA:/ab
                  "can open it whole. PNG, JPEG, GIF (first frame) and WebP; not SVG.")
 CAPTURE_WAIT_S = 5.0
 CAPTURE_MAX = 2 * 1024 * 1024
+PREVIEW_WAIT_S = 12.0  # a program gets a moment to run up to the times asked for
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
@@ -68,6 +73,7 @@ class _Client:
         self._send_text, self._send_bytes, self._close = send_text, send_bytes, close
         self.queue: "asyncio.Queue[Any]" = asyncio.Queue(maxsize=2000)
         self.captures = False  # it said capture.able: it can draw what it shows as a picture
+        self.scenes = False  # it said scene.able: it draws scenes, and previews of them
         self.widgets: Optional[Dict[str, Any]] = None  # it said widgets.shown: the types it draws, and those on show
         self.page: Optional[Tuple[int, int]] = None  # it said screen.size: the columns and lines of a reply it shows
         self.speaks = True  # it plays speech.*; one that says screen.size says whether it does
@@ -194,7 +200,12 @@ class Service:
         self.desk.screen_picture = self.picture_for_hermes
         self.desk.control, self.desk.details = self.desk_control, self.desk_details
         self.desk.screen_widgets = lambda: next((c.widgets for c in self.clients if c.widgets), None)
-        self.music = Music(self.home, self.broadcast, self._music_wanted)
+        self.desk.scene_picture, self.desk.fetch_picture = self.scene_preview, self._fetch_picture
+        self.desk.host_picture = self._host_picture
+        self.desk.settings_now, self.desk.settings_back = self._hermes_file, self._hermes_write
+        self.music = Music(self.home, self.broadcast, self._music_wanted, self._music_followed, self._cover,
+                           lambda: self.desk._setting("restyle_covers") is True)
+        self.desk.files.playing = lambda: self.music.track is not None
         self._hermes_tasks: Set["asyncio.Future[Any]"] = set()  # chats Hermes asked for, waiting on its reply
         self._captures: Dict[str, Tuple[_Client, "asyncio.Future[Dict[str, Any]]"]] = {}
         self._captured_at = -1e9  # when Hermes last asked to see the screen (monotonic)
@@ -411,6 +422,10 @@ class Service:
         path = config.settings_path(self.home)
         while not self._stopping:
             await asyncio.sleep(SETTINGS_POLL_S)
+            try:
+                self.desk.files.tick()  # desk.toml, the scenes, and the rules' times
+            except OSError as exc:
+                log.warning("the desk's files: %s", exc)
             stamp = _stamp(path)
             if stamp != self._settings_seen:
                 self._settings_seen = stamp
@@ -528,7 +543,8 @@ class Service:
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
             "features": self.features(),
             "widgets": self.desk.widgets.public(), "theme": self.desk.theme, "mcp": dict(self.desk.status),
-            "music": self.music.public(),
+            "music": self.music.public(), "scene": self.desk.scenes.public(),
+            "background": self.desk.files.background, "art": self.music.art(),
             "hermes": {"reactions_seen": self.reactions_seen},
         }
 
@@ -536,7 +552,48 @@ class Service:
         """Whether to ask Spotify what is playing: only while a lock screen shows it."""
         return self.settings.get("now_playing") is True and self.desk.screen == "lock" and bool(self.clients)
 
+    def _music_followed(self) -> bool:
+        """Whether the scene on show follows the music, and so the last track is worth keeping."""
+        return self.settings.get("now_playing") is True and scenes_mod.uses_art(self.desk.scenes.current)
+
+    async def _cover(self, path: str) -> Tuple[bytes, str]:
+        """The bytes of a cover, from the path a track has for it."""
+        if path.startswith("/art/jellyfin/"):
+            return await self.jellyfin_picture(path[len("/art/jellyfin/"):])
+        return await self.fetcher.image((parse_qs(urlsplit(path).query).get("url") or [""])[0])
+
+    async def jellyfin_picture(self, item: str) -> Tuple[bytes, str]:
+        saved = jellyfin.load(self.home)
+        if not saved:
+            raise LanternError("No such picture.")
+        return await asyncio.to_thread(jellyfin.Client(saved["url"], saved["key"]).picture, item)
+
+    async def _fetch_picture(self, url: str) -> bytes:
+        """A public picture for a scene, under links.py's rules: nothing on this network or tailnet."""
+        if not url.startswith("https://"):
+            raise LanternError("A picture's url starts with https://.")
+        body, _ = await self.fetcher.image(url)
+        return body
+
+    async def _host_picture(self, path: str) -> bytes:
+        """A picture on Hermes's own machine, by the same way as the pictures in its replies."""
+        if not path.startswith(("/", "~/")) or media_mod.kind_of(path) != "image" or "\x00" in path:
+            raise LanternError("file is the full path of a PNG, JPEG, GIF or WebP on your machine, such as /home/you/beach.jpg.")
+        if self.hermes is None:
+            raise LanternError("The desk is not connected to Hermes right now.")
+        registry = media_mod.Registry()  # for this one only: the screen is not told of it
+        body, _ = await registry.fetch(self.hermes.http, registry.add(self.conversation.view.get("profile") or "", path)["id"],
+                                       scenes_mod.MAX_PICTURE)
+        return body
+
+    def _hermes_file(self) -> Dict[str, Any]:
+        """The settings Hermes may change, as settings.toml has them (None: at the default)."""
+        values, _ = config.read_settings_file(config.settings_path(self.home))
+        return {k: values.get(k) for k in config.HERMES_SETTINGS}
+
     def broadcast(self, msg: Dict[str, Any]) -> None:
+        if msg.get("type") == "scene":
+            self.music.check()  # it may follow the music, or have stopped doing so
         if self._voice_sent_at and msg.get("type") in ("turn.delta", "turn.end"):
             if msg.get("type") == "turn.delta":
                 log.info("voice: Hermes's first words %.2f s after the transcript", time.monotonic() - self._voice_sent_at)
@@ -598,6 +655,9 @@ class Service:
         finally:
             self.clients.discard(client)
             pump.cancel()
+            if client.scenes and not self._stopping and self.desk.scenes.screen_lost():
+                self.broadcast({"type": "notice", "level": "warning", "ttl_s": 30, "text":
+                                "The lock screen's scene was taken down: the screen kept stopping while it showed."})
             if self._voice is not None and self._voice.client is client and not self._voice.ending:
                 self._voice_cancel(self._voice.id)  # recording for a screen that went away
 
@@ -878,6 +938,41 @@ class Service:
         return mcp.Picture(data, note=f"The desk's screen as it is now, {width}x{height} pixels. To see it, "
                                       "look at the picture (vision_analyze takes its MEDIA path).")
 
+    async def scene_preview(self, scene: Optional[Dict[str, Any]], at: List[float],
+                            behind: Optional[Dict[str, Any]] = None) -> mcp.Picture:
+        """A scene (or ``behind``, a picture for behind the chat) drawn by the screen, off the panel, for Hermes's preview_scene. It shows nothing of
+        the desk: no clock, widget or cover, only the scene and boxes where those would go."""
+        client = next((c for c in self.clients if c.scenes), None)
+        if client is None:
+            raise LanternError("The desk's screen is not connected, so nothing can draw a preview.")
+        if any(c is client for c, _ in self._captures.values()):
+            raise LanternError("The screen is drawing another picture. Try again in a few seconds.")
+        cid = f"p{uuid.uuid4().hex[:10]}"
+        future: "asyncio.Future[Dict[str, Any]]" = asyncio.get_running_loop().create_future()
+        self._captures[cid] = (client, future)
+        try:
+            client.send({"type": "scene.preview", "id": cid, "at": at,
+                         **({"scene": scene} if behind is None else {"background": behind})})
+            answer = await asyncio.wait_for(future, PREVIEW_WAIT_S)
+        except asyncio.TimeoutError:
+            raise LanternError("The screen did not answer.") from None
+        finally:
+            self._captures.pop(cid, None)
+        if answer.get("error"):
+            raise LanternError(str(answer["error"])[:500])
+        try:
+            data = base64.b64decode(str(answer.get("png") or ""), validate=True)
+        except (ValueError, binascii.Error):
+            data = b""
+        if not data.startswith(PNG_MAGIC) or len(data) > CAPTURE_MAX:
+            raise LanternError("The screen did not send a picture.")
+        if scene is None:
+            return mcp.Picture(data, note="The chat's background as this screen would draw it, without the chat over it. To "
+                                          "see it, look at the picture (vision_analyze takes its MEDIA path).")
+        return mcp.Picture(data, note=f"The scene {scene['name']} at {', '.join(f'{t:g}' for t in at)} seconds, left to "
+                                      "right. Boxes mark the clock and widgets. To see it, look at the picture "
+                                      "(vision_analyze takes its MEDIA path).")
+
     # -- operations ---------------------------------------------------------------------------
 
     def _ready(self) -> None:
@@ -961,6 +1056,22 @@ class Service:
             if client is not None:
                 client.captures = True
             return None
+        if op == "scene.able":
+            if client is not None:
+                client.scenes = True
+            return None
+        if op == "scene.clear":
+            self.desk.files.set_lock("")
+            return None
+        if op == "scene.trouble":  # its program stopped: Hermes and the owner should hear why
+            why = " ".join(str(msg.get("error") or "").split())[:300]
+            log.warning("the scene's program stopped: %s", why)
+            self.desk.scene_trouble = why
+            return None
+        if op == "changes.list":
+            return {"changes": self.desk.changes.public(40)}
+        if op == "changes.undo":
+            return await self.desk.undo(msg.get("id") if isinstance(msg.get("id"), int) else None)
         if op == "screen.size":
             cols, rows = msg.get("cols"), msg.get("rows")
             if not (isinstance(cols, int) and isinstance(rows, int) and 8 <= cols <= 200 and 2 <= rows <= 100):

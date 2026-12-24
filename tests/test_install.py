@@ -99,9 +99,8 @@ def test_check_says_what_is_newer(github, tmp_path):
     assert "is the newest" in _run(base, tmp_path, "check_only").stdout
 
 
-@pytest.mark.parametrize("option", ["--rotate", "--touch-display"])
-def test_options_of_the_browser_screen_are_refused(option):
-    done = subprocess.run(["bash", str(INSTALL), "--latest", option], capture_output=True, text=True, timeout=30)
+def test_an_option_of_the_browser_screen_is_refused():
+    done = subprocess.run(["bash", str(INSTALL), "--latest", "--rotate"], capture_output=True, text=True, timeout=30)
     assert done.returncode == 1
     assert "browser screen, which Lantern no longer has" in done.stderr
 
