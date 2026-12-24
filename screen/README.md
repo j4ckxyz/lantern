@@ -59,6 +59,7 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/keys.rs` | What each key does where: typing, the button (Space or Enter with nothing typed), approvals, the chats sheet, the menu, a picture, shortcuts |
 | `src/evdev.rs` | Keyboards and buttons from `/dev/input`, grabbed, in the gb or us layout; found again when they reconnect |
 | `src/wake.rs` | The wake word: listens for the phrase on the desk itself with openWakeWord's models (`device/wake-models.sh`), then makes a voice message that ends when the talking does |
+| `src/speech.rs` | Replies read aloud through `aplay` (`speaker`): which ones, stopping, and not hearing itself |
 | `src/voice.rs` | The microphone: `arecord` while the button is held, sent to the service as `voice.audio` |
 | `src/config.rs` | The few `[display]` settings read from `settings.toml` as it starts |
 | `device/` | Installing it on a desk beside the text display, switching between them, and trying it against the stand-ins (`device/README.md`) |

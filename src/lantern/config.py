@@ -215,6 +215,8 @@ FILE_DEFAULTS: Dict[str, Any] = {
     # The native screen listens for this phrase, on the desk itself, while it is set. An open
     # microphone is the owner's to turn on, so only the file can.
     "wake_word": "",
+    # What the native screen says aloud, anyone in the room hears: it is silent until this is set.
+    "speaker": "",
     "wake_sensitivity": 0.5,
     "display_fb": "",
     "display_rotate": 0,
@@ -252,7 +254,7 @@ OWNER_ONLY: Dict[str, str] = {
     "stt_language": "Where voice messages are sent is the owner's to decide.",
     "wake_word": "When the microphone is open is the owner's to decide, in settings.toml only.",
     "wake_sensitivity": "When the microphone is open is the owner's to decide, in settings.toml only.",
-    "mic": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE, "display_rotate": _HARDWARE,
+    "mic": _HARDWARE, "speaker": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE, "display_rotate": _HARDWARE,
     "display_theme": _HARDWARE, "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
     "display_backlight": _HARDWARE,
 }
@@ -321,7 +323,10 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "off_during_quiet": ("sleep", "Keep the screen off for the whole of quiet hours, even with a question "
                                   "waiting: nothing from Hermes lights it, and a touch, key or press lights it "
                                   "for 30 seconds. Read by the native screen only, so far"),
-    "read_aloud": ("sound", "Speak each reply as it finishes, on the touch screen's speaker"),
+    "read_aloud": ("sound", "Speak each reply as it finishes. On the native screen, only answers to what was "
+                            "asked at the desk, and only with speaker set"),
+    "speaker": ("sound", "The native screen's speaker for replies read aloud, as an ALSA device "
+                         "(screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks"),
     "speech_volume": ("sound", "How loud replies are read aloud"),
     "sounds": ("sound", "Thinking sounds while Hermes works. Not used yet"),
     "sound_volume": ("sound", "Their volume. Not used yet"),
@@ -429,6 +434,7 @@ def allowed(key: str) -> str:
     return {
         "default_profile": "a bot's name (lantern bot lists them)",
         "mic": 'an ALSA device such as "plughw:CARD=Device,DEV=0", or ""',
+        "speaker": 'an ALSA device such as "bluealsa", or ""',
         "button": 'a key that never types: "f13" to "f24", "f1" to "f12", "pause", "scrolllock", "insert", '
                   '"menu", "home", "end", "printscreen", "compose", "playpause", "mute", "ok", "select", '
                   '"voice", a key\'s number, or ""',
@@ -522,7 +528,7 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
         return value.lower()
     if key == "font":
         value = " ".join(value.split())
-    pattern = {"mic": _MIC_RE, "stt_model": _MODEL_RE, "stt_language": _LANGUAGE_RE, "display_fb": _FB_RE,
+    pattern = {"mic": _MIC_RE, "speaker": _MIC_RE, "stt_model": _MODEL_RE, "stt_language": _LANGUAGE_RE, "display_fb": _FB_RE,
                "wake_word": _WAKE_RE,
                "display_touch": _TOUCH_RE, "colours": LOOK_RE, "font": FONT_RE,
                "display_font": FONT_DIR_RE, "display_backlight": _BACKLIGHT_RE}.get(key)

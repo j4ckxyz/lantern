@@ -152,6 +152,7 @@ impl Feed {
         if sh.first_audio.is_none() {
             sh.first_audio = Some(sh.started.elapsed());
         }
+        let pcm = if crate::speech::hushed() { &[] } else { pcm }; // the desk's own voice
         sh.buffer.extend_from_slice(pcm);
         sh.recorded += pcm.len();
         sh.level = level(pcm);
@@ -209,7 +210,8 @@ impl Recording {
                     if sh.first_audio.is_none() {
                         sh.first_audio = Some(sh.started.elapsed());
                     }
-                    if matches!(sh.phase, Phase::Waiting | Phase::Holding | Phase::Released) {
+                    let own_voice = crate::speech::hushed();
+                    if !own_voice && matches!(sh.phase, Phase::Waiting | Phase::Holding | Phase::Released) {
                         sh.buffer.extend_from_slice(&chunk[..n]);
                         sh.recorded += n;
                         sh.level = level(&chunk[..n]);
@@ -461,6 +463,7 @@ mod tests {
 
     #[test]
     fn a_hold_sends_the_audio_and_ends_it() {
+        let _one = crate::speech::ONE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("lantern-voice-a-{}", std::process::id()));
         let program = fake_arecord(&dir, 1.5);
         let (tx, rx) = mpsc::channel();
@@ -491,6 +494,7 @@ mod tests {
 
     #[test]
     fn a_tap_and_a_cancel_send_nothing_but_the_cancel() {
+        let _one = crate::speech::ONE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("lantern-voice-b-{}", std::process::id()));
         let program = fake_arecord(&dir, 0.3);
         let (tx, rx) = mpsc::channel();

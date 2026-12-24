@@ -22,6 +22,7 @@ mod model;
 mod platform;
 mod shots;
 mod sleep;
+mod speech;
 mod voice;
 mod wake;
 
@@ -317,6 +318,9 @@ fn run(a: Args) -> Result<(), String> {
     let (pic_tx, pic_rx) = mpsc::channel::<PictureRequest>();
     let app = App::new(&ui, display, ops_tx, pic_tx, clock, light_backlight);
     APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
+    let ep = endpoint.clone();
+    app.borrow_mut().fetch =
+        std::sync::Arc::new(move |path| link::get(&ep().ok_or("no service")?, path, 16 * 1024 * 1024));
 
     // Touches and keys taken by something on screen still keep it awake.
     #[cfg(feature = "window")]

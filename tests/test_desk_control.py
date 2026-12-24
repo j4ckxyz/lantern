@@ -26,7 +26,7 @@ def test_every_setting_is_either_hermess_to_change_or_the_owners():
     hermes, owner = set(config.HERMES_SETTINGS), set(config.OWNER_ONLY)
     assert hermes | owner == every and not hermes & owner  # a new setting has to be put in one
     for key in ("lock_after_s", "hermes_tools", "hermes_screenshots", "button", "button_approval", "mic",
-                "touch_calibration", "stt_model", "display_rotate", "wake_word"):
+                "touch_calibration", "stt_model", "display_rotate", "wake_word", "speaker"):
         assert config.hermes_may_not(key), key
     assert config.hermes_may_not("no_such_thing") == "There is no setting called no_such_thing."
     names = {t["name"] for t in mcp.TOOLS}
