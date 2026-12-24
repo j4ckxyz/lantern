@@ -164,7 +164,7 @@ export interface Settings {
 /** A lock-screen widget, as Hermes defined it (values already fetched where it fetches its own). */
 export interface Widget {
   id: string
-  type: 'clock' | 'weather' | 'stat' | 'text' | 'list' | 'progress'
+  type: 'clock' | 'weather' | 'stat' | 'text' | 'list' | 'progress' | 'image'
   title: string
   size: 'small' | 'wide'
   zone?: string
@@ -181,6 +181,10 @@ export interface Widget {
     high?: number
     low?: number
     wind?: number
+    cols?: number
+    rows?: number
+    colours?: string[]
+    cells?: string
   }
   updated?: number
   from?: string

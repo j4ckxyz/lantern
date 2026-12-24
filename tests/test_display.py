@@ -350,6 +350,25 @@ def test_the_lock_screen_shows_hermes_widgets():
     assert painter.shown == ["09:41", "Tuesday 15 December"]
 
 
+def test_an_image_widget_draws_its_pixels_and_caption():
+    model, now, wall = demo.scene("lock")
+    model.widgets = [{"id": "art", "type": "image", "title": "Spotify", "size": "wide",
+                      "data": {"cols": 4, "rows": 4, "colours": ["#ef4444", "#111111", "#ffffff"],
+                               "cells": "0011221100112211", "caption": "Queen – Some Day One Day"}}]
+    painter = Painter(320, 240, canvas.RGB565)
+    painter.paint(model, now, wall)
+    assert painter.mode == "rest" and not painter.overflow and "Queen – Some Day One Day" in painter.shown
+    for size, theme in (((240, 320), "light"), ((128, 64), "")):
+        painter = Painter(*size, canvas.RGB565, theme)
+        painter.paint(model, now, wall)
+        assert painter.mode == "rest" and not painter.overflow, (size, theme, painter.overflow)
+    # The bitmap is checked twice: the service's grid, then the screen's own reading of it.
+    lay = Layout(320, 240)
+    assert painter_mod.widget_image({"cols": 1, "rows": 1, "colours": ["#nope"], "cells": "0"}, 200, lay) is None
+    image = painter_mod.widget_image({"cols": 2, "rows": 2, "colours": ["#ff0000", "#00ff00"], "cells": "0101"}, 200, lay)
+    assert image is not None and image["scale"] == 3 and image["colours"] == [(255, 0, 0), (0, 255, 0)]
+
+
 def test_widgets_that_do_not_fit_take_turns():
     model, now, wall = demo.scene("lock")
     painter = Painter(320, 240, canvas.RGB565, "", "large")

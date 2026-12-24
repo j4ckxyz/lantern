@@ -170,10 +170,29 @@ def test_fetched_widgets_read_their_own_data(run, short_tmp, desk_ctx):
     ({"id": "a", "type": "progress", "data": {"value": 3}}, "between 0 and 1"),
     ({"id": "a", "type": "text", "data": {"text": "x" * 300}}, "at most 280"),
     ({"id": "a", "type": "weather", "latitude": 99, "longitude": 0}, "latitude"),
+    ({"id": "a", "type": "image", "data": {"cols": 2, "rows": 2, "colours": ["#ff0000"], "cells": "000"}},
+     "one character per pixel"),
+    ({"id": "a", "type": "image", "data": {"cols": 2, "rows": 2, "colours": ["#ff0000"], "cells": "0001"}},
+     "one character per pixel"),
+    ({"id": "a", "type": "image", "data": {"cols": 33, "rows": 33, "colours": ["#ff0000"], "cells": "0" * 1089}},
+     "at most 1024"),
+    ({"id": "a", "type": "image", "data": {"cols": 1, "rows": 1, "colours": ["red"], "cells": "0"}}, "colours like"),
 ])
 def test_widgets_that_cannot_be_shown_are_explained(raw, says):
     with pytest.raises(WidgetError, match=says):
         clean_widget(raw)
+
+
+def test_an_image_widget_is_a_checked_pixel_grid():
+    w = clean_widget({"id": "art", "type": "image", "title": "Spotify",
+                      "data": {"cols": 2, "rows": 2, "colours": ["#FF0000", "#0000ff"], "cells": "0110",
+                               "caption": "Queen – Some Day One Day"}})
+    assert w["size"] == "wide" and w["data"] == {"cols": 2, "rows": 2, "colours": ["#ff0000", "#0000ff"],
+                                                  "cells": "0110", "caption": "Queen – Some Day One Day"}
+    with pytest.raises(WidgetError, match="leave source out"):
+        clean_widget({"id": "art", "type": "image",
+                      "data": {"cols": 1, "rows": 1, "colours": ["#000000"], "cells": "0"},
+                      "source": {"url": "https://x.example/a", "fields": {"caption": "a"}, "every_s": 300}})
 
 
 def test_paths_into_an_answer():
