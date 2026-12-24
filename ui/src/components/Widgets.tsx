@@ -36,6 +36,31 @@ function clockNote(zone: string, now: Date): string {
 
 const num = (v: number | undefined, digits = 0) => (typeof v === 'number' ? v.toFixed(digits) : '')
 
+/** A widget image: a tiny grid of palette colours, drawn as SVG cells. Nothing is fetched. */
+function WidgetArt({ cols, rows, colours, cells }: { cols?: number; rows?: number; colours?: string[]; cells?: string }) {
+  const valid = typeof cols === 'number' && typeof rows === 'number' && cols > 0 && rows > 0 && cols * rows <= 1024 &&
+    Array.isArray(colours) && colours.length >= 1 && colours.length <= 16 && colours.every((c) => HEX.test(c)) &&
+    typeof cells === 'string' && cells.length === cols * rows && /^[0-9a-f]+$/.test(cells) &&
+    [...cells].every((ch) => parseInt(ch, 16) < colours.length)
+  if (!valid || !cells || !colours || cols === undefined || rows === undefined) return null
+  const rects = []
+  for (let r = 0; r < rows; r++) {
+    let col = 0
+    while (col < cols) {
+      const ch = cells[r * cols + col]
+      let end = col + 1
+      while (end < cols && cells[r * cols + end] === ch) end++
+      rects.push(<rect key={`${r}-${col}`} x={col} y={r} width={end - col} height={1} fill={colours[parseInt(ch, 16)]} />)
+      col = end
+    }
+  }
+  return (
+    <svg class="w-art" viewBox={`0 0 ${cols} ${rows}`} role="img" aria-label="Picture" shape-rendering="crispEdges">
+      {rects}
+    </svg>
+  )
+}
+
 const HEX = /^#[0-9a-f]{6}$/i
 
 /** A widget's own colours as CSS variables. The service checked them; they go into a style, so
@@ -118,6 +143,12 @@ export function WidgetCard({ w, now }: { w: Widget; now: Date }) {
           <div class="w-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round((Number(d.value) || 0) * 100)}>
             <i style={{ width: `${Math.round((Number(d.value) || 0) * 100)}%` }} />
           </div>
+          {d.caption ? <div class="w-cap">{d.caption}</div> : null}
+        </>
+      ) : null}
+      {w.type === 'image' ? (
+        <>
+          <WidgetArt cols={d.cols} rows={d.rows} colours={d.colours} cells={d.cells} />
           {d.caption ? <div class="w-cap">{d.caption}</div> : null}
         </>
       ) : null}
