@@ -123,6 +123,8 @@ struct VoiceUi {
     until: Option<Instant>,
     /// Begun by the wake word: it ends by itself, when the talking stops.
     hands_free: bool,
+    /// When it reached this state, for one that never leaves it.
+    since: Option<Instant>,
 }
 
 /// A touch on the panel, from when it lands until it lifts.
@@ -1672,6 +1674,7 @@ impl App {
             self.voice_ui = VoiceUi::default();
             self.refresh_voice();
         }
+        self.voice_check(now);
         self.wake_tick(now);
         if self.calibration.as_ref().is_some_and(|c| c.since.elapsed() >= CALIBRATE_FOR) {
             self.calibration = None;
@@ -3115,10 +3118,19 @@ impl App {
         voice::find(&self.model.setting_str("mic", ""), &self.asound)
     }
 
+    /// The question from Hermes on screen, which a voice message answers. Never an approval: a
+    /// voice does not say who is speaking, so those take a touch or a key (the service refuses too).
+    fn question(&self) -> Option<String> {
+        self.model.prompt.as_ref().filter(|p| p.kind == "clarify").map(|p| p.id.clone())
+    }
+
     /// Why a hold cannot be a voice message now, or None.
     /// Talking over a reply being read out stops it, so one still being written is no reason.
     fn cannot_talk(&self) -> Option<String> {
-        if !self.model.connected || self.model.state != "ready" {
+        if !self.model.connected || matches!(self.model.state.as_str(), "offline" | "connecting") {
+            return Some("Reconnecting to Hermes. Try again in a moment.".into());
+        }
+        if self.model.state != "ready" {
             return Some("Not connected to Hermes right now.".into());
         }
         if !self.model.voice_available {
@@ -3128,7 +3140,10 @@ impl App {
                 self.model.voice_error.clone()
             });
         }
-        if self.model.turn.is_some() && !self.interrupting {
+        if self.model.prompt.is_some() && self.question().is_none() {
+            return Some("Can't approve by voice. Hold Allow once instead.".into());
+        }
+        if self.model.turn.is_some() && !self.interrupting && self.question().is_none() {
             return Some("Hermes is answering. Wait for it, or stop it first.".into());
         }
         if self.mic().is_none() {
@@ -3138,7 +3153,7 @@ impl App {
     }
 
     fn voice_begin(&mut self) {
-        self.interrupting = self.speaking();
+        self.interrupting = self.talking_over();
         self.hush();
         if self.voice.is_some() || self.cannot_talk().is_some() {
             return;
@@ -3170,12 +3185,18 @@ impl App {
         self.pad_drop(); // the voice message shows where it was
         let Some(r) = &self.voice else { return };
         r.hold();
-        self.voice_ui = VoiceUi { state: "listening".into(), ..Default::default() };
-        self.voice_start = Some(self.op("voice.start", json!({"interrupt": self.interrupting}), Pending::VoiceStart));
+        self.voice_ui = VoiceUi { state: "listening".into(), since: Some(Instant::now()), ..Default::default() };
+        let fields =
+            self.question().map_or_else(|| json!({ "interrupt": self.interrupting }), |id| json!({ "answer": id }));
+        self.voice_start = Some(self.op("voice.start", fields, Pending::VoiceStart));
         self.refresh_voice();
     }
 
     // -- reading replies aloud ----------------------------------------------------------------------
+
+    fn talking_over(&self) -> bool {
+        self.speaking() && self.model.prompt.is_none()
+    }
 
     fn speaking(&self) -> bool {
         self.speech.is_some() || self.clip.is_some()
@@ -3288,6 +3309,24 @@ impl App {
         self.refresh_header();
     }
 
+    /// Once a second: nothing about one voice message may keep the next from starting. A recording
+    /// that has ended is let go (the wake word's end quietly, on the listener's thread), and one
+    /// whose end never came is given up.
+    fn voice_check(&mut self, now: Instant) {
+        self.voice_poll();
+        let after = |s: u64| self.voice_ui.since.is_some_and(|t| now.duration_since(t) > Duration::from_secs(s));
+        if self.voice_ui.state == "listening" && self.voice_ui.hands_free && after(40) {
+            link::log::info("voice: the microphone went quiet part way; opening it again");
+            self.voice_cancel();
+            self.wake = None;
+            self.voice_error("The microphone stopped. Try again.");
+        } else if self.voice_ui.state == "transcribing" && after(60) {
+            link::log::info("voice: no answer about the last message for a minute; given up");
+            self.voice_cancel();
+            self.voice_error("That took too long. Try again.");
+        }
+    }
+
     // -- the wake word ----------------------------------------------------------------------------
 
     /// Once a second: follows `wake_word` in settings.toml (only the file has it, so nothing that
@@ -3319,7 +3358,9 @@ impl App {
         let s = self.sleep_settings();
         let kept_dark = s.off_during_quiet && sleep::in_quiet(s.quiet, self.minute());
         let device = self.mic().filter(|_| {
-            self.model.connected && self.model.state == "ready" && self.model.voice_available && !kept_dark
+            // While Hermes is away too, so that the phrase still gets an answer: why it can't talk.
+            let set_up = matches!(self.model.state.as_str(), "ready" | "offline" | "connecting");
+            self.model.connected && set_up && self.model.voice_available && !kept_dark
         });
         let (Some(settings), Some(device)) = (&self.wake_word, device) else {
             self.wake = None;
@@ -3363,34 +3404,38 @@ impl App {
         }
     }
 
-    /// Someone said the wake word: a voice message, as if a key were held. It opens the clock, as
-    /// any key does, but never touches a question or an approval.
+    /// Someone said the wake word: a voice message, as if a key were held, or the answer to a
+    /// question from Hermes. It opens the clock, as any key does. It never answers an approval,
+    /// and whenever it can't be used the screen says why.
     fn wake_heard(&mut self, recording: Recording) {
-        if self.model.prompt.is_some() || self.voice_busy() {
+        self.voice_poll();
+        if self.voice_busy() {
+            // The screen already shows what it is doing.
+            link::log::info(&format!("wake word: ignored, still {} the last message", self.voice_ui.state));
             recording.cancel();
             return;
         }
-        self.interrupting = self.speaking();
-        if self.interrupting && self.wake_word.as_ref().is_some_and(|w| w.said_in(&self.model.latest_reply())) {
+        if self.speaking() && self.wake_word.as_ref().is_some_and(|w| w.said_in(&self.model.latest_reply())) {
             // The reply itself says the word, so this may be the desk's own voice.
             link::log::info("wake word: ignored, as the reply being read out says it");
             recording.cancel();
             return;
         }
-        if let Some(why) = self.cannot_talk() {
-            recording.cancel();
-            if !self.locked && !self.asleep() {
-                self.voice_error(&why);
-            }
-            return;
-        }
-        self.hush();
         self.input();
         if self.chats.is_some() {
             self.chats_close();
         }
         self.overlays_close();
         self.set_locked(false);
+        self.interrupting = self.talking_over();
+        self.hush();
+        if let Some(why) = self.cannot_talk() {
+            link::log::info(&format!("wake word: not used. {why}"));
+            recording.cancel();
+            self.voice_error(&why);
+            self.kick();
+            return;
+        }
         self.voice = Some(recording);
         self.voice_hold();
         self.voice_ui.hands_free = true;
@@ -3404,6 +3449,7 @@ impl App {
             r.release();
             self.asked = Asked::Sent;
             self.voice_ui.state = "transcribing".into();
+            self.voice_ui.since = Some(Instant::now());
             self.refresh_voice();
         }
     }
@@ -3514,7 +3560,11 @@ impl App {
                     _ => "",
                 },
             ),
-            "error" => (v.error.clone(), ""),
+            // One line each: what is wrong, then what to do.
+            "error" => match v.error.split_once(". ") {
+                Some((what, then)) => (what.to_string(), then),
+                None => (v.error.clone(), ""),
+            },
             _ => (String::new(), ""),
         };
         let level = if v.state == "listening" { self.voice.as_ref().map(|r| r.level()).unwrap_or(0.0) } else { 0.0 };

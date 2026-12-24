@@ -31,7 +31,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import config
-from .errors import LanternError, NeedsSignIn
+from .errors import LanternError, NeedsSignIn, NotReady
 
 log = logging.getLogger("lantern.auth")
 
@@ -299,6 +299,8 @@ class Auth:
                               json.dumps({"refresh_token": self.creds.get("refresh_token"),
                                           "provider": self.creds.get("provider") or "basic"}).encode(),
                               {"Accept": "application/json", "Content-Type": "application/json"}, 20, 1_000_000)
+        if response.status >= 500:  # a Hermes that is starting, not one that refuses: keep the sign-in
+            raise NotReady("Hermes is not ready yet.")
         if response.status != 200:
             log.info("token refresh refused (%s)", response.status)
             return False
