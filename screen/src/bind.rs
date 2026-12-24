@@ -1507,8 +1507,13 @@ impl App {
         let portrait = d.height > d.width;
         let list_lines = if mini { 2 } else { 3 };
         let dark = self.dark();
-        let widgets: Vec<WidgetData> =
-            self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).map(|w| w.coloured(dark)).collect();
+        let widgets: Vec<WidgetData> = self
+            .model
+            .widgets
+            .iter()
+            .filter_map(|w| widget(w, list_lines, mini, portrait))
+            .map(|w| w.coloured(dark))
+            .collect();
         let music = self.playing(widgets.is_empty());
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
         self.ui().set_music(music);
@@ -3652,8 +3657,19 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, ta
     rows
 }
 
-/// One lock-screen widget, drawn by its type (ui/src/components/Widgets.tsx).
-fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
+/// One of the desk's own readings (a `system` widget): "62% of 1.9 GB", or "62%" on a narrow card.
+fn reading(percent: Option<&Value>, total_gb: Option<f64>, narrow: bool) -> Option<String> {
+    let percent = percent?.as_f64()?;
+    Some(match total_gb.filter(|_| !narrow) {
+        Some(gb) if gb >= 10.0 => format!("{percent:.0}% of {gb:.0} GB"),
+        Some(gb) => format!("{percent:.0}% of {gb:.1} GB"),
+        None => format!("{percent:.0}%"),
+    })
+}
+
+/// One lock-screen widget, drawn by its type. A type the service accepts (`TYPES` in
+/// src/lantern/widgets.py) needs a case here, or it is not shown.
+fn widget(w: &Value, list_lines: usize, mini: bool, portrait: bool) -> Option<WidgetData> {
     let kind = w.get("type").and_then(Value::as_str)?.to_string();
     let d = w.get("data").cloned().unwrap_or(Value::Null);
     let title = w.get("title").and_then(Value::as_str).unwrap_or("").to_string();
@@ -3725,6 +3741,22 @@ fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
             out.progress = d.get("value").and_then(Value::as_f64).unwrap_or(0.0) as f32;
             out.big = format!("{}%", (out.progress * 100.0).round()).into();
             out.line = d.get("caption").and_then(Value::as_str).unwrap_or("").into();
+        }
+        "system" => {
+            let narrow = mini && portrait && !out.wide;
+            let total = |k: &str, per: f64| d.get(k).and_then(Value::as_f64).map(|n| n / per);
+            let lines: Vec<WidgetLine> = [
+                ("CPU", reading(d.get("cpu"), None, narrow)),
+                ("Memory", reading(d.get("memory"), total("memory_total_mb", 1024.0), narrow)),
+                ("Storage", reading(d.get("storage"), total("storage_total_gb", 1.0), narrow)),
+            ]
+            .into_iter()
+            .filter_map(|(text, detail)| Some(WidgetLine { text: text.into(), detail: detail?.into() }))
+            .collect();
+            if lines.is_empty() {
+                out.line = "Reading this machine".into();
+            }
+            out.lines = ModelRc::new(VecModel::from(lines));
         }
         _ => return None,
     }
@@ -3865,6 +3897,40 @@ pub fn picture_thread(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use slint::Model;
+
+    /// Each line of a widget, as "text detail".
+    fn lines(w: &super::WidgetData) -> Vec<String> {
+        w.lines.iter().map(|l| format!("{} {}", l.text, l.detail)).collect()
+    }
+
+    #[test]
+    fn every_widget_type_the_service_takes_is_drawn() {
+        let source = include_str!("../../src/lantern/widgets.py");
+        let types = source.lines().find(|l| l.starts_with("TYPES = (")).expect("TYPES in widgets.py");
+        let names: Vec<&str> = types.split('"').skip(1).step_by(2).collect();
+        assert!(names.contains(&"system"), "{names:?}");
+        // "image" is not drawn here yet.
+        for name in names.into_iter().filter(|n| *n != "image") {
+            let w = json!({"id": "a", "type": name, "title": "A", "zone": "UTC", "data": {}});
+            assert!(super::widget(&w, 2, true, false).is_some(), "no drawing for a {name} widget");
+        }
+    }
+
+    #[test]
+    fn the_desks_own_readings_are_three_lines() {
+        let data = json!({"cpu": 7, "memory": 62, "memory_used_mb": 1180, "memory_total_mb": 1896,
+                          "storage": 23, "storage_used_gb": 6.6, "storage_total_gb": 28.9});
+        let w = json!({"id": "pi", "type": "system", "title": "Lantern", "size": "small", "data": data});
+        let shown = super::widget(&w, 2, true, false).unwrap();
+        assert_eq!(lines(&shown), ["CPU 7%", "Memory 62% of 1.9 GB", "Storage 23% of 29 GB"]);
+        let narrow = super::widget(&w, 2, true, true).unwrap();
+        assert_eq!(lines(&narrow), ["CPU 7%", "Memory 62%", "Storage 23%"]);
+        let waiting = super::widget(&json!({"type": "system", "data": {}}), 2, true, false).unwrap();
+        assert_eq!(waiting.line, "Reading this machine");
+    }
+
     #[test]
     fn long_titles_are_shortened_and_the_rest_left_alone() {
         assert_eq!(super::shorten("Clair de lune", 45), "Clair de lune");
