@@ -4,6 +4,8 @@ The desk's state lives under one directory: ``$LANTERN_HOME``, else ``/var/lib/l
 service runs as the ``lantern`` system user on the device, else ``~/.config/lantern``.
 
     config.json       the Hermes address and this device's name
+    spotify.json      the sign-in for what is playing on the lock screen; mode 0600, and only
+                      the service and ``lantern spotify`` read it
     credentials.json  the signed-in session (and, if chosen, the password); mode 0600
     openrouter-key    the key for turning speech into text (voice messages); mode 0600, and only
                       the service reads it: it never crosses the local API
@@ -87,6 +89,9 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "short_reply_words": 0,
     # The lock screen (clock and widgets) after this long without use; 0 never.
     "lock_after_s": 120,
+    # What is playing on Spotify, on the native screen's lock screen, once `lantern spotify` has
+    # signed the desk in. Until then this does nothing.
+    "now_playing": True,
     # The small display without touch: the key that is the one button ("" for the usual ones: the
     # button on the header, a mouse's left button, a small pad's keys), and what it does on an
     # approval ("tap": a tap allows once and a hold denies; "hold": a tap moves between the two and
@@ -171,7 +176,7 @@ _CHOICES = {
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
 }
-_BOOLS = ("sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
+_BOOLS = ("now_playing", "sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
           "off_during_quiet")
 _UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "brightness": (0.05, 1.0),
          "wake_sensitivity": (0.05, 0.95)}
@@ -239,6 +244,7 @@ HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "sounds", 
 _HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
 OWNER_ONLY: Dict[str, str] = {
     "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
+    "now_playing": "Whether anyone in the room can see what is playing is the owner's to decide.",
     "hermes_tools": "Which tools Hermes has is the owner's to decide.",
     "hermes_screenshots": "Whether Hermes may see the screen is the owner's to decide, in settings.toml only.",
     "button": "It decides how approvals are answered, which is the owner's alone.",
@@ -303,6 +309,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                "chat itself, shared with the phone and computer, is not changed"),
     "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen that "
                                    "sent the message shows at once (about 55 on the 2.8 inch panel)"),
+    "now_playing": ("sleep", "Show what is playing on Spotify on the native screen's lock screen, where anyone in "
+                             "the room can see it. Needs lantern spotify once"),
     "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its lock screen (the "
                              "clock and widgets), if lock_after_s is not sooner. 0: never"),
     "off_after_s": ("sleep", "Seconds with nothing new before the small display switches off. 0: never"),
@@ -580,7 +588,7 @@ LABELS: Dict[str, str] = {
     "text_size": "Text size", "theme": "Theme", "colours": "Look", "accent": "Highlight colour", "font": "Typeface",
     "brightness": "Brightness", "touch_keyboard": "On-screen keyboard", "default_profile": "Bot",
     "new_chat_after_s": "New chat after", "conversations": "Many chats", "short_replies": "Short answers",
-    "short_reply_words": "Words in a short answer", "dim_after_s": "Rest after", "off_after_s": "Off after",
+    "short_reply_words": "Words in a short answer", "now_playing": "Spotify when locked", "dim_after_s": "Rest after", "off_after_s": "Off after",
     "lock_after_s": "Lock after", "quiet_start": "Quiet from", "quiet_end": "Quiet until",
     "off_during_quiet": "Off all through quiet hours", "read_aloud": "Read replies aloud",
     "speech_volume": "Reading volume", "sounds": "Thinking sounds", "sound_volume": "Sounds volume",

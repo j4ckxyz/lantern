@@ -135,6 +135,7 @@ export interface Settings {
   speech_volume: number
   read_aloud: boolean
   brightness: number
+  now_playing: boolean
   dim_after_s: number
   off_after_s: number
   quiet_start: string
@@ -222,6 +223,7 @@ export const DEFAULT_SETTINGS: Settings = {
   speech_volume: 0.8,
   read_aloud: false,
   brightness: 0.8,
+  now_playing: true,
   dim_after_s: 120,
   off_after_s: 600,
   quiet_start: '23:00',
