@@ -97,11 +97,10 @@ export struct MusicData {
     // The artists, or the podcast
     by: string,
     art: image,
+    // The artwork takes the lock screen; without it, the words show in a card
     has-art: bool,
     art-loaded: bool,
     art-size: length,
-    // The words under the artwork (the small panel's landscape), not beside it
-    stacked: bool,
 }
 
 // One row of the lock screen: one widget, or two side by side.
