@@ -5,9 +5,9 @@
 //! (`RepaintBufferType::ReusedBuffer`) and says which part that was; only that part is copied
 //! to the panel. On an SPI panel this is what makes small changes cost small writes.
 //!
-//! Outputs: memory (screenshots, tests, Hermes's `look_at_screen`), and a Linux framebuffer
-//! (fbtft's, found by its driver's name). DRM (mipi-dbi-spi, the Touch Display 2) is designed in
-//! docs/native-ui.md and not written yet.
+//! Outputs: memory (screenshots, tests, Hermes's `look_at_screen`), and a Linux framebuffer: fbtft's,
+//! found by its driver's name, or the one the kernel keeps for a display on HDMI or DSI (the Touch
+//! Display 2), turned here when the panel is mounted the other way round.
 
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
@@ -313,7 +313,47 @@ pub fn find_fb(setting: &str, root: &std::path::Path) -> Option<String> {
     pick.map(|(n, _)| format!("/dev/fb{n}"))
 }
 
-/// A Linux framebuffer (fbtft's, or any other).
+/// A part of the picture on a panel turned from it: where it goes there, and how to walk the picture
+/// along a row of the panel (`right`) and down to the next (`down`) from `start`.
+#[derive(Debug, PartialEq)]
+struct Part {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    start: isize,
+    right: isize,
+    down: isize,
+}
+
+/// `rect` of a picture `width` by `height`, on a panel that shows it turned clockwise by `turn` degrees.
+fn turned((x, y, w, h): (u32, u32, u32, u32), width: u32, height: u32, turn: u32) -> Part {
+    let (w, h) = (w.min(width.saturating_sub(x)), h.min(height.saturating_sub(y)));
+    let at = |x: u32, y: u32| y as isize * width as isize + x as isize;
+    if w == 0 || h == 0 {
+        return Part { x: 0, y: 0, w: 0, h: 0, start: 0, right: 0, down: 0 };
+    }
+    let (r, b, line) = (x + w - 1, y + h - 1, width as isize);
+    match turn {
+        90 => Part { x: height - 1 - b, y: x, w: h, h: w, start: at(x, b), right: -line, down: 1 },
+        180 => Part { x: width - 1 - r, y: height - 1 - b, w, h, start: at(r, b), right: -1, down: -line },
+        270 => Part { x: y, y: width - 1 - r, w: h, h: w, start: at(r, y), right: line, down: -1 },
+        _ => Part { x, y, w, h, start: at(x, y), right: 1, down: line },
+    }
+}
+
+/// How large to draw on a display of `w` by `h` pixels that nobody gave a scale for: small panels as
+/// they are, others so that the short side is about 360, as the wide layout is drawn for.
+pub fn scale_for(w: u32, h: u32) -> f32 {
+    let short = w.min(h) as f32;
+    if short < 600.0 {
+        1.0
+    } else {
+        (short / 360.0 * 4.0).floor() / 4.0
+    }
+}
+
+/// A Linux framebuffer (fbtft's, or any other: HDMI and the Touch Display 2 through the kernel's own).
 ///
 /// Frames are written through a shared mapping: fbtft's deferred I/O then sends only the rows
 /// whose memory pages changed. (A `write()` to an fbtft device marks the whole panel dirty, so it
@@ -326,6 +366,10 @@ pub struct Fbdev {
     line: u32,
     offset: u64,
     map: Option<Mapping>,
+    /// How far the panel shows the picture turned, clockwise: 0, 90, 180 or 270.
+    pub turn: u32,
+    /// An fbtft panel: on SPI, so slow to send to.
+    pub spi: bool,
 }
 
 struct Mapping {
@@ -385,40 +429,49 @@ impl Fbdev {
             );
             (smem_len > 0 && ptr != libc::MAP_FAILED).then(|| Mapping { ptr: ptr.cast(), len: smem_len })
         };
-        Ok(Fbdev { file, width, height, bpp, line, offset, map })
+        let spi = fix.starts_with(b"fb_"); // the driver's name comes first
+        Ok(Fbdev { file, width, height, bpp, line, offset, map, turn: 0, spi })
     }
 
     pub fn depth16(&self) -> bool {
         self.bpp == 16
     }
 
+    /// Copies the changed parts of the picture to the panel, turned as it is mounted.
     fn present(&mut self, pixels: &Pixels, width: u32, rects: &[(u32, u32, u32, u32)]) {
         use std::os::unix::fs::FileExt;
         let bytes = (self.bpp / 8) as usize;
-        for &(x, y, w, h) in rects {
-            let (x, w) = (x.min(self.width), w.min(self.width.saturating_sub(x)));
-            let mut row = Vec::with_capacity(w as usize * bytes);
-            for yy in y..(y + h).min(self.height) {
+        let count = match pixels {
+            Pixels::Rgb565(px) => px.len(),
+            Pixels::Rgb888(px) => px.len(),
+        };
+        let mut row = Vec::with_capacity(self.width as usize * bytes);
+        for &rect in rects {
+            let part = turned(rect, width, count as u32 / width.max(1), self.turn);
+            for yy in part.y..(part.y + part.h).min(self.height) {
                 row.clear();
-                let start = (yy * width + x) as usize;
+                let from = part.start + (yy - part.y) as isize * part.down;
+                let along = (0..part.w.min(self.width.saturating_sub(part.x)) as isize)
+                    .map(|i| (from + i * part.right) as usize);
                 match pixels {
-                    Pixels::Rgb565(px) if self.bpp == 16 => {
-                        for p in &px[start..start + w as usize] {
-                            row.extend_from_slice(&p.0.to_ne_bytes());
-                        }
-                    }
+                    Pixels::Rgb565(px) if self.bpp == 16 => along.for_each(|i| row.extend(px[i].0.to_ne_bytes())),
                     Pixels::Rgb888(px) if self.bpp == 32 => {
-                        for p in &px[start..start + w as usize] {
-                            row.extend_from_slice(&u32::from_be_bytes([0, p.r, p.g, p.b]).to_ne_bytes());
-                        }
+                        along.for_each(|i| row.extend(u32::from_be_bytes([0, px[i].r, px[i].g, px[i].b]).to_ne_bytes()))
                     }
                     _ => return,
                 }
-                let at = self.offset + yy as u64 * self.line as u64 + (x as u64) * bytes as u64;
+                let at = self.offset + yy as u64 * self.line as u64 + part.x as u64 * bytes as u64;
                 match &self.map {
                     Some(m) if at as usize + row.len() <= m.len => {
-                        // SAFETY: the range was just checked against the mapping's length.
-                        unsafe { std::ptr::copy_nonoverlapping(row.as_ptr(), m.ptr.add(at as usize), row.len()) }
+                        // SAFETY: the range was just checked against the mapping's length, and this
+                        // thread is the only one that writes it.
+                        let there = unsafe { std::slice::from_raw_parts_mut(m.ptr.add(at as usize), row.len()) };
+                        // A row left alone is a row fbtft need not send: a scene is drawn whole every
+                        // frame, but often only part of it moved. (Other displays have no such cost,
+                        // and their memory may be slow to read back.)
+                        if !self.spi || *there != row[..] {
+                            there.copy_from_slice(&row);
+                        }
                     }
                     _ => {
                         let _ = self.file.write_at(&row, at);
@@ -439,6 +492,43 @@ impl Fbdev {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every turn, a piece at a time, against the plain definition of turning a picture.
+    #[test]
+    fn a_turned_panel_shows_the_whole_picture_whatever_part_changed() {
+        let (w, h) = (5u32, 3u32);
+        for turn in [0, 90, 180, 270] {
+            let (pw, ph) = if turn % 180 == 0 { (w, h) } else { (h, w) };
+            let mut panel = vec![-1isize; (pw * ph) as usize];
+            for rect in [(0, 0, 2, 3), (2, 0, 3, 1), (2, 1, 9, 9), (7, 0, 1, 1)] {
+                let p = turned(rect, w, h, turn);
+                for yy in 0..p.h {
+                    for xx in 0..p.w {
+                        panel[((p.y + yy) * pw + p.x + xx) as usize] =
+                            p.start + yy as isize * p.down + xx as isize * p.right;
+                    }
+                }
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    let (px, py) = match turn {
+                        90 => (h - 1 - y, x),
+                        180 => (w - 1 - x, h - 1 - y),
+                        270 => (y, w - 1 - x),
+                        _ => (x, y),
+                    };
+                    assert_eq!(panel[(py * pw + px) as usize], (y * w + x) as isize, "{turn}: {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_scale_for_every_display() {
+        for (w, h, scale) in [(320, 240, 1.0), (800, 480, 1.0), (720, 1280, 2.0), (1024, 600, 1.5), (1920, 1080, 3.0)] {
+            assert_eq!(scale_for(w, h), scale, "{w}x{h}");
+        }
+    }
 
     #[test]
     fn the_panel_by_its_driver() {

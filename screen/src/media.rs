@@ -24,7 +24,7 @@ pub struct Picture {
 
 /// Where a picture comes from, on the service.
 pub fn source_path(url: &str) -> Option<String> {
-    if url.starts_with("/media/") || url.starts_with("/avatar/") || url.starts_with("/proxy/image?") {
+    if ["/media/", "/avatar/", "/proxy/image?", "/art/", "/scene/picture/"].iter().any(|p| url.starts_with(p)) {
         Some(url.to_string())
     } else if url.starts_with("https://") || url.starts_with("http://") {
         Some(format!("/proxy/image?url={}", percent(url)))

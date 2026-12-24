@@ -1,5 +1,5 @@
-"""What is playing on Spotify, for the lock screen. The desk asks Spotify itself, so nothing here
-uses Hermes's model or its Spotify sign-in.
+"""What is playing, for the lock screen: on the owner's Jellyfin (jellyfin.py), else on Spotify. The
+desk asks them itself, so nothing here uses Hermes's model or its Spotify sign-in.
 
 ``lantern spotify`` signs the desk in (PKCE: a Client ID and no secret) for one permission,
 ``user-read-currently-playing``: it can see what is playing and nothing else. It cannot control
@@ -8,7 +8,9 @@ playback, or read playlists, the library or the account. What is kept (``spotify
 access token stays in memory. Spotify ends a sign-in after six months.
 
 The service asks only while the lock screen shows and the ``now_playing`` setting is on, and
-forgets the track as soon as either stops. The screen gets words and a picture's address on the
+forgets the track as soon as either stops. A scene that follows the music (scenes.py) is the one
+exception: while it shows, the last track and its cover are kept (``art.json``, ``art.bin``), so the
+wallpaper stays when the music ends. The screen gets words and a picture's address on the
 service, never a token. Nothing here logs the token or what is playing.
 """
 
@@ -26,10 +28,10 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from . import config
+from . import config, jellyfin
 from .errors import LanternError
 from .links import proxied
 
@@ -201,11 +203,11 @@ def read_track(answer: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     if item.get("type") == "episode":
         show = item.get("show") if isinstance(item.get("show"), dict) else {}
-        return {"kind": "episode", "title": title, "by": _words(show.get("name")),
+        return {"kind": "episode", "source": "spotify", "title": title, "by": _words(show.get("name")),
                 "art": _art(item.get("images") or show.get("images"))}
     artists = item.get("artists") if isinstance(item.get("artists"), list) else []
     album = item.get("album") if isinstance(item.get("album"), dict) else {}
-    return {"kind": "track", "title": title,
+    return {"kind": "track", "source": "spotify", "title": title,
             "by": ", ".join(filter(None, (_words(a.get("name")) for a in artists if isinstance(a, dict)))),
             "art": _art(album.get("images"))}
 
@@ -213,8 +215,14 @@ def read_track(answer: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 class Music:
     """The track on the lock screen, asked for only while ``wanted`` says someone could see it."""
 
-    def __init__(self, home: Path, emit: Callable[[Dict[str, Any]], None], wanted: Callable[[], bool]):
+    def __init__(self, home: Path, emit: Callable[[Dict[str, Any]], None], wanted: Callable[[], bool],
+                 follow: Callable[[], bool] = lambda: False,
+                 cover: Optional[Callable[[str], Awaitable[Tuple[bytes, str]]]] = None,
+                 restyle: Callable[[], bool] = lambda: False):
         self.home, self.emit, self.wanted = home, emit, wanted
+        self.follow, self.cover, self.restyle = follow, cover, restyle  # for a scene that follows the music
+        saved = config.read_json(home / "art.json", None)
+        self.last: Optional[Dict[str, Any]] = saved if isinstance(saved, dict) and saved.get("title") else None
         self.track: Optional[Dict[str, Any]] = None
         self._access, self._access_until = "", 0.0
         self._for = ""  # the refresh token the access token came from
@@ -236,20 +244,75 @@ class Music:
 
     def check(self) -> None:
         """Something changed (the lock, the setting, the sign-in): look again now."""
-        if not self.wanted() or not signed_in(self.home):
+        if not self.wanted() or not self._anywhere():
             self._show(None)
+        if self.last and not self.follow():
+            self._forget()
         self._wake.set()
+
+    def _anywhere(self) -> bool:
+        return signed_in(self.home) or jellyfin.configured(self.home)
+
+    # -- the last cover, for a scene that follows the music -----------------------------------------
+
+    def art(self) -> Optional[Dict[str, Any]]:
+        """The track a scene may follow: the one playing, or the last. None unless a scene does."""
+        if self.last is None or not self.follow():
+            return None
+        out = {k: self.last.get(k) for k in ("title", "by", "source", "cover")}
+        out["playing"] = self.track is not None
+        out["restyle"] = self.last.get("source") != "spotify" or self.restyle()
+        return out
+
+    def art_bytes(self) -> Tuple[bytes, str]:
+        try:
+            return (self.home / "art.bin").read_bytes(), str((self.last or {}).get("mime") or "image/jpeg")
+        except OSError:
+            raise LanternError("No such picture.") from None
+
+    def _forget(self) -> None:
+        self.last = None
+        for name in ("art.json", "art.bin"):
+            (self.home / name).unlink(missing_ok=True)
+        self.emit({"type": "art", "art": None})
+
+    async def _remember(self, track: Optional[Dict[str, Any]]) -> None:
+        """Keep the cover of what is playing, once, while a scene follows it."""
+        if not self.follow():
+            return
+        if track is not None and (self.last is None or any(self.last.get(k) != track.get(k) for k in ("title", "by", "art"))):
+            new = {k: track.get(k) for k in ("title", "by", "source", "art")}
+            if track.get("art") and self.cover is not None:
+                try:
+                    body, mime = await self.cover(str(track["art"]))
+                    # Its own address by its contents, so the screen knows a new one from the same again.
+                    new.update(mime=mime, cover=f"/art/now?v={hashlib.sha256(body).hexdigest()[:12]}")
+                    part = self.home / "art.part"
+                    part.write_bytes(body)
+                    part.replace(self.home / "art.bin")
+                except (LanternError, OSError) as exc:
+                    log.info("the cover could not be fetched: %s", type(exc).__name__)
+            self.last = new
+            config.write_private(self.home / "art.json", json.dumps(new) + "\n")
+
+    def _tell_art(self) -> None:
+        now = self.art()
+        if now != getattr(self, "_told", None):
+            self._told = now
+            self.emit({"type": "art", "art": now})
 
     def _show(self, track: Optional[Dict[str, Any]]) -> None:
         if track != self.track:
             self.track = track
             self.emit({"type": "music", "music": self.public()})
+        if self.last:
+            self._tell_art()
 
     async def _loop(self) -> None:
         while True:
             self._wake.clear()
             wait: Optional[float] = None  # until something changes
-            if self.wanted() and signed_in(self.home):
+            if self.wanted() and self._anywhere():
                 wait = self._not_before - time.monotonic()
                 if wait <= 0:
                     wait = await self._ask()
@@ -262,6 +325,22 @@ class Music:
 
     async def _ask(self) -> float:
         """Ask once and show the answer. Returns how long to wait before the next."""
+        saved = jellyfin.load(self.home)
+        if saved:
+            try:
+                client = jellyfin.Client(saved["url"], saved["key"], str(saved.get("user") or ""))
+                track = await asyncio.to_thread(client.playing)
+            except LanternError as exc:
+                log.info("%s", exc)
+                track = None
+            if track is not None and self.wanted():
+                self._fresh = time.monotonic()
+                await self._remember(track)
+                self._show(track)
+                return PLAYING_S
+        if not signed_in(self.home):
+            self._show(None)
+            return QUIET_S
         try:
             answer = await asyncio.to_thread(self._playing)
         except NotSignedIn as exc:
@@ -279,6 +358,7 @@ class Music:
         self._fresh = time.monotonic()
         # The lock may have opened, or the setting gone off, while Spotify was answering.
         track = read_track(answer) if self.wanted() else None
+        await self._remember(track)
         self._show(track)
         if track is None:
             return QUIET_S

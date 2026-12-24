@@ -84,6 +84,13 @@ class Bridge:
                     return _bytes(200, body, mime, cache="private, max-age=86400",
                                   extra={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
                 return _bytes(200, body, mime, cache="private, max-age=86400")
+            if path == "/art/now":
+                return _bytes(200, *self.service.music.art_bytes())
+            if path.startswith("/art/jellyfin/"):
+                body, mime = await self.service.jellyfin_picture(path[len("/art/jellyfin/"):])
+                return _bytes(200, body, mime, cache="private, max-age=86400")
+            if path.startswith("/scene/picture/"):
+                return _bytes(200, *self.service.desk.scenes.picture_bytes(path[len("/scene/picture/"):]))
             if path.startswith("/avatar/"):
                 return await self._avatar(path[len("/avatar/"):])
             return _plain(404, "Not found.")

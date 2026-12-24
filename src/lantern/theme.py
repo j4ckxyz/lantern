@@ -219,6 +219,15 @@ def look_source(name: str, base: Optional[Path] = None) -> str:
     return "yours, over the desk's own" if name in PRESETS else "yours"
 
 
+def look_of(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """A look's file as a theme, checked."""
+    raw = dict(raw)
+    schema = raw.pop("schema", SCHEMA)
+    if not isinstance(schema, int) or isinstance(schema, bool) or not 1 <= schema <= SCHEMA:
+        raise ThemeError(f"schema is {SCHEMA}, the layout of a look this Lantern reads.")
+    return clean_theme(raw)
+
+
 def load_look(name: str, base: Optional[Path] = None) -> Tuple[Dict[str, Any], str]:
     """The look called ``name``, checked, and "" or the reason it cannot be used (then the look
     is the desk's own). Yours in themes/ wins over the desk's own with the same name."""

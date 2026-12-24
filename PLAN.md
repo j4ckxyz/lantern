@@ -126,6 +126,26 @@ Asked for on 19 November 2026, after the first build:
   an address it is given: any Google Fonts family, from Google's repository, each file checked
   against its listing's git checksum. Only font files and a licence are written, into a folder of
   their own, through `links.py`.
+- **The lock screen is Hermes's to draw** (24 December 2026). Hermes may put anything it can draw on the
+  lock screen: pixel art, animation, wallpapers, the cover of what is playing ([scenes](docs/scenes.md)).
+  A scene is data the service checks and the screen draws, so nothing in one can run. What data cannot say, a
+  program can: a script Hermes writes, off until the owner allows it, in a process that has given up everything
+  but drawing. Hermes gets a preview, never the lock screen itself. With more in its reach, its reach is
+  narrower: only over Tailscale, by groups of tools the owner picks (`hermes_may`), and every change can be
+  undone (`lantern undo`). The line of 17 December stands: the lock, approvals, the microphone, secrets and
+  these permissions stay the owner's.
+  New on the device, all in the one screen program: `rhai` (the scripts' language; it has no way to reach a file or
+  the network, which a Lua or JavaScript engine would need taken out, and it is pure Rust, so nothing to install) and
+  `font8x8` (public-domain bitmaps for pixel-art words). The service needed nothing new.
+- **As open as a Linux desktop, in files** (24 December 2026). How the desk looks is a handful of TOML files that
+  Hermes and the owner both edit ([the desk's files](docs/desk-files.md)): what shows and when (`desk.toml`), scenes,
+  looks and pictures. Hermes is refused far less, because it can compose what no tool is named after, and reads a guide
+  that says how (`desk_guide`). It writes by name, never by path; a file is checked before it is written and undone with
+  its text as it was; and settings, permissions, secrets and the system are not among them. A picture may come from
+  Hermes's own machine, by the way the pictures in its replies already do. Refusals are logged with their reasons.
+- **Bigger displays through fbdev** (24 December 2026). HDMI and the Touch Display 2 are drawn through the framebuffer
+  the kernel keeps for them, by the code that draws the SPI panel, with the picture turned if need be. Driving DRM
+  directly would add page flips (no tearing) and several hundred lines; it waits until tearing is seen to matter.
 - **A message's menu** (19 November 2026). Hold a message (480 ms) or right-click it: six emoji
   reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
   only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply
@@ -426,7 +446,8 @@ without you**; Settings shows "Version 0.3.1 is available".
   - **Token:** the bridge listens only on `127.0.0.1` and requires a per-boot token, which only the
     screen's account can read.
   - **Agent output** becomes a closed set of blocks, HTML shown as text, and links open nothing.
-- **No listening ports** besides Tailscale's own. CI checks with `ss -ltnu` in the image tests.
+- **Listening ports:** the desk's tools for Hermes (8771), on its Tailscale address only, for callers on the tailnet
+  with the desk's token, unless the owner sets `hermes_from = "anywhere"`. Nothing else but Tailscale's own and SSH.
 - **Outbound fetches** for link previews and remote images refuse private, loopback,
   link-local and tailnet addresses (except your Hermes host), cap size and time, and send no
   cookies. Only the linked site sees the request; no third party is involved.

@@ -40,10 +40,15 @@ type included, is drawn in `screen/` and nowhere else.
 | `src/lantern/address.py` | What someone types as their Hermes address: typos repaired, the likely URLs ranked (Tailscale, home network, https proxy) |
 | `src/lantern/pairing.py` | Setting the desk up from a phone: a one-time page on the local network with a QR code and a short code |
 | `src/lantern/mcp.py` | The desk as an MCP server for Hermes (Streamable HTTP, tools only, bearer token). `look_at_screen` answers with a picture, and only when settings.toml allows it |
-| `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, and what the tools do |
+| `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, what the tools do, who may reach them (`hermes_from`) and which are allowed (`hermes_may`) |
 | `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, and fetching the ones that get their own data |
 | `src/lantern/parts.py` | The parts of a `custom` widget, which Hermes lays out itself: the fields each takes, its limits, the values it may name (`DESK_VALUES` is all it may say about this computer) and the help Hermes reads. Drawn by `screen/src/parts.rs`; a test keeps the icons in step |
-| `src/lantern/music.py` | What is playing on Spotify, for the lock screen: `lantern spotify`'s sign-in (`spotify.json`, 0600, one read-only permission) and asking Spotify, only while the lock screen shows |
+| `src/lantern/music.py` | What is playing on Jellyfin or Spotify, for the lock screen: `lantern spotify`'s sign-in (`spotify.json`, 0600, one read-only permission), asking only while the lock screen shows, and the last cover while a scene follows it |
+| `src/lantern/jellyfin.py` | The owner's own Jellyfin: who plays what, and covers. The key (`jellyfin.json`, 0600) goes in a header to the one address the owner gave, never past a redirect, never to the screen or Hermes |
+| `src/lantern/scenes.py` | Scenes, Hermes's art for the lock screen: every number checked here, drawn by `screen/src/scene.rs`. Kept as `scenes/NAME.toml` beside settings.toml, with `pictures/` |
+| `src/lantern/deskfiles.py` | The files Hermes and the owner both edit (`desk.toml`, scenes, looks, pictures): names only, checked before writing, read again when they change; the rules; the chat's background ([docs/desk-files.md](docs/desk-files.md)). Never settings, permissions or secrets |
+| `src/lantern/guide.py` | What Hermes reads before changing the desk's look (`desk_guide`); a test checks its examples |
+| `src/lantern/changes.py` | What Hermes changed and how it was before, for `undo_change` and `lantern undo` |
 | `src/lantern/theme.py` | Looks (the desk's own, and files in `/etc/lantern/themes/`) and the colours Hermes may choose over them, all checked for contrast and for black edges |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
 | `src/lantern/stt.py` | Voice messages to text through OpenRouter: silence trimmed, WAV, one kept-alive HTTPS connection. Only the service calls it, with the key in `openrouter-key` (0600); nothing here logs the key, the audio or the words |
@@ -87,7 +92,8 @@ it with `-o faulthandler_timeout=20`.
    docstring.
 2. **The screen never holds a credential** and never reaches the network except through the
    service. Every remote fetch goes through `links.py`, which refuses private and tailnet
-   addresses.
+   addresses. The one exception is the
+   owner's own Jellyfin, at the address the owner typed (`jellyfin.py`).
 3. **Agent output is untrusted.** The screen turns Markdown into a closed set of blocks and
    shows HTML as text; nothing opens or runs.
 4. **Approvals from the desk are "once" or "deny"**, enforced in the service, not only the screen.

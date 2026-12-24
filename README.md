@@ -28,6 +28,8 @@ version is still in the history.
 | **Asks before risky things** | When Hermes wants approval for a command, the desk shows exactly what will run. From the desk you can allow it once or deny it, nothing broader |
 | **Touch, a keyboard or one button** | Everything works by touch alone or with a keyboard, setting up included; with no keyboard, a tap opens one on the screen. One button does everything but typing |
 | **A lock screen Hermes fills in** | After a while the desk shows a large clock and widgets: the weather, the desk's own load, the time somewhere else, your inbox, anything. The desk is one of Hermes's MCP servers as soon as you sign in, so you just ask Hermes for them; it can design new ones itself, and widgets can fetch their own data, or Hermes keeps them up to date. Hermes can also change the desk's colours, lock it, open chats and change its settings for you, and put them back |
+| **A lock screen Hermes draws** | Ask for a snowy village in pixel art, a wallpaper in the colours of the album that is playing, or something odder, and Hermes draws it, animates it and checks a preview first. It is data the desk checks, not code; small programs can be allowed too, shut in where they can only draw ([scenes](docs/scenes.md)). `lantern undo` takes back anything Hermes changed |
+| **Yours to the last pixel** | A photo behind the chat, a scene for December, another look after nine: plain files Hermes writes for you and you can edit, checked, and undone with one command ([the desk's files](docs/desk-files.md)) |
 | **Set up in a minute** | Type your Hermes address and sign-in on the desk (a bare name is enough), over SSH, or from your phone with `lantern pair` |
 | **Built like an appliance** | A quiet boot and no console. Logs and swap stay in RAM to spare the SD card. It reconnects by itself and says plainly why when it cannot |
 
@@ -63,8 +65,8 @@ the desk to reach it:
 or your own https address behind a reverse proxy. You also need:
 
 - a Raspberry Pi 4 (2 GB is plenty), a 2.8-inch ILI9341 SPI panel with touch, wired to the Pi's
-  pins ([docs/small-display.md](docs/small-display.md) has the wiring, with no soldering needed), and
-  a microSD card;
+  pins ([docs/small-display.md](docs/small-display.md) has the wiring, with no soldering needed), or a Touch
+  Display 2 or HDMI display ([docs/big-display.md](docs/big-display.md)), and a microSD card;
 - optionally a USB microphone to talk to it, a keyboard, and a Bluetooth speaker.
 
 1. **Get Hermes ready** (once). Paste [prompts/setup-hermes.md](prompts/setup-hermes.md) into a chat

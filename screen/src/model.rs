@@ -3,6 +3,7 @@
 //!
 //! This is the one copy of the screen's state logic.
 
+use crate::scene::Art;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -117,7 +118,7 @@ pub struct Choice {
     pub label: String,
 }
 
-/// What is playing on Spotify (the service's `music`).
+/// What is playing (the service's `music`).
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct Track {
     pub title: String,
@@ -125,6 +126,9 @@ pub struct Track {
     pub by: String,
     #[serde(default)]
     pub art: Option<String>,
+    /// Where it plays: `spotify`, whose mark goes with what it says, or `jellyfin`.
+    #[serde(default)]
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -196,6 +200,8 @@ pub struct Changed {
     pub settings: bool,
     pub widgets: bool,
     pub music: bool,
+    pub scene: bool,
+    pub background: bool,
     pub link: bool,
     pub voice: bool,
     pub notice: bool,
@@ -216,6 +222,8 @@ impl Changed {
             settings: true,
             widgets: true,
             music: true,
+            scene: true,
+            background: true,
             link: true,
             voice: true,
             notice: false,
@@ -247,8 +255,13 @@ pub struct Model {
     pub settings: Map<String, Value>,
     pub theme: Theme,
     pub widgets: Vec<Value>,
-    /// What is playing on Spotify, for the lock screen.
+    /// What is playing, for the lock screen.
     pub music: Option<Track>,
+    /// The lock screen's scene, as the service checked it, and the cover it may follow.
+    pub scene: Option<Value>,
+    /// The picture behind the chat, as the service checked it (null: none), with its `url`.
+    pub background: Value,
+    pub art: Option<Art>,
     pub device_name: String,
     /// Whether the service can turn speech into text, and if not, why.
     pub voice_available: bool,
@@ -283,6 +296,9 @@ impl Model {
                 self.theme = from(field("theme"));
                 self.widgets = field("widgets").as_array().cloned().unwrap_or_default();
                 self.music = from(field("music"));
+                self.scene = Some(field("scene")).filter(Value::is_object);
+                self.art = from(field("art"));
+                self.background = field("background");
                 self.device_name = event.pointer("/device/name").and_then(Value::as_str).unwrap_or("").into();
                 self.voice_available = event.pointer("/voice/available").and_then(Value::as_bool).unwrap_or(false);
                 self.voice_error = event.pointer("/voice/error").and_then(Value::as_str).unwrap_or("").into();
@@ -391,6 +407,18 @@ impl Model {
             "music" => {
                 self.music = from(field("music"));
                 changed.music = true;
+            }
+            "scene" => {
+                self.scene = Some(field("scene")).filter(Value::is_object);
+                changed.scene = true;
+            }
+            "background" => {
+                self.background = field("background");
+                changed.background = true;
+            }
+            "art" => {
+                self.art = from(field("art"));
+                changed.scene = true;
             }
             "attention" => changed.attention = true,
             "voice" => {

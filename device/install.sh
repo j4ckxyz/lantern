@@ -21,6 +21,8 @@
 # ground (pins 37 and 39) then does what touch would, with this line:
 #   --overlay dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern
 # (582 is a key nothing else uses; without keycode= the button would be the power key.)
+# A Touch Display 2 or an HDMI display needs no such lines, as the Pi finds those itself: say
+# --touch-display or --hdmi instead (docs/big-display.md).
 # The driver's own rotate= turns the picture: use the other landscape or portrait value if it is
 # upside down. Run again, the installer keeps its --overlay lines unless given new ones.
 #
@@ -55,6 +57,7 @@ ASSUME_YES=0
 BOOT_CONFIG=1
 TAILSCALE=1
 SMALL_GIVEN=0
+BIG=0
 OVERLAYS=()
 PREFIX=/opt/lantern
 BOOT=/boot/firmware
@@ -75,8 +78,9 @@ while [ $# -gt 0 ]; do
         --update) UPDATE=1 ;;
         --check) CHECK=1 ;;
         --small-display) SMALL_GIVEN=1 ;;  # from when there were two kinds of screen: this is now the only one
-        --rotate|--touch-display)
-            die "$1 was for the browser screen, which Lantern no longer has. To turn a panel's picture, use its driver's own rotate= with --overlay." ;;
+        --touch-display|--hdmi) BIG=1 ;;
+        --rotate)
+            die "$1 was for the browser screen, which Lantern no longer has. To turn the picture: an SPI panel's driver has its own rotate= (--overlay), and any other display the display_turn setting." ;;
         --overlay) OVERLAYS+=("${2:-}"); shift ;;
         --no-tailscale) TAILSCALE=0 ;;
         --lock-ssh) LOCK_SSH=1 ;;
@@ -164,11 +168,10 @@ preflight() {
     . /etc/os-release
     [ "${VERSION_CODENAME:-}" = trixie ] || warn "This is ${PRETTY_NAME:-an unknown system}; the desk is tested on Raspberry Pi OS Trixie."
     [ -d "$BOOT" ] || BOOT=/boot
-    # A desk that boots into the browser screen has a Touch Display 2, which this version does not
-    # set up: say so before changing anything, rather than leave it with a dark screen.
+    # A desk that boots into the browser screen has a Touch Display 2 or an HDMI display.
     if [ "$SMALL_GIVEN" = 0 ] && [ "${#OVERLAYS[@]}" -eq 0 ] &&
        systemctl is-enabled --quiet lantern-kiosk.service 2>/dev/null; then
-        die "This desk uses the browser screen, which this version no longer has. Nothing was changed. To move it to a small panel, give the panel's --overlay lines (docs/small-display.md)."
+        BIG=1
     fi
     say "Installing the Lantern desk on $(tr -d '\0' </proc/device-tree/model 2>/dev/null || echo 'this machine')"
 }
@@ -198,8 +201,9 @@ make_accounts() {
     # settings.toml lives here, for people and agents to edit (docs/configuration.md). The service
     # writes the screen's changes back into it, so the folder is its own. No secret is ever here.
     install -d -m 0755 -o lantern -g lantern /etc/lantern
-    # Looks (themes/NAME.toml, named by the colours setting) and typefaces to drop in (fonts/).
+    # Looks (themes/), scenes and pictures (docs/desk-files.md), and typefaces to drop in (fonts/).
     install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts
+    install -d -m 0755 -o lantern -g lantern /etc/lantern/scenes /etc/lantern/pictures
     install -d -m 0755 /etc/fonts/conf.d
     cat >/etc/fonts/conf.d/60-lantern.conf <<'EOF'
 <?xml version="1.0"?>
@@ -247,6 +251,18 @@ prune_releases() {
         { grep -vxF -e "$1" -e "${2:-$1}" || true; } | tail -n +"$spare" | xargs -r -d '\n' rm -rf
 }
 
+# Hermes reaches the desk's tools over Tailscale only, unless settings.toml says otherwise. A desk
+# without Tailscale would never hear from it, so there the file says so, once.
+hermes_without_tailscale() {
+    ! command -v tailscale >/dev/null 2>&1 || return 0
+    ! grep -qE '^[[:space:]]*hermes_from[[:space:]]*=' /etc/lantern/settings.toml 2>/dev/null || return 0
+    if /usr/local/bin/lantern config set hermes_from=anywhere >/dev/null; then
+        say "No Tailscale here, so Hermes may reach the desk from any network it is on (hermes_from in /etc/lantern/settings.toml)"
+    else
+        warn "Hermes cannot reach the desk yet. Run: sudo lantern config set hermes_from=anywhere"
+    fi
+}
+
 # With a release key on the desk ($PREFIX/minisign.pub), a bundle must be signed by it. The first
 # install takes the key from its bundle, if the bundle has one; later bundles never replace it.
 check_signature() {
@@ -272,12 +288,12 @@ configure_boot() {
     local config="$BOOT/config.txt" cmdline="$BOOT/cmdline.txt" stamp
     stamp="$(date +%Y%m%d-%H%M%S)"
     local panel=("${OVERLAYS[@]}")
-    if [ "${#panel[@]}" -eq 0 ]; then
+    if [ "${#panel[@]}" -eq 0 ] && [ "$BIG" = 0 ]; then
         # Run again without --overlay: keep the panel's lines from last time.
         mapfile -t panel < <(sed -n '/^# lantern begin/,/^# lantern end/p' "$config" |
             grep -E '^(dtoverlay|dtparam)=' | grep -v '^dtoverlay=vc4-kms-' || true)
     fi
-    [ "${#panel[@]}" -gt 0 ] ||
+    [ "${#panel[@]}" -gt 0 ] || [ "$BIG" = 1 ] ||
         warn "No --overlay given, so the panel's driver is not set up. See docs/small-display.md."
     # Lantern's own overlay is not one the Pi's firmware package brings.
     case " ${panel[*]} " in
@@ -441,6 +457,7 @@ update() {
     # A desk whose screen was not running before (no panel plugged in, say) is not held to it now.
     ! grep -qv '^lantern.service$' "$keep/active" 2>/dev/null || units+=(lantern-screen.service)
     install_release
+    hermes_without_tailscale
     # Not in the `if` itself, where a step of it that fails would be passed over.
     local started=0
     set +e
@@ -474,6 +491,7 @@ main() {
     install_packages
     make_accounts
     install_release
+    hermes_without_tailscale
     configure_boot
     harden_storage
     install_units

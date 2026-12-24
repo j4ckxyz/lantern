@@ -29,6 +29,7 @@ const BTN_TOUCH: u16 = 0x14a;
 const ABS_X: u16 = 0x00;
 const ABS_Y: u16 = 0x01;
 const ABS_PRESSURE: u16 = 0x18;
+const ABS_MT_POSITION_X: u16 = 0x35;
 const EVENT_SIZE: usize = std::mem::size_of::<libc::input_event>();
 
 /// The pen must stay up this long before a touch is over.
@@ -44,13 +45,16 @@ const RESCAN: Duration = Duration::from_secs(2);
 pub enum Event {
     /// A panel is there to touch, or no longer is.
     Present(bool),
+    /// The panel is one with its display (a phone's kind, not a layer stuck on): these ranges are the
+    /// display's own corners, so it needs no lining up.
+    Direct(Ranges),
     Down(f64, f64),
     Move(f64, f64),
     Up,
 }
 
 /// The ranges the driver reports, from `EVIOCGABS`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ranges {
     pub x: (i32, i32),
     pub y: (i32, i32),
@@ -173,6 +177,20 @@ pub type Matrix = [f64; 6];
 
 pub fn apply(m: &Matrix, (rx, ry): (f64, f64)) -> (f64, f64) {
     (m[0] * rx + m[1] * ry + m[2], m[3] * rx + m[4] * ry + m[5])
+}
+
+/// The map for a panel that is one with its display: its corners are the display's, turned as the
+/// picture (`width` by `height` pixels) is.
+pub fn direct(r: &Ranges, width: f64, height: f64, turn: u32) -> Matrix {
+    let (sx, sy) = ((r.x.1 - r.x.0).max(1) as f64, (r.y.1 - r.y.0).max(1) as f64);
+    let (x0, y0) = (r.x.0 as f64, r.y.0 as f64);
+    let (w, h) = (width, height);
+    match turn {
+        90 => [0.0, w / sy, -y0 * w / sy, -h / sx, 0.0, h + x0 * h / sx],
+        180 => [-w / sx, 0.0, w + x0 * w / sx, 0.0, -h / sy, h + y0 * h / sy],
+        270 => [0.0, -w / sy, w + y0 * w / sy, h / sx, 0.0, -x0 * h / sx],
+        _ => [w / sx, 0.0, -x0 * w / sx, 0.0, h / sy, -y0 * h / sy],
+    }
 }
 
 /// The map taking three raw readings to three points, or None when the readings are (nearly) in
@@ -380,11 +398,15 @@ fn run(source: Source, deliver: impl Fn(Event)) {
 /// Reads one device until it goes away.
 fn read(mut file: File, deliver: &impl Fn(Event)) {
     let d = Ranges::default();
-    let mut steady = Steady::new(Ranges {
+    let ranges = Ranges {
         x: range(&file, ABS_X).unwrap_or(d.x),
         y: range(&file, ABS_Y).unwrap_or(d.y),
         pressure: range(&file, ABS_PRESSURE).unwrap_or(d.pressure),
-    });
+    };
+    if range(&file, ABS_MT_POSITION_X).is_some() {
+        deliver(Event::Direct(ranges)); // several fingers: a capacitive panel
+    }
+    let mut steady = Steady::new(ranges);
     let mut partial: Vec<u8> = Vec::new();
     let mut buf = [0u8; EVENT_SIZE * 64];
     loop {
@@ -427,6 +449,19 @@ fn read(mut file: File, deliver: &impl Fn(Event)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phones_kind_of_panel_needs_no_lining_up() {
+        // The Touch Display 2, 720 by 1280, turned to landscape: the picture's top left corner is the
+        // panel's top right.
+        let r = Ranges { x: (0, 719), y: (0, 1279), pressure: (0, 255) };
+        let near = |(ax, ay): (f64, f64), (bx, by): (f64, f64)| (ax - bx).hypot(ay - by) < 3.0;
+        assert!(near(apply(&direct(&r, 1280.0, 720.0, 90), (719.0, 0.0)), (0.0, 0.0)));
+        assert!(near(apply(&direct(&r, 1280.0, 720.0, 90), (0.0, 1279.0)), (1280.0, 720.0)));
+        assert!(near(apply(&direct(&r, 1280.0, 720.0, 270), (0.0, 1279.0)), (0.0, 0.0)));
+        assert!(near(apply(&direct(&r, 720.0, 1280.0, 180), (719.0, 1279.0)), (0.0, 0.0)));
+        assert!(near(apply(&direct(&r, 720.0, 1280.0, 0), (100.0, 200.0)), (100.0, 200.0)));
+    }
 
     fn press(s: &mut Steady, x: i32, y: i32, p: i32, now: Instant) -> Option<Event> {
         s.feed((EV_KEY, BTN_TOUCH, 1), now);

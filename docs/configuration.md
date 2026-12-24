@@ -19,7 +19,9 @@ should read [The settings file](#the-settings-file) and then
 | The Hermes address, and the desk's name | `lantern setup <address> [--name Desk]` |
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
-| What is playing on Spotify, on the lock screen | `lantern spotify` once ([more](#spotify-on-the-lock-screen)); off with `lantern config set now_playing=false` |
+| A picture behind the chat, art and wallpapers on the lock screen, and rules for when each shows | Ask Hermes, or edit `/etc/lantern/desk.toml` ([the desk's files](desk-files.md), [scenes](scenes.md)) |
+| What is playing, on the lock screen | `lantern jellyfin` ([more](#jellyfin-on-the-lock-screen)) or `lantern spotify` ([more](#spotify-on-the-lock-screen)) once; off with `lantern config set now_playing=false` |
+| Undoing something Hermes changed | `lantern changes`, then `lantern undo <number>` |
 | Lining touch up with the picture | **Line up the stylus** in the screen's menu |
 | Whether Hermes may see the screen | `hermes_screenshots = true` in the file ([off unless you turn it on](#letting-hermes-see-the-screen)) |
 | What Hermes may change for you, and what it never can | [What Hermes may change](#what-hermes-may-change) |
@@ -345,13 +347,29 @@ Resting, switching off and quiet hours.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `now_playing` | true or false | `true` | Show what is playing on Spotify on the lock screen, where anyone in the room can see it. Needs lantern spotify once ([more](#spotify-on-the-lock-screen)) |
+| `now_playing` | true or false | `true` | Show what is playing on Jellyfin or Spotify on the lock screen, where anyone in the room can see it. Needs lantern jellyfin or lantern spotify once ([more](#jellyfin-on-the-lock-screen)) |
+| `restyle_covers` (file only) | true or false | `false` | Let scenes turn Spotify's covers into pixel art or change their colours. Spotify asks for them to be shown unaltered; Jellyfin's are your own and always may be |
 | `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the screen rests on its lock screen (the clock and widgets), if lock_after_s is not sooner. 0: never |
 | `off_after_s` | seconds, from 0 to 86400 | `600` | Seconds with nothing new before the screen switches off. 0: never |
 | `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the screen shows its lock screen (the clock and widgets): at this or dim_after_s, whichever is sooner. 0: never |
 | `quiet_start` | a time, "HH:MM" | `"23:00"` | When quiet hours begin: the screen goes off at dim_after_s, and a message in a chat it is not showing does not wake it |
 | `quiet_end` | a time, "HH:MM" | `"07:00"` | When quiet hours end. They may run past midnight |
 | `off_during_quiet` | true or false | `false` | Keep the screen off for the whole of quiet hours, even with a question waiting: nothing from Hermes lights it, and a touch, key or press lights it for 30 seconds |
+
+#### Jellyfin on the lock screen
+
+The lock screen can show what plays on your own Jellyfin, and a [scene](scenes.md) can be made from its cover.
+Make an API key in Jellyfin's Dashboard (API Keys), then on the desk:
+
+1. Run `lantern jellyfin http://your-server:8096` and paste the key. It does not show as you paste it.
+2. Say whose music to follow, if the server has more than one person.
+
+- **What the desk holds.** The key, in `jellyfin.json` (mode 0600). A Jellyfin API key can do anything on that server,
+  as Jellyfin has no smaller kind. The desk uses it only to read who is playing what and to fetch covers, sends it
+  only to the address you gave, never follows a redirect with it, and never gives it to the screen or to Hermes.
+- `lantern jellyfin --status` says what it follows, and `lantern jellyfin --clear` forgets it. End the key itself in
+  Jellyfin's Dashboard.
+- When both have something playing, Jellyfin comes first.
 
 #### Spotify on the lock screen
 
@@ -539,6 +557,7 @@ The panel. Read as the screen starts: sudo systemctl restart lantern-screen.
 | `display_keys` (file only) | "" or "off" | `""` | off: read no keyboards, mice or buttons. Empty: every one plugged in |
 | `display_keymap` (file only) | "", "gb" or "us" | `""` | The keyboard's layout for typing. Empty: the Pi's own, else us |
 | `display_backlight` (file only) | a name in /sys/class/backlight, "none", or "" | `""` | The backlight the screen switches off as it sleeps: a name in /sys/class/backlight, or none to draw a black screen instead. Empty: the panel's own, found by itself |
+| `display_turn` (file only) | "", "0", "90", "180" or "270" | `""` | How far the picture is turned, clockwise in degrees, for a panel mounted another way round. Empty: a tall HDMI or DSI panel is turned to landscape |
 
 ### `[hermes]`
 
@@ -548,6 +567,8 @@ What the desk offers Hermes.
 |---|---|---|---|
 | `hermes_tools` | true or false | `true` | Offer the desk to Hermes as an MCP server, so Hermes can set the lock screen's widgets and the desk's colours |
 | `hermes_screenshots` (file only) | true or false | `false` | Let Hermes see a picture of the screen when it asks (look_at_screen). Never of the lock screen, while the desk is set up, resting or off, or while you type; the screen says so each time. Only this file can turn it on |
+| `hermes_may` (file only) | a list from `widgets`, `look`, `scenes`, `programs`, `settings`, `chats`, `voice` and `screen` | all but `programs` | Which of the desk's tools Hermes may use ([below](#what-hermes-may-change)) |
+| `hermes_from` (file only) | `tailscale` or `anywhere` | `tailscale` | Where Hermes may reach those tools from. `tailscale`: only over your tailnet. `anywhere`: any network the desk is on, for a Hermes on the home network. Read as the service starts: `sudo systemctl restart lantern` |
 
 ### Letting Hermes see the screen
 
@@ -584,6 +605,10 @@ typing, to do what you could do on the desk's keyboard:
 | "Talk a bit faster", "try another voice" | `change_settings`, `list_voices`, `change_voice` | The speed is the desk's own setting. The voice is Hermes's (`tts` in its config.yaml): the desk changes only that one value, to a voice on its own short list for the speech model you chose |
 | "A different font" | `list_fonts`, `install_font` | A typeface from [a few trusted places](#looks-colours-and-typefaces), then the setting that shows it |
 | "Back to how it was out of the box" | `restore_defaults` | Named settings, or all of them, back to the desk's own defaults: their lines in `settings.toml` are commented out, so the shipped values apply again. All of them also drops the colours Hermes chose. This undoes your own choices too |
+| "Make the lock screen a snowy night", "use the album cover, but as pixel art" | `set_scene`, `show_scene`, `preview_scene`, `add_picture` | A [scene](scenes.md): pixel art, animation, wallpapers and covers. Hermes can see a preview of its work, though never the lock screen itself |
+| "Use this photo behind the chat", "something calmer after nine", "a look called dusk" | `set_background`, `list_files`, `read_file`, `write_file`, `delete_file` | [The desk's files](desk-files.md): checked before they are written, and yours to edit too |
+| Anything it has no tool for | `desk_guide` | A short guide for Hermes: how to compose what you asked for from the pieces above |
+| "Undo that" | `list_changes`, `undo_change` | Puts back what a change touched. You have the same as `lantern changes` and `lantern undo` |
 | Widgets, colours, a notice | `put_widget`, `set_theme`, `show_notice` and the rest | As before: [looks](#looks-colours-and-typefaces) and the lock screen's widgets |
 
 Each change shows on the screen for a few seconds ("Hermes changed text size, theme.") and in
@@ -597,6 +622,25 @@ The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font
 gestures do (`button_press`, `button_double`, `button_hold`). It can also add a
 typeface from a few trusted places (`list_fonts`, `install_font`; [typefaces](#looks-colours-and-typefaces)).
 
+**Choosing what it may do.** `hermes_may` in `settings.toml` lists the groups of tools Hermes has:
+`widgets`, `look` (colours and typefaces), `scenes`, `programs`, `settings`, `chats`, `voice` (which voice reads
+aloud) and `screen` (locking it, notices, and a picture of it where `hermes_screenshots` allows). Take one out and
+those tools are gone from Hermes's list and refused if called; with an empty list Hermes can read how the desk looks and
+change nothing. `programs` is the one left out to begin with: small scripts Hermes writes for a scene
+([what they can and cannot do](scenes.md#programs)). To add it:
+
+```sh
+sudo lantern config set hermes_may=widgets,look,scenes,programs,settings,chats,voice,screen
+```
+
+**Who can reach the tools.** The desk's port for Hermes (8771) opens only on its Tailscale address, answers only
+callers on your tailnet, wants the desk's own token, and slows a caller that asks too often. If Tailscale is down it
+stays shut. For a Hermes on the home network without Tailscale, set `hermes_from = "anywhere"`; the token is still
+wanted.
+
+**Undoing.** The desk remembers the last 40 changes Hermes made and how things were before each
+(`changes.json`, mode 0600). New values for a widget are not among them.
+
 **What stays yours.** Hermes can reach your email and the rest of your life, so the desk keeps a
 few things out of its reach. The service enforces these, whatever a tool is sent, and Hermes is
 told the reason when it tries:
@@ -608,15 +652,16 @@ told the reason when it tries:
   yours. Hermes may change what the button's gestures do, but Allow once takes a
   whole hold of the button whatever they are, and a change that would leave the button stuck is
   refused. Approvals from the desk are "once" or "deny" in any case.
-- **Its own reach.** `hermes_tools` and `hermes_screenshots` are yours; the second only in this
-  file.
+- **Its own reach.** `hermes_tools`, `hermes_may`, `hermes_from` and `hermes_screenshots` are yours; all but the
+  first only in this file.
 - **The wake word.** `wake_word` and `wake_sensitivity` decide when the microphone is open.
-- **What is playing.** `now_playing` decides whether the room can see it.
+- **What is playing.** `now_playing` decides whether the room can see it, and `restyle_covers` whether
+  Spotify's covers may be altered.
 - **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.
 - **The hardware.** `mic`, `speaker`, `touch_calibration` and every `display_*` setting.
 - **The speech model.** Which company turns replies into speech, and what it costs, is yours: Hermes
   can only choose among that model's voices.
-- **Secrets.** The sign-in, the OpenRouter key and the Spotify sign-in never cross to Hermes: no tool reads them and
+- **Secrets.** The sign-in, the OpenRouter key, the Spotify sign-in and the Jellyfin key never cross to Hermes: no tool reads them and
   `desk_status` does not include them.
 - **The machine.** No tool reaches SSH, the network, Tailscale, packages, `sudo` or a shell. The
   service runs as its own account, which has none of them.
@@ -689,6 +734,7 @@ change them. The header of `device/install.sh` describes each.
 
 | Option | What |
 |---|---|
+| `--touch-display`, `--hdmi` | The panel is a Touch Display 2 or an HDMI display, which the Pi finds by itself ([big-display.md](big-display.md)) |
 | `--overlay LINE` | A `config.txt` line for the panel's driver, once per line ([small-display.md](small-display.md)). Kept on later runs unless given new ones |
 | `--no-tailscale` | Leave Tailscale out, for a Hermes on the home network or behind your own https address |
 | `--lock-ssh` | Turn OpenSSH off once Tailscale SSH works |

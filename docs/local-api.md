@@ -23,6 +23,9 @@ never listens on a network interface.
 | `GET /ws` | The WebSocket |
 | `GET /media/<id>` | A picture, audio or file the agent sent, fetched from Hermes. Audio honours `Range` |
 | `GET /proxy/image?url=<https url>` | A remote image (a Markdown image, a link card's picture or favicon). Only `http` and `https`; private, loopback, link-local and tailnet addresses are refused; 10 MB and 10 s at most; image types only |
+| `GET /art/now` | The cover a scene may follow: what is playing, or the last thing that was. Only while a scene on show uses it |
+| `GET /art/jellyfin/<id>` | A cover from the owner's own Jellyfin, by the id in a `music` event |
+| `GET /scene/picture/<name>` | A picture Hermes gave the desk for scenes (`add_picture`) |
 | `GET /avatar/<profile>` | The profile's avatar, or 404 when it has none |
 
 Every path needs the token, as `?t=<token>`; without it the answer is 403. It is made fresh at every
@@ -133,12 +136,23 @@ instead of `data`, each value already filled in, so a screen only draws them:
 last wins, and `theme.reset` takes Hermes's away. `mcp` is the desk's standing with Hermes as an MCP server:
 `{state: off|registering|connected|unreachable|error, url, error, calls, tools?}`.
 
-`music` is what is playing on Spotify, `{kind: track|episode, title, by, art}`, or null: nothing is
-playing, `now_playing` is off, the desk is not signed in to Spotify, or no screen shows `lock`. The
-service asks Spotify only while one does. `by` is the artists or the podcast, `art` a
-`/proxy/image` path or null. A screen that shows it follows Spotify's design guidelines: the
-artwork whole and unaltered with 4 px corners, and Spotify's mark beside it. Lantern's
+`music` is what is playing on Jellyfin or Spotify (Jellyfin first), `{kind: track|episode, title, by, art,
+source: jellyfin|spotify}`, or null: nothing is playing, `now_playing` is off, the desk follows neither, or no
+screen shows `lock`. The service asks only while one does. `by` is the artists or the podcast, `art` a
+`/proxy/image` or `/art/jellyfin` path or null. A screen that shows a track from Spotify follows its design
+guidelines: the artwork whole and unaltered with 4 px corners, and Spotify's mark beside it. Lantern's
 shows `title` and `by` only when there is no artwork to show.
+
+`scene` is what Hermes drew for the lock screen, or null for the plain one: a checked object with every default
+filled in ([scenes.md](scenes.md)), so a screen only draws it. A screen that cannot draws its plain lock screen,
+and never says `scene.able`. `art` is the cover a scene follows, or null when the scene on show uses none:
+`{title, by, source, cover, playing, restyle}`. `cover` is an `/art/now` path (its `v` changes with the picture) or
+null, `playing` whether it plays now or was the last to, and `restyle` whether the picture itself may be altered.
+When it is false (Spotify's covers, unless the owner sets `restyle_covers`) a screen takes only colours from it.
+
+`background` is the picture behind the chat ([desk-files.md](desk-files.md)), or null: `{picture, url, fit: cover|contain,
+dim, pixels, colours, palette, dither}`. `url` is a `/scene/picture` path whose `v` changes with the picture. A screen
+mixes it into its own page colour by `dim`, and further if its text would not read over it. One that cannot leaves it out.
 
 `features` says what the connected Hermes can do for the desk. Everything is true until Hermes
 shows otherwise (an older release without commands, compaction, profiles or speech), and a
@@ -178,6 +192,10 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `hermes` | `hermes` | Settings of Hermes's that matter to the desk: `reactions_seen` (whether the model hears about reactions) |
 | `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, or fetched values arrived) |
 | `music` | `music` | What is playing changed (null: nothing to show) |
+| `scene` | `scene`, `pictures?` | The lock screen's scene changed (null: none). `pictures` names pictures whose contents changed |
+| `art` | `art` | The cover the scene follows changed |
+| `background` | `background` | The picture behind the chat changed (null: none) |
+| `scene.preview` | `id`, `at`, `scene` or `background` | Hermes wants to see a scene, or a picture behind the chat without the chat (`preview_scene`): draw it off the panel, a scene at each time in `at` (up to 4, in seconds), side by side, with boxes where the clock and widgets go. Sent only to a client that said `scene.able`. Answer with `capture.done` within 12 s. Nothing the desk knows goes in it: the time, the words and the cover are made up |
 | `theme` | `theme` | The desk's colours changed: Hermes chose some, a reset took them away, or the look in settings.toml changed |
 | `mcp` | `mcp` | The desk's standing with Hermes as an MCP server changed |
 | `features` | `features` | What the connected Hermes can do changed (an older Hermes showed it lacks something). The screen hides what is false |
@@ -214,7 +232,12 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. |
 | `widgets.shown` | `draws` (types), `shown` (ids), `cut` (ids) | The types of widget this screen can draw, those its lock screen has room for, and those it had to shorten; sent after `hello` and when it changes. Hermes is told, and a type the screen cannot draw is refused |
 | `widgets.clear` | | Remove every lock-screen widget |
-| `music.check` | | | Look at the Spotify sign-in again (`lantern spotify` sends this after changing it) |
+| `music.check` | | | Look at the Spotify and Jellyfin sign-ins again (`lantern spotify` and `lantern jellyfin` send this after changing them) |
+| `scene.able` | | | This client draws scenes and previews of them. If it goes away 3 times in 90 s while a scene shows, the service takes the scene down |
+| `scene.trouble` | `error` | | The scene's program stopped, or a picture cannot be drawn, and why, in a sentence. Hermes reads it in `desk_status` |
+| `scene.clear` | | | Take the scene off the lock screen (`[lock]` in `desk.toml`; a rule there may still show one) |
+| `changes.list` | `limit?` | `changes` | What Hermes changed on the desk, newest first: `{id, at, tool, what, parts}` |
+| `changes.undo` | `id?` | `undone`, `put_back`, `undone_with_it?`, `kept_beside?` | Put back what a change touched (default: the newest). A file edited by hand since is kept beside it (`kept_beside`). Later changes to the same parts go with it |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
 | `mcp.retry` | | `mcp` | Offer the desk to Hermes again (after it could not reach it) |
 | `setup.check` | `url` | `url`, `version`, `tried`, `insecure` | Check what was typed before saving it. The service repairs typos (`https//`, a missing scheme, a pasted dashboard route), tries every likely address at once, and answers with the likeliest one that a Hermes dashboard answers on (`url` is null when none does). `insecure` is true for plain `http` outside this network or tailnet |
@@ -289,7 +312,7 @@ screen can change.
 | `short_reply_words` | int: the word budget in that note; `0` works it out from the screen that sent the message (`screen.size`), else 20 to 400 | `0` |
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
-| `now_playing` | bool: what is playing on Spotify shows on the lock screen, once `lantern spotify` has signed the desk in | `true` |
+| `now_playing` | bool: what is playing on Jellyfin or Spotify shows on the lock screen, once `lantern jellyfin` or `lantern spotify` has signed the desk in | `true` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |
 | `accent` | `amber`, `green`, `blue`, `white`, or `#rrggbb` that reads on black: the highlight colour when the theme has no accent | `amber` |
 | `font` | A typeface installed on the desk, by its family name (letters, digits, spaces, `.`, `_`, `-`; at most 64), or `""` for Lantern's own | `""` |

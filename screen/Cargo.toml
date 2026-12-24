@@ -29,6 +29,10 @@ tzfile = "0.1"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm"] }
 # Runs the wake word's models (wake.rs): pure Rust, so nothing to link or install on the desk.
 tract-onnx = "0.22"
+# Scenes on the lock screen: the 8x8 letters, and the language of a scene's program, which runs in a
+# process of its own that can only draw (program.rs). No modules, files or clock in it.
+font8x8 = "0.3"
+rhai = { version = "1.27", default-features = false, features = ["std", "no_module", "no_custom_syntax", "no_time"] }
 
 [build-dependencies]
 slint-build = "1.19"

@@ -99,7 +99,7 @@ lantern-screen (Rust, one process, about 20 MB)                 lantern run (Pyt
 │ model           the protocol's state, plain Rust    │ per-boot │ service.py, conversation, │
 │ UI thread       Slint: ui/*.slint, bound in bind.rs │  token   │ voice, MCP, settings.toml │
 │   platform      event loop, frame pacing            │          └───────────────────────────┘
-│   presenters    DRM | fbdev | window | PNG          │
+│   presenters    fbdev | window | PNG                │
 │   input         evdev: touch, keyboards, one button │
 └────────────────────────────────────────────────────┘
 ```
@@ -113,7 +113,8 @@ lantern-screen (Rust, one process, about 20 MB)                 lantern run (Pyt
 | `media.rs` | Pictures: fetch, decode, scale once, dither for 16-bit, cache | Yes |
 | `bind.rs` | The model into Slint's properties and models; the UI's callbacks into operations | Yes |
 | `ui/*.slint` | The screens, declared once: header and state light, chat, approval, lock screen | Yes |
-| `platform.rs` | Slint's `Platform`: the event loop, timers, frame pacing, and a presenter per output | Memory (PNG) and the desktop window, run; fbdev written, not yet run on a panel; DRM designed |
+| `platform.rs` | Slint's `Platform`: the event loop, timers, frame pacing, and a presenter per output | Memory (PNG) and the desktop window, run; fbdev, turned if the panel is mounted another way round |
+| `scene.rs`, `program.rs` | What Hermes draws on the lock screen ([scenes.md](scenes.md)): layers on a small canvas, and a script in a process of its own that can only draw | Added in 0.4 |
 | `light.rs`, `dither.rs` | The state light drawn as a picture at the panel's own rate; ordered dither for 16-bit | Yes |
 | `button.rs` | The one button's rules (section 8) | Yes, tested; F8 stands in for it |
 | `sleep.rs`, `backlight.rs` | Dim, off, lock and what wakes the screen (section 9); the backlight in sysfs | Yes, tested; the backlight not yet on a panel |
@@ -169,8 +170,7 @@ the panel.
 
 | Presenter | Panel | How a frame reaches it |
 |---|---|---|
-| DRM, page flip | Touch Display 2 (`vc4-kms-v3d`) | Two XRGB8888 dumb buffers, flipped at vsync (60 Hz). The dirty region is copied into the back buffer before the flip. The panel is 720x1280 portrait, so the renderer turns the picture (`set_rendering_rotation`), which costs nothing |
-| DRM, damage | SPI panel on `mipi-dbi-spi` | One RGB565 dumb buffer, then `DRM_IOCTL_MODE_DIRTYFB` with the dirty rectangle. Only that rectangle crosses the SPI bus |
+| fbdev | HDMI, and the Touch Display 2 on DSI (`vc4-kms-v3d`; [big-display.md](big-display.md)) | The framebuffer the kernel keeps for its DRM driver (`vc4drmfb`), mapped. The dirty rectangles are copied in, turned on the way when the panel stands the other way round. This is the same code as for SPI. It does not wait for vsync, so a large moving area can tear; driving DRM with page flips would cure that, and is not worth its size until someone sees it |
 | fbdev | SPI panel on `fbtft` (the installer's `--overlay` lines; `/dev/fb0` on the desk's kernel 6.18, which has no other framebuffer, so the screen finds it by its driver's name) | `mmap`, and only the dirty rows are written. fbtft's deferred I/O sends the rows whose memory changed, full width. (A `write()` to an fbtft device marks the whole panel dirty, so writes are only the fallback) |
 | Window | A development machine | Slint's winit backend, same `.slint` |
 | PNG | Tests, screenshots, `look_at_screen` | The same renderer into memory, written as PNG; 16-bit output is quantised exactly as the panel would show it |
@@ -567,8 +567,7 @@ file to bring back:
 - reacting to a message, quoting it, editing and sending it again, and copying it;
 - a list of Hermes's commands as you type `/` (typing the whole command works), search in the chat
   list, and a switcher for bots (`lantern bot` does it);
-- the pairing QR code on the panel (`lantern pair` prints the address and code over SSH);
-- the Touch Display 2 and other DSI or HDMI panels through DRM (section 4).
+- the pairing QR code on the panel (`lantern pair` prints the address and code over SSH).
 
 ## 13. Testing against a real Hermes
 

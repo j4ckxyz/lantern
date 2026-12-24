@@ -90,12 +90,12 @@ def test_the_track_is_read_and_everything_else_is_nothing():
     assert track["title"] == "Clair de lune" and track["by"] == "Ada, Grace" and track["kind"] == "track"
     assert track["art"].startswith("/proxy/image?url=") and track["art"].endswith("mid")
     episode = {"is_playing": True, "item": {"type": "episode", "name": "One", "images": [], "show": {"name": "Pod"}}}
-    assert music.read_track(episode) == {"kind": "episode", "title": "One", "by": "Pod", "art": None}
+    assert music.read_track(episode) == {"kind": "episode", "title": "One", "by": "Pod", "art": None, "source": "spotify"}
     for nothing in ({}, {**TRACK, "is_playing": False}, {"is_playing": True, "item": None}, {"is_playing": True, "item": []}):
         assert music.read_track(nothing) is None
     odd = {"is_playing": True, "item": {"name": "x", "artists": [None, {"name": 3}],
                                         "album": {"images": [{"url": "http://127.0.0.1/x"}, 4]}}}
-    assert music.read_track(odd) == {"kind": "track", "title": "x", "by": "", "art": None}
+    assert music.read_track(odd) == {"kind": "track", "title": "x", "by": "", "art": None, "source": "spotify"}
 
 
 def test_signing_in_asks_for_one_permission_and_checks_the_answer(spotify):
