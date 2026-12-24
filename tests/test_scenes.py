@@ -202,7 +202,7 @@ def test_a_picture_is_kept_by_what_it_is_not_by_what_it_says(run, short_tmp, des
 
 # -- who may reach the tools -----------------------------------------------------------------------------
 
-def test_only_the_tailnet_reaches_the_tools(run, short_tmp, monkeypatch):
+def test_only_the_tailnet_reaches_the_tools(run, short_tmp, monkeypatch, caplog):
     monkeypatch.delenv("LANTERN_MCP_HOST", raising=False)
     assert deskhost.on_tailnet("100.64.0.1") and deskhost.on_tailnet("fd7a:115c:a1e0::1")
     assert deskhost.on_tailnet("::ffff:100.100.1.2")
@@ -217,6 +217,7 @@ def test_only_the_tailnet_reaches_the_tools(run, short_tmp, monkeypatch):
         monkeypatch.setattr(deskhost, "tailnet_addresses", lambda: [])
         await host.start()
         assert host.server is None and "Tailscale" in host.status["error"]
+        assert "Tailscale is not up" in caplog.text
         monkeypatch.setattr(deskhost, "tailnet_addresses", lambda: ["127.0.0.2"])
         await host.start()
         assert host.server is not None and "0.0.0.0" not in host.server.host

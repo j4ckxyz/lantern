@@ -68,7 +68,8 @@ PY
 pids+=($!)
 wait_for "http://127.0.0.1:$hermes_port/"
 LANTERN_HOME=$home LANTERN_PASSWORD=pw "$py" -m lantern setup "http://127.0.0.1:$hermes_port" --username ada >"$home/setup.log" 2>&1
-LANTERN_HOME=$home "$py" -m lantern run --dev --port "$port" >"$home/service.log" 2>&1 &
+# Hermes is on this machine, with or without Tailscale.
+LANTERN_MCP_HOST=127.0.0.1 LANTERN_HOME=$home "$py" -m lantern run --dev --port "$port" >"$home/service.log" 2>&1 &
 pids+=($!)
 wait_for "http://127.0.0.1:$port/?t=dev"
 

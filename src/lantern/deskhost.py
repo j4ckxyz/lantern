@@ -182,6 +182,7 @@ class DeskHost:
             if close:
                 hosts = await asyncio.to_thread(tailnet_addresses)
                 if not hosts:  # never opened wider instead: the service tries again as it reaches Hermes
+                    log.warning("Tailscale is not up, so Hermes cannot reach the desk's tools (hermes_from in settings.toml)")
                     self._status(state="error", error="Tailscale is not up, and Hermes may reach the desk only over it. For "
                                                       "a Hermes on the home network: lantern config set hermes_from=anywhere")
                     return
