@@ -292,6 +292,54 @@ def _voice_check() -> None:
             h.request("voice.check")
 
 
+def cmd_spotify(args: argparse.Namespace) -> int:
+    """Sign the desk in to Spotify, for what is playing on the lock screen and nothing else."""
+    from . import music
+
+    home = config.home()
+    if args.status:
+        saved = music.load(home)
+        if saved.get("refresh_token"):
+            on = config.load_settings(home).get("now_playing") is True
+            say("Signed in to Spotify, to see what is playing and nothing else.")
+            say("The lock screen shows it." if on else "The lock screen does not show it: now_playing is off.")
+            return 0
+        say(music.SIGN_IN_AGAIN if saved.get("ended") else "Not signed in to Spotify. To sign in: lantern spotify")
+        return 1
+    if args.clear:
+        music.forget(home)
+        say("The desk has forgotten Spotify. To take its permission away too: spotify.com/account/apps")
+        _music_check()
+        return 0
+    client_id = args.client_id or str(music.load(home).get("client_id") or "") or \
+        input("Client ID, from your app on developer.spotify.com/dashboard: ")
+    signin = music.SignIn(client_id)
+    say("1. Open this in a browser on any computer, and agree:\n")
+    say(signin.url)
+    say(f"\n2. The browser ends on a page that may not load. Its address starts with {music.REDIRECT}")
+    address = input("   Copy that whole address and paste it here: ")
+    values = signin.finish(address)
+    if signin.extra:
+        say(f"Spotify also gave the desk permission for: {', '.join(signin.extra)}. The desk does not use it, but "
+            "anyone who took the SD card could.")
+        if input("Keep this sign-in anyway? [y/N] ").strip().lower() not in ("y", "yes"):
+            return fail("nothing was kept.")
+    home.mkdir(parents=True, exist_ok=True)
+    music.save(home, values)
+    say(f"Saved, readable only by this account ({music.store_path(home)}). It lasts six months.")
+    say("The lock screen shows what is playing. Anyone in the room can see it; to turn it off: "
+        "lantern config set now_playing=false")
+    _music_check()
+    return 0
+
+
+def _music_check() -> None:
+    """Tell the service the Spotify sign-in changed."""
+    if _service_running():
+        with contextlib.suppress(LanternError), connect() as h:
+            h.request("music.check")
+
+
 def cmd_stt_model(args: argparse.Namespace) -> int:
     """The speech-to-text choices, kept in settings.toml's [voice]."""
     changes = {}
@@ -830,6 +878,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                        "or standard input, never the command line)")
     p.add_argument("--clear", action="store_true", help="forget the key, and turn voice messages off")
     p.set_defaults(fn=cmd_stt_key)
+
+    p = sub.add_parser("spotify", help="show what is playing on Spotify on the lock screen: sign in once, with your "
+                       "Spotify app's Client ID")
+    p.add_argument("--client-id", metavar="ID", help="your Spotify app's Client ID (default: the last one, or it asks)")
+    p.add_argument("--status", action="store_true", help="say whether the desk is signed in")
+    p.add_argument("--clear", action="store_true", help="forget the sign-in, and show nothing")
+    p.set_defaults(fn=cmd_spotify)
 
     p = sub.add_parser("stt-model", help="the speech-to-text model voice messages use, and its providers")
     p.add_argument("model", nargs="?", help="an OpenRouter speech-to-text model, like openai/whisper-large-v3-turbo")

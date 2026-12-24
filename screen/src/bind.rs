@@ -18,7 +18,7 @@ use crate::voice::{self, Phase, Recording};
 use crate::wake::{self, Listener};
 use crate::{
     backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
-    Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
+    MusicData, Palette, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
 };
 use serde_json::{json, Value};
 use slint::{
@@ -631,7 +631,7 @@ impl App {
         if c.header || c.link || c.prompt || c.turn {
             self.refresh_header();
         }
-        if c.widgets || c.settings || c.theme {
+        if c.widgets || c.music || c.settings || c.theme {
             self.refresh_widgets();
         }
         if c.settings {
@@ -1068,6 +1068,7 @@ impl App {
         self.pending.remove(&(url.clone(), width));
         match result {
             Ok(p) => {
+                let cover = self.model.music.as_ref().is_some_and(|m| m.art.as_deref() == Some(url.as_str()));
                 if url == self.avatar_for {
                     let img = image_of(&p);
                     let ui = self.ui();
@@ -1080,7 +1081,11 @@ impl App {
                     if self.viewer.as_ref().is_some_and(|(pics, at)| pics.get(*at).is_some_and(|(u, _)| *u == url)) {
                         self.refresh_viewer();
                     }
-                    self.refresh_messages();
+                    if cover {
+                        self.refresh_widgets();
+                    } else {
+                        self.refresh_messages();
+                    }
                 }
             }
             Err(e) => link::log::info(&format!("picture {url}: {e}")),
@@ -1344,8 +1349,42 @@ impl App {
         let dark = self.dark();
         let widgets: Vec<WidgetData> =
             self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).map(|w| w.coloured(dark)).collect();
-        let rows = arrange(widgets, mini, portrait, d.height);
+        let music = self.playing(widgets.is_empty());
+        let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
+        self.ui().set_music(music);
+        let rows = arrange(widgets, mini, portrait, d.height, taken);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// The lock screen's card for what is playing on Spotify; bigger with no widgets under it. The
+    /// artwork is shown whole and unaltered but for its corners, as Spotify asks.
+    fn playing(&mut self, alone: bool) -> MusicData {
+        let Some(track) = self.model.music.clone() else { return MusicData::default() };
+        let d = self.display;
+        let stacked = d.layout() == "mini" && d.height <= d.width;
+        let art = if stacked && alone { 104.0 } else { 64.0 };
+        // Words that would run past the card's share of the screen end in "…"; most fit whole.
+        let (title, by) = music_columns(stacked, d.layout() == "mini");
+        let title_lines = if stacked && !alone { 3 } else { 4 };
+        let mut out = MusicData {
+            shown: true,
+            title: shorten(&track.title, title * title_lines).into(),
+            by: shorten(&track.by, by * 2).into(),
+            stacked,
+            art_size: art,
+            has_art: track.art.is_some(),
+            ..Default::default()
+        };
+        if let Some(url) = track.art {
+            let side = (art * d.scale) as u32;
+            if let Some((image, _, _)) = self.cache.get(&url, side) {
+                out.art = image;
+                out.art_loaded = true;
+            } else {
+                self.request(&url, side, side, false);
+            }
+        }
+        out
     }
 
     // -- sleep ------------------------------------------------------------------------------------
@@ -2871,9 +2910,51 @@ fn card_height(w: &WidgetData, mini: bool) -> f32 {
     base - line + big + lines + caption + bar
 }
 
+/// About how many characters of the Spotify card's title, and of its artist, fit on a line.
+fn music_columns(stacked: bool, mini: bool) -> (usize, usize) {
+    match (stacked, mini) {
+        (true, _) => (15, 18),
+        (false, true) => (11, 13),
+        (false, false) => (24, 30),
+    }
+}
+
+/// How many columns `text` takes: two for each wide letter (Chinese, Japanese, Korean, emoji).
+fn columns(text: &str) -> usize {
+    text.chars().map(|c| if c >= '\u{1100}' { 2 } else { 1 }).sum()
+}
+
+fn shorten(text: &str, most: usize) -> String {
+    if columns(text) <= most {
+        return text.into();
+    }
+    let mut used = 1;
+    let kept: String = text
+        .chars()
+        .take_while(|c| {
+            used += if *c >= '\u{1100}' { 2 } else { 1 };
+            used <= most
+        })
+        .collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// About how tall the Spotify card is, to know how many widgets fit under it.
+fn music_height(m: &MusicData, mini: bool) -> f32 {
+    let (title, by) = music_columns(m.stacked, mini);
+    let (tall, small) = if mini { (16.0, 13.5) } else { (19.0, 15.0) };
+    let words = columns(&m.title).div_ceil(title) as f32 * tall + columns(&m.by).div_ceil(by) as f32 * small;
+    let art = if m.has_art { m.art_size } else { 21.0 };
+    if m.stacked {
+        22.0 + art + words
+    } else {
+        art.max(words) + if mini { 16.0 } else { 24.0 }
+    }
+}
+
 /// The lock screen's rows, as lock.css lays them out: two widgets a row (a wide one alone), or one
 /// a row on the small panel's landscape. Only the rows that fit; Hermes's order is kept.
-fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32) -> Vec<WidgetRow> {
+fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, taken: f32) -> Vec<WidgetRow> {
     let two = !mini || portrait;
     let room = match (mini, portrait) {
         (true, false) => height - 16.0,
@@ -2882,6 +2963,7 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32) ->
         (false, true) => height - 46.0 - 150.0 - 18.0,
     };
     let gap = if mini { 6.0 } else { 10.0 };
+    let room = if taken > 0.0 { room - taken - gap } else { room };
     let mut rows: Vec<WidgetRow> = Vec::new();
     let mut waiting: Option<WidgetData> = None;
     let push = |rows: &mut Vec<WidgetRow>, a: WidgetData, b: Option<WidgetData>| {
@@ -2914,7 +2996,8 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32) ->
         used = next;
         keep += 1;
     }
-    rows.truncate(keep.max(1).min(rows.len()));
+    // At least one, however tall, unless the Spotify card is there.
+    rows.truncate(if taken > 0.0 { keep } else { keep.max(1).min(rows.len()) });
     rows
 }
 
@@ -3131,6 +3214,14 @@ pub fn picture_thread(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn long_titles_are_shortened_and_the_rest_left_alone() {
+        assert_eq!(super::shorten("Clair de lune", 45), "Clair de lune");
+        let long = super::shorten("The Rise and Fall of a Very Long Song Title (Remastered 2012)", 45);
+        assert!(long.ends_with('…') && super::columns(&long) <= 45, "{long}");
+        assert_eq!(super::shorten("月の光月の光", 7), "月の光…");
+    }
+
     #[test]
     fn base64_matches_the_standard() {
         for (bytes, text) in [

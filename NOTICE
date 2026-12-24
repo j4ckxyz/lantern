@@ -46,6 +46,11 @@ The native screen (screen/), a separate program under its own licence
 * Inter and JetBrains Mono NL fonts, SIL Open Font License 1.1, built into the
   binary. The licences are in screen/fonts/.
 
+* The Spotify mark on the lock screen is Spotify's trademark, shown as its
+  design guidelines ask beside what comes from Spotify. The drawing is from
+  Simple Icons (https://simpleicons.org), CC0 1.0. Lantern is not made or
+  endorsed by Spotify.
+
 Installed on the device from Raspberry Pi OS, each under its own licence
 ------------------------------------------------------------------------
 

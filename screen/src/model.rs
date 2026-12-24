@@ -118,6 +118,16 @@ pub struct Choice {
     pub label: String,
 }
 
+/// What is playing on Spotify (the service's `music`).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct Track {
+    pub title: String,
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub art: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct Prompt {
     pub id: String,
@@ -186,6 +196,7 @@ pub struct Changed {
     pub theme: bool,
     pub settings: bool,
     pub widgets: bool,
+    pub music: bool,
     pub link: bool,
     pub voice: bool,
     pub notice: bool,
@@ -205,6 +216,7 @@ impl Changed {
             theme: true,
             settings: true,
             widgets: true,
+            music: true,
             link: true,
             voice: true,
             notice: false,
@@ -236,6 +248,8 @@ pub struct Model {
     pub settings: Map<String, Value>,
     pub theme: Theme,
     pub widgets: Vec<Value>,
+    /// What is playing on Spotify, for the lock screen.
+    pub music: Option<Track>,
     pub device_name: String,
     /// Whether the service can turn speech into text, and if not, why.
     pub voice_available: bool,
@@ -269,6 +283,7 @@ impl Model {
                 self.settings = field("settings").as_object().cloned().unwrap_or_default();
                 self.theme = from(field("theme"));
                 self.widgets = field("widgets").as_array().cloned().unwrap_or_default();
+                self.music = from(field("music"));
                 self.device_name = event.pointer("/device/name").and_then(Value::as_str).unwrap_or("").into();
                 self.voice_available = event.pointer("/voice/available").and_then(Value::as_bool).unwrap_or(false);
                 self.voice_error = event.pointer("/voice/error").and_then(Value::as_str).unwrap_or("").into();
@@ -373,6 +388,10 @@ impl Model {
             "widgets" => {
                 self.widgets = field("widgets").as_array().cloned().unwrap_or_default();
                 changed.widgets = true;
+            }
+            "music" => {
+                self.music = from(field("music"));
+                changed.music = true;
             }
             "attention" => changed.attention = true,
             "voice" => {

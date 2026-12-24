@@ -90,6 +90,20 @@ export struct WidgetData {
     dim: bool,
 }
 
+// What is playing on Spotify, for the lock screen.
+export struct MusicData {
+    shown: bool,
+    title: string,
+    // The artists, or the podcast
+    by: string,
+    art: image,
+    has-art: bool,
+    art-loaded: bool,
+    art-size: length,
+    // The words under the artwork (the small panel's landscape), not beside it
+    stacked: bool,
+}
+
 // One row of the lock screen: one widget, or two side by side.
 export struct WidgetRow {
     a: WidgetData,

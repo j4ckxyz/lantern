@@ -732,6 +732,14 @@ stand-in Hermes and the real service. Nothing here has run on a Pi.
   against the stand-ins, headless at 320x240: it opened the clock, recorded the question and sent it
   when it ended; the phrase alone sent nothing; an approval on screen stayed unanswered; Space still
   recorded; and clearing `wake_word` closed the microphone.
+- **Spotify on the lock screen, with the real Spotify or on the device.** Not run: no real
+  sign-in, track or artwork has been fetched, and the card has not been seen on the panel. Run on a
+  development machine (24 December 2026) against a stand-in for Spotify written from its
+  documentation: signing in (one permission; a refusal, a wrong address and an address from another
+  sign-in turned away), the refresh token replaced each time and kept, asking only while a lock
+  screen shows, the setting stopping it, Spotify asking for quiet, and an ended sign-in dropped. The
+  card was drawn headless with a made-up picture at 320x240 and 240x320 in 16-bit colour and at
+  1280x720, in both themes, alone, with widgets, and with a long title.
 - **Replies read aloud on the device.** Not run: BlueALSA and the Sony SRS-XB12 on a Pi, how long
   the sound takes to start, whether it stutters beside Wi-Fi and a Bluetooth keyboard, whether 0.8
   seconds is long enough for the desk not to hear its own last word, and `speaker.sh` for real (it
