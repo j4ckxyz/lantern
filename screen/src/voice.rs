@@ -12,7 +12,7 @@
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -99,6 +99,78 @@ struct Shared {
     ops: Sender<Value>,
 }
 
+impl Shared {
+    fn new(pid: Option<u32>, started: Instant, ops: Sender<Value>) -> Arc<Mutex<Shared>> {
+        Arc::new(Mutex::new(Shared {
+            id: None,
+            phase: Phase::Waiting,
+            buffer: Vec::new(),
+            recorded: 0,
+            eof: false,
+            failed: None,
+            level: 0.0,
+            pid,
+            started,
+            first_audio: None,
+            ops,
+        }))
+    }
+}
+
+/// Starts `arecord` on `device`, writing raw audio to its standard output. `command` is the
+/// program (and any arguments before arecord's own): a stand-in in tests.
+pub fn arecord(command: &[&str], device: &str, errors: Stdio) -> Result<Child, String> {
+    Command::new(command[0])
+        .args(&command[1..])
+        .args(["-q", "-D", device, "-f", "S16_LE", "-r", &RATE.to_string(), "-c", "1", "-t", "raw"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(errors)
+        .spawn()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "Recording needs arecord: sudo apt install alsa-utils".to_string()
+            } else {
+                format!("Can't start the microphone: {e}")
+            }
+        })
+}
+
+/// The other end of a [`Recording::fed`]: whoever has the microphone open puts its audio here.
+pub struct Feed {
+    shared: Arc<Mutex<Shared>>,
+    changed: Box<dyn Fn() + Send>,
+}
+
+impl Feed {
+    /// Adds audio. False once the recording wants no more: `finish` it then.
+    pub fn push(&self, pcm: &[u8]) -> bool {
+        let mut sh = self.shared.lock().unwrap();
+        if !matches!(sh.phase, Phase::Waiting | Phase::Holding) {
+            return false;
+        }
+        if sh.first_audio.is_none() {
+            sh.first_audio = Some(sh.started.elapsed());
+        }
+        sh.buffer.extend_from_slice(pcm);
+        sh.recorded += pcm.len();
+        sh.level = level(pcm);
+        if sh.recorded >= MAX_BYTES {
+            sh.phase = Phase::Released; // a minute is the most: send what there is
+        }
+        pump(&mut sh);
+        sh.phase != Phase::Released
+    }
+
+    pub fn finish(&self) {
+        let mut sh = self.shared.lock().unwrap();
+        sh.eof = true;
+        pump(&mut sh);
+        drop(sh);
+        (self.changed)();
+    }
+}
+
 /// One recording.
 pub struct Recording {
     shared: Arc<Mutex<Shared>>,
@@ -119,33 +191,8 @@ impl Recording {
         changed: impl Fn() + Send + 'static,
     ) -> Result<Recording, String> {
         let started = Instant::now();
-        let mut child = Command::new(command[0])
-            .args(&command[1..])
-            .args(["-q", "-D", device, "-f", "S16_LE", "-r", &RATE.to_string(), "-c", "1", "-t", "raw"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    "Recording needs arecord: sudo apt install alsa-utils".to_string()
-                } else {
-                    format!("Can't start the microphone: {e}")
-                }
-            })?;
-        let shared = Arc::new(Mutex::new(Shared {
-            id: None,
-            phase: Phase::Waiting,
-            buffer: Vec::new(),
-            recorded: 0,
-            eof: false,
-            failed: None,
-            level: 0.0,
-            pid: Some(child.id()),
-            started,
-            first_audio: None,
-            ops,
-        }));
+        let mut child = arecord(command, device, Stdio::piped())?;
+        let shared = Shared::new(Some(child.id()), started, ops);
         let mut stdout = child.stdout.take().expect("a pipe");
         let mut stderr = child.stderr.take().expect("a pipe");
         let s = shared.clone();
@@ -194,6 +241,12 @@ impl Recording {
         Ok(Recording { shared })
     }
 
+    /// A recording of audio someone else reads from the microphone (the wake word's listener).
+    pub fn fed(ops: Sender<Value>, changed: impl Fn() + Send + 'static) -> (Recording, Feed) {
+        let shared = Shared::new(None, Instant::now(), ops);
+        (Recording { shared: shared.clone() }, Feed { shared, changed: Box::new(changed) })
+    }
+
     /// Held long enough: this is a voice message.
     pub fn hold(&self) {
         let mut sh = self.shared.lock().unwrap();
@@ -220,6 +273,7 @@ impl Recording {
         if matches!(sh.phase, Phase::Waiting | Phase::Holding) {
             sh.phase = Phase::Released;
             stop(&mut sh);
+            pump(&mut sh); // its audio may have ended already
         }
     }
 

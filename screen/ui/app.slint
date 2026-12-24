@@ -375,6 +375,7 @@ export component AppWindow inherits Window {
     in property <float> shade;
     // What the empty chat says: whose it is, and how to talk (the keyboard's way or the button's)
     in property <string> empty-title: "Hermes";
+    in property <string> wake-phrase;
     in property <string> empty-text: "Type, or hold the button to talk.";
     in property <string> earlier-title;
     in property <string> earlier-text;
@@ -676,6 +677,7 @@ export component AppWindow inherits Window {
                 has-avatar: root.has-avatar;
                 initial: root.initial;
                 name: root.name;
+                phrase: root.wake-phrase;
                 light: root.lock-light;
             }
             TouchArea {

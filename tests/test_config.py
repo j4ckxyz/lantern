@@ -366,7 +366,7 @@ def test_a_settings_screen_sees_every_setting_and_puts_them_back(run, short_tmp,
             assert rows["colours"]["screen"] and rows["colours"]["value"] == "lantern"
             assert rows["default_profile"]["choices"] and not rows["lock_after_s"]["hermes"]
             # What only the file changes is shown, never offered.
-            for key in ("stt_model", "display_fb", "hermes_screenshots", "touch_calibration"):
+            for key in ("stt_model", "display_fb", "hermes_screenshots", "touch_calibration", "wake_word"):
                 assert rows[key]["kind"] == "fixed" and not rows[key]["screen"] and not rows[key]["choices"], key
 
             # The look and a setting, from the screen, into the file.

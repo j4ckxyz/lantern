@@ -838,13 +838,13 @@ out and no new dependency, and no protocol change.
 | Approvals | Slimmer buttons above the dock; the choice a press would give is filled and the other outlined, Deny at the start of every question; the dock says which keys answer. An answer carries the question shown when its press began, and the display drops it if the question changed (this also now covers touch). The 0.3 s arm and the waking press still count | Rule 4 holds in the service as before; a hold must never answer a question that appeared under it |
 | Nothing plugged in | The conversation only: long replies page themselves, an approval's question goes round its pages, the dock says to answer on another device, and the empty screen says what to plug in to talk | A glanceable screen is still worth having; `lantern chat` covers input |
 | Hints | The dock and the empty screen name the control ("Hold the button to talk", "Hold Space to talk") where there is room. A button wins over a keyboard, and a keyboard over a mouse, when several are plugged in | The screen is the only manual |
-| Not done | Keys are not grabbed from the text console (harmless there, and a console on HDMI keeps working). No wake word or always-on listening. Touch over the Pi's second SPI bus (separate pins, so no links) looks possible with a custom overlay but is untried | Simple first; nothing listens unless a key is held |
+| Not done | Keys are not grabbed from the text console (harmless there, and a console on HDMI keeps working). No wake word or always-on listening (since built for the native screen, off by default: "The wake word", below). Touch over the Pi's second SPI bus (separate pins, so no links) looks possible with a custom overlay but is untried | Simple first; nothing listens unless a key is held |
 
 **Voice in (decided and built 16 December 2026; not yet run on a Pi).**
 
 | Area | Decision | Why |
 |---|---|---|
-| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most. Without touch, the same with a button or Space held for 0.4 s ("Without touch", above) | Nothing listens unless the screen or a key is held; no wake word is needed |
+| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most. Without touch, the same with a button or Space held for 0.4 s ("Without touch", above) | Nothing listens unless the screen or a key is held, or the owner turns the wake word on (below) |
 | Capture | Beside the display (the `kiosk` account is in `audio`), with `arecord` at 16 kHz mono S16_LE, started on touch-down so the first word is not clipped, and stopped on release. The first USB card is found in `/proc/asound`; the `mic` setting or `LANTERN_DISPLAY_MIC` overrides it | No new dependency; the device is only open while the screen is held |
 | Hand-off | New operations `voice.start`, `voice.audio`, `voice.end`, `voice.cancel` and `voice.check`, and a `voice` event (`docs/local-api.md`). Audio goes to the service as it is recorded, about 100 ms at a time | Rule 5. The service is the only holder of credentials, so it makes the call |
 | Transcription | OpenRouter's `POST /api/v1/audio/transcriptions`, called by the service itself with a key only it can read. Hermes has no documented endpoint for it, and rule 1 rules out relying on an undocumented one. The transcript goes to Hermes through the same path as a typed message | A small HTTPS call instead of a local model on 2 GB |
@@ -852,6 +852,19 @@ out and no new dependency, and no protocol change.
 | Latency | WAV with silence trimmed from both ends; one kept-alive HTTPS connection, opened as recording starts; the language given; a 15 s limit with a plain message | Most of the wait is the provider's; the rest is kept off the path |
 | Security | The key in `openrouter-key`, mode 0600, set with `lantern setup` or `lantern stt-key` (from the terminal or standard input, never an argument). Never sent to a screen, the pairing page or the local API; never logged, nor the audio or the words. Audio in memory only, dropped when the request ends. `data_collection: "deny"`. The OpenRouter address is not a setting | Hermes can reach email; voice must add as little as possible |
 | Lock | There is no lock yet. The lock planned in section 1 is a PIN on Settings only, with chat open, and voice only sends chat, so it gets round nothing. **If a lock that closes chat is ever built, `voice.start` must be refused while it is on**, and `settings.set` from the small display (its calibration) must follow the same rule as other settings | Voice must never be a way past the lock |
+
+**The wake word (decided and built 24 December 2026; not yet run on a Pi).** Asked for: talking
+to the desk like an Alexa, since it has no button and a keyboard is a nuisance to keep beside it.
+
+| Area | Decision | Why |
+|---|---|---|
+| Trigger | `wake_word` in settings.toml, off by default; "Hey Jarvis" is the one to use. Push to talk stays as it was, and records from the same open microphone | An open microphone is the owner's choice, so only the file has it: no screen and nothing Hermes can reach |
+| Where | In the native screen (`screen/src/wake.rs`), on the desk itself. Audio goes to the service only after the phrase | The room is never sent anywhere |
+| Models | openWakeWord's, downloaded by `screen/device/wake-models.sh` and checked by SHA-256, not shipped: they are CC BY-NC-SA 4.0 | Ready made, small (3.7 MB for one phrase) and good at this; the licence does not fit the repository's |
+| New dependency | `tract-onnx`, which runs the models. Pure Rust, nothing to install on the desk. The binary grows and the process takes about 30 MB in all | ONNX Runtime would be a C++ library to ship; Python with openWakeWord would be far heavier on 2 GB |
+| Ending | By loudness, against the room and the phrase: 1.3 s of quiet sends, 5 s of nothing drops it, 25 s is the most | No key is let go to end it |
+| The clock | The phrase opens it | Jack's choice: the lock has no PIN and any key opens it. **If a PIN is ever built, the wake word must be refused while it is on** |
+| Approvals | The phrase does nothing while a question or an approval waits | A voice is not proof of who is speaking |
 
 **Audio out (later).** The service already streams Hermes's speech to screens as binary
 WebSocket frames (section 4.8). The display process ignores them today; on a desk without
