@@ -42,6 +42,7 @@ hardware.
 | `src/lantern/mcp.py` | The desk as an MCP server for Hermes (Streamable HTTP, tools only, bearer token). `look_at_screen` answers with a picture, and only when settings.toml allows it |
 | `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, and what the tools do |
 | `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, and fetching the ones that get their own data |
+| `src/lantern/music.py` | What is playing on Spotify, for the lock screen: `lantern spotify`'s sign-in (`spotify.json`, 0600, one read-only permission) and asking Spotify, only while the lock screen shows |
 | `src/lantern/theme.py` | Looks (the desk's own, and files in `/etc/lantern/themes/`) and the colours Hermes may choose over them, all checked for contrast and for black edges |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
 | `src/lantern/stt.py` | Voice messages to text through OpenRouter: silence trimmed, WAV, one kept-alive HTTPS connection. Only the service calls it, with the key in `openrouter-key` (0600); nothing here logs the key, the audio or the words |

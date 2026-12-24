@@ -11,7 +11,7 @@ import "../fonts/Inter-Italic.ttf";
 import "../fonts/JetBrainsMonoNL-Regular.ttf";
 
 import { Palette, Metrics, Motion } from "theme.slint";
-import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow, MenuRow, MenuOption } from "types.slint";
+import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, MusicData, ToolData, ChatRow, MenuRow, MenuOption } from "types.slint";
 import { Avatar, Ring, Thinking, More, StopIcon } from "parts.slint";
 import { ChatView, Composer, VoiceBar, ChatsSheet } from "chat.slint";
 import { PromptCard } from "prompt.slint";
@@ -365,6 +365,7 @@ export component AppWindow inherits Window {
     in property <PromptData> prompt;
     in property <bool> locked;
     in property <[WidgetRow]> widgets;
+    in property <MusicData> music;
     in property <string> link-text;
     in property <bool> link-warn;
     in property <bool> can-send: true;
@@ -673,6 +674,7 @@ export component AppWindow inherits Window {
                 day: root.day;
                 date: root.date;
                 widgets: root.widgets;
+                music: root.music;
                 avatar: root.avatar;
                 has-avatar: root.has-avatar;
                 initial: root.initial;

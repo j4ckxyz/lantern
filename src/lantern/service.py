@@ -36,6 +36,7 @@ from .deskhost import DeskHost
 from .dashboard import SpeechFallback, Hermes
 from .errors import LanternError, NeedsSignIn
 from .links import Blocked, Fetcher
+from .music import Music
 from .stt import BYTES_PER_SECOND, MAX_SECONDS, OpenRouter, SttError, to_wav, trim_silence
 
 log = logging.getLogger("lantern.service")
@@ -168,6 +169,7 @@ class Service:
         self.desk = DeskHost(self.home, self.broadcast)
         self.desk.screen_picture = self.picture_for_hermes
         self.desk.control, self.desk.details = self.desk_control, self.desk_details
+        self.music = Music(self.home, self.broadcast, self._music_wanted)
         self._hermes_tasks: Set["asyncio.Future[Any]"] = set()  # chats Hermes asked for, waiting on its reply
         self._captures: Dict[str, Tuple[_Client, "asyncio.Future[Dict[str, Any]]"]] = {}
         self._captured_at = -1e9  # when Hermes last asked to see the screen (monotonic)
@@ -213,6 +215,7 @@ class Service:
         self._refresh_look(self._look_name())
         self._settings_task = asyncio.ensure_future(self._watch_settings())
         self._quiet_task = asyncio.ensure_future(self._watch_quiet())
+        self.music.start()
         if self.settings.get("hermes_tools"):
             await self.desk.start()
 
@@ -224,6 +227,7 @@ class Service:
                 task.cancel()
         if self.pairing is not None:
             await self.pairing.stop()
+        self.music.stop()
         await self.desk.stop()
         if self.hermes is not None:
             await self.hermes.gateway.close()
@@ -462,6 +466,8 @@ class Service:
         """Settings changed (from a screen, or settings.toml): tell every screen, and do what follows."""
         self.settings.update(changes)
         self.broadcast({"type": "settings", "settings": dict(self.settings)})
+        if "now_playing" in changes:
+            self.music.check()
         if "hermes_tools" in changes:
             asyncio.ensure_future(self._desk_tools(bool(changes["hermes_tools"])))
         if self.settings.get("conversations") or self.hermes is None or self.state != READY:
@@ -491,8 +497,13 @@ class Service:
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
             "features": self.features(),
             "widgets": self.desk.widgets.public(), "theme": self.desk.theme, "mcp": dict(self.desk.status),
+            "music": self.music.public(),
             "hermes": {"reactions_seen": self.reactions_seen},
         }
+
+    def _music_wanted(self) -> bool:
+        """Whether to ask Spotify what is playing: only while a lock screen shows it."""
+        return self.settings.get("now_playing") is True and self.desk.screen == "lock" and bool(self.clients)
 
     def broadcast(self, msg: Dict[str, Any]) -> None:
         if self._voice_sent_at and msg.get("type") in ("turn.delta", "turn.end"):
@@ -933,6 +944,7 @@ class Service:
             return await self.conversation.run_command(text)
         if op == "screen":
             self.desk.screen = "lock" if msg.get("view") == "lock" else "chat"
+            self.music.check()
             return None
         if op == "capture.able":
             if client is not None:
@@ -949,6 +961,9 @@ class Service:
             asked = self._captures.get(str(msg.get("id") or ""))
             if asked is not None and asked[0] is client and not asked[1].done():
                 asked[1].set_result(msg)
+            return None
+        if op == "music.check":
+            self.music.check()
             return None
         if op == "widgets.clear":
             self.desk.widgets.set_all([])

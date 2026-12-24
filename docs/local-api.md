@@ -111,6 +111,7 @@ out):
  "pairing": Pairing | null,
  "features": {"commands": true, "compact": true, "profiles": true, "speech": true},
  "widgets": [Widget], "theme": Theme, "mcp": McpStatus,
+ "music": Music | null,
  "hermes": {"reactions_seen": true | false | null},
  "dev": false}
 ```
@@ -129,6 +130,12 @@ stays dark). `theme` is
 (`from: "settings"`), or the colours Hermes chose over it (`from: "hermes"`); whichever was chosen
 last wins, and `theme.reset` takes Hermes's away. The small display uses only its `accent`. `mcp` is the desk's standing with Hermes as an MCP server:
 `{state: off|registering|connected|unreachable|error, url, error, calls, tools?}`.
+
+`music` is what is playing on Spotify, `{kind: track|episode, title, by, art}`, or null: nothing is
+playing, `now_playing` is off, the desk is not signed in to Spotify, or no screen shows `lock`. The
+service asks Spotify only while one does. `by` is the artists or the podcast, `art` a
+`/proxy/image` path or null. A screen that shows it follows Spotify's design guidelines: the
+artwork whole and unaltered with 4 px corners, and Spotify's mark beside it. The native screen does.
 
 `features` says what the connected Hermes can do for the desk. Everything is true until Hermes
 shows otherwise (an older release without commands, compaction, profiles or speech), and a
@@ -167,6 +174,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
 | `hermes` | `hermes` | Settings of Hermes's that matter to the desk: `reactions_seen` (whether the model hears about reactions) |
 | `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, or fetched values arrived) |
+| `music` | `music` | What is playing changed (null: nothing to show) |
 | `theme` | `theme` | The desk's colours changed: Hermes chose some, a reset took them away, or the look in settings.toml changed |
 | `mcp` | `mcp` | The desk's standing with Hermes as an MCP server changed |
 | `features` | `features` | What the connected Hermes can do changed (an older Hermes showed it lacks something). The screen hides what is false |
@@ -202,6 +210,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `settings.reset` | `keys`, or `all: true` | `settings` | Settings back to their defaults: their lines in `settings.toml` are commented out again, so the shipped values apply. `all` is every setting a screen may change except `touch_calibration`, and it also takes Hermes's colours away |
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. The small display says `lock` while it rests or is off |
 | `widgets.clear` | | Remove every lock-screen widget |
+| `music.check` | | | Look at the Spotify sign-in again (`lantern spotify` sends this after changing it) |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
 | `mcp.retry` | | `mcp` | Offer the desk to Hermes again (after it could not reach it) |
 | `setup.check` | `url` | `url`, `version`, `tried`, `insecure` | Check what was typed before saving it. The service repairs typos (`https//`, a missing scheme, a pasted dashboard route), tries every likely address at once, and answers with the likeliest one that a Hermes dashboard answers on (`url` is null when none does). `insecure` is true for plain `http` outside this network or tailnet |
@@ -276,6 +285,7 @@ screen can change.
 | `short_reply_words` | int: the word budget in that note; `0` works it out from the screen that sent the message (`screen.size`), else 20 to 400 | `0` |
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
+| `now_playing` | bool: what is playing on Spotify shows on the native screen's lock screen, once `lantern spotify` has signed the desk in | `true` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |
 | `accent` | `amber`, `green`, `blue`, `white`, or `#rrggbb` that reads on black: the small display's highlight colour when the theme has no accent. The touch screen takes its colours from the theme | `amber` |
 | `font` | A typeface installed on the desk, by its family name (letters, digits, spaces, `.`, `_`, `-`; at most 64), or `""` for Lantern's own. The touch screen uses it | `""` |
