@@ -152,6 +152,20 @@ export function WidgetCard({ w, now }: { w: Widget; now: Date }) {
           {d.caption ? <div class="w-cap">{d.caption}</div> : null}
         </>
       ) : null}
+      {w.type === 'system' ? (
+        <>
+          <div class="w-sys">
+            <span>CPU {num(d.cpu)}%</span>
+            <span>RAM {num(d.memory)}%</span>
+            <span>Disk {num(d.storage)}%</span>
+          </div>
+          {d.memory_used_mb !== undefined && d.memory_total_mb !== undefined ? (
+            <div class="w-cap">
+              {`${(d.memory_used_mb / 1024).toFixed(1)} / ${(d.memory_total_mb / 1024).toFixed(1)} GB RAM`}
+            </div>
+          ) : null}
+        </>
+      ) : null}
       {status ? <div class="w-status">{status}</div> : null}
     </section>
   )
