@@ -125,7 +125,7 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "lock_screen",
      "description": "Show the desk's lock screen now (the clock and your widgets), as if it had been left alone; "
-                    "screen_off: true switches the screen off instead (the touch screen shows its lock screen). "
+                    "screen_off: true switches the screen off instead. "
                     "Only the owner can unlock it, by touching it or pressing a key: no tool unlocks it.",
      "inputSchema": {"type": "object", "properties": {"screen_off": {"type": "boolean"}}, "additionalProperties": False}},
     {"name": "change_settings",
@@ -158,21 +158,14 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {"session_id": {"type": "string"}}, "required": ["session_id"],
                      "additionalProperties": False}},
     {"name": "list_fonts",
-     "description": "The desk's typefaces: for the small display (bitmap fonts: the one in use, those installed, "
-                    "and those you may install), and for the touch screen (TrueType families installed). Use it "
-                    "before install_font.",
+     "description": "The desk's typefaces: the one in use and those installed. Use it before install_font.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "install_font",
-     "description": "Add a typeface and, unless use is false, switch to it. screen \"small_display\": name is one "
-                    "of list_fonts' small display fonts (some are on the desk already, some are fetched from a "
-                    "fixed address and checked against a known checksum). screen \"touch_screen\" (also the native screen): name is any "
-                    "Google Fonts family, such as \"Atkinson Hyperlegible\", fetched from Google's own repository "
-                    "and checked file by file; the native screen uses it at once, the touch screen once it restarts. "
-                    "Nothing else can be "
-                    "fetched. To go back, change_settings or restore_defaults with display_font or font.",
-     "inputSchema": {"type": "object", "properties": {
-         "name": {"type": "string"}, "screen": {"type": "string", "enum": ["small_display", "touch_screen"]},
-         "use": {"type": "boolean"}}, "required": ["name", "screen"], "additionalProperties": False}},
+     "description": "Add a typeface and, unless use is false, switch to it: name is any Google Fonts family, such "
+                    "as \"Atkinson Hyperlegible\", fetched from Google's own repository and checked file by file. "
+                    "Nothing else can be fetched. To go back, change_settings or restore_defaults with font.",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "use": {"type": "boolean"}},
+                     "required": ["name"], "additionalProperties": False}},
     {"name": "list_voices",
      "description": "The voices your spoken replies can use on this desk, with a word on each, the one in use, and "
                     "the reading speed and volume (change those two with change_settings: speech_speed, "

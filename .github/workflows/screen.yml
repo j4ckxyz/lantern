@@ -1,7 +1,7 @@
 name: screen
 
-# The native screen in screen/ (docs/native-ui.md): checks, the screenshot tour against the
-# stand-in Hermes, and the build for the Pi.
+# The screen in screen/ (docs/native-ui.md): checks, and the screenshot tour against the stand-in
+# Hermes. ci.yml builds it for the Pi, as part of the bundle.
 
 on:
   push:
@@ -46,24 +46,3 @@ jobs:
         with:
           name: screen-shots
           path: shots
-
-  aarch64:
-    needs: check
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: rustup target add aarch64-unknown-linux-gnu
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: screen
-      # Zig links against glibc 2.36, so one binary runs on Bookworm and Trixie.
-      - run: python -m pip install -q ziglang && cargo install --locked cargo-zigbuild
-      - run: cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --no-default-features
-        working-directory: screen
-      - uses: actions/upload-artifact@v4
-        with:
-          name: lantern-screen-aarch64
-          path: screen/target/aarch64-unknown-linux-gnu/release/lantern-screen

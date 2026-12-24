@@ -220,7 +220,7 @@ class DeskHost:
     def _call(self, name: str, args: Dict[str, Any]) -> Any:
         if name == "desk_status":
             idle = time.time() - self.last_used if self.last_used else None
-            return {"device": "Lantern desk, 5-inch landscape touchscreen (640x360 points)",
+            return {"device": "Lantern desk",
                     "screen": self.screen,
                     "someone_there": idle is not None and idle < 300,
                     "last_used_seconds_ago": None if idle is None else int(idle),

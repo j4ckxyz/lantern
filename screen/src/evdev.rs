@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keyboards and buttons on the desk, read from `/dev/input` (evdev) and handed to the window as
 //! Slint key events, so the desk and a development machine's window go through the same rules
-//! (keys.rs). What this does is what the small display's keys.py does:
+//! (keys.rs):
 //!
 //! - A device with a space bar is a keyboard. It is taken for the screen alone while it is read
 //!   (`EVIOCGRAB`), so what is typed never reaches the text console underneath.

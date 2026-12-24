@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! What a key does, wherever it comes from (a keyboard through evdev on the desk, or the window on
-//! a development machine). The same rules as the small display's (src/lantern/display/keys.py):
+//! a development machine):
 //!
 //! - Typing writes the message; Enter sends it; Esc clears it, or with nothing typed stops Hermes.
 //! - With nothing typed, Space (or Enter) works like the one button: a tap shows the picture just

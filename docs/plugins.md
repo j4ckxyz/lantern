@@ -54,7 +54,7 @@ it, by name, in `settings.toml`.
 ## What stays true
 
 - No credential is ever in a plugin's folder, or reachable from a plugin's process.
-- A plugin cannot answer an approval, change who the desk talks to, or reach the touch screen
+- A plugin cannot answer an approval, change who the desk talks to, or reach the screen
   except through the local API.
 - The device has 2 GB: phase 2 is one small process per plugin, started only when enabled.
 

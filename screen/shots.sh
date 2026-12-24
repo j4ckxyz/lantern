@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# The native screen's screenshot tour: starts the stand-in Hermes and the real service in a
+# The screen's screenshot tour: starts the stand-in Hermes and the real service in a
 # throwaway home, then runs lantern-screen headless through a conversation at each size.
 #
 #   screen/shots.sh OUT_DIR ["320x240 --depth 16" "1280x720 --scale 2" ...]

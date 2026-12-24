@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import http.server
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -96,3 +97,42 @@ def test_check_says_what_is_newer(github, tmp_path):
     assert "Version 0.2.0 is installed; v0.3.0 is available" in done.stdout, done.stderr
     (tmp_path / "opt" / "current" / "VERSION").write_text("0.3.0\n")
     assert "is the newest" in _run(base, tmp_path, "check_only").stdout
+
+
+@pytest.mark.parametrize("option", ["--rotate", "--touch-display"])
+def test_options_of_the_browser_screen_are_refused(option):
+    done = subprocess.run(["bash", str(INSTALL), "--latest", option], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 1
+    assert "browser screen, which Lantern no longer has" in done.stderr
+
+
+@pytest.mark.parametrize("down,well", [("", True), ("lantern-screen.service", False), ("lantern.service", False)])
+def test_an_update_is_healthy_only_with_every_unit_running(tmp_path, down, well):
+    """`systemctl is-active a b` is content with either, so a stand-in answers for one at a time."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    for name, body in {"systemctl": f'shift 2; for u in "$@"; do [ "$u" = "{down}" ] || exit 0; done; exit 3',
+                       "sleep": "exit 0"}.items():
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    env = {"PATH": f"{tools}:/usr/bin:/bin", "LANTERN_INSTALL_SOURCED": "1"}
+    done = subprocess.run(["bash", "-c", f'. "{INSTALL}"; healthy lantern.service lantern-screen.service'],
+                          env=env, timeout=60)
+    assert (done.returncode == 0) is well
+
+
+@pytest.mark.parametrize("new, before, kept", [
+    ("0.3.1", "0.3.0", {"0.3.1", "0.3.0"}),
+    ("0.3.0", "0.3.1", {"0.3.0", "0.3.1"}),  # back to an older build
+    ("0.3.0", "0.3.0", {"0.3.0", "0.3.2"}),  # the same version again: the newest other one stays
+    ("0.3.1", "", {"0.3.1", "0.3.2"}),
+])
+def test_the_version_being_replaced_is_never_cleared_away(tmp_path, new, before, kept):
+    """Whatever the build dates say, since a failed update goes back to it."""
+    releases = tmp_path / "opt" / "releases"
+    for age, version in enumerate(["0.3.2", "0.3.1", "0.3.0", "0.2.0"]):
+        (releases / version).mkdir(parents=True)
+        os.utime(releases / version, (1e9 - age, 1e9 - age))
+    done = _run("", tmp_path, f'prune_releases "{releases / new}" "{releases / before if before else ""}"')
+    assert done.returncode == 0, done.stderr
+    assert {p.name for p in releases.iterdir()} == kept

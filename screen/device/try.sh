@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Try the native screen on a desk without going near its Hermes: runs the stand-in Hermes, a
+# Try the screen on a desk without going near its Hermes: runs the stand-in Hermes, a
 # stand-in OpenRouter and the service here, in a throwaway home, and opens an SSH tunnel so the
 # desk reaches that service at 127.0.0.1:18765. Messages, approvals and voice messages sent from
 # the desk then go to the stand-ins, never to the desk's own Hermes (AGENTS.md rule 6).
 #
 #   screen/device/try.sh pi@desk.local [ssh options...]
 #
-# On the desk, point the native screen at the tunnel (screen/device/README.md):
+# On the desk, point the screen at the tunnel (screen/device/README.md):
 #   LANTERN_SCREEN_ARGS="--fb auto --url ws://127.0.0.1:18765/ws?t=dev ..."
 # Ctrl+C stops everything here; the desk's screen then waits for its service again.
 #

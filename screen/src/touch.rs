@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The touch panel, read from `/dev/input` (evdev): the small display's resistive layer (an
+//! The touch panel, read from `/dev/input` (evdev): the small panel's resistive layer (an
 //! XPT2046, which Linux drives as an ADS7846), or any other single-touch panel.
 //!
-//! A resistive panel is noisy, so this does what the small display's touch.py does:
+//! A resistive panel is noisy, so:
 //!
 //! - a reading counts only with the pen down and enough pressure;
 //! - a touch begins after two readings in a row that agree, and ends only after the pen has been

@@ -1,10 +1,9 @@
 # lantern-screen
 
-Lantern's screen as one native program, for every panel from the 2.8-inch SPI display to the
-Touch Display 2. A **prototype**: `docs/native-ui.md` is the design, the reasons and the plan;
-`docs/tested.md` says what has run.
+Lantern's screen: one native program that draws the 2.8-inch SPI panel, and lays out for larger ones
+up to 1280x720. `docs/native-ui.md` is the design and the reasons; `docs/tested.md` says what has run.
 
-It is a client of the service's local API (`docs/local-api.md`), like the web screen: the
+It is a client of the service's local API (`docs/local-api.md`): the
 service keeps the Hermes connection, the sign-in, voice, settings and the MCP server.
 
 ## Running it
@@ -15,7 +14,7 @@ LANTERN_HOME=/tmp/lantern-dev LANTERN_PASSWORD=pw .venv/bin/lantern setup http:/
 make dev &                         # the service, token "dev"
 cd screen
 cargo run --release -- --url 'ws://127.0.0.1:8765/ws?t=dev' --window 320x240    # the small panel's layout
-cargo run --release -- --url 'ws://127.0.0.1:8765/ws?t=dev' --window 640x360    # the Touch Display 2's, at scale 1
+cargo run --release -- --url 'ws://127.0.0.1:8765/ws?t=dev' --window 640x360    # a larger panel's, at scale 1
 ```
 
 F8 stands in for the one button. As it comes, a tap moves (between Deny and Allow once on an
@@ -66,7 +65,7 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/pad.rs` | The on-screen keyboard: its keys and pages, and what is being typed on it (a message, an answer, a setting, the address and sign-in) |
 | `src/voice.rs` | The microphone: `arecord` while the button is held, sent to the service as `voice.audio` |
 | `src/config.rs` | The few `[display]` settings read from `settings.toml` as it starts |
-| `device/` | Installing it on a desk beside the text display, switching between them, and trying it against the stand-ins (`device/README.md`) |
+| `device/` | Its installer and unit (part of the bundle), new builds without root, and trying it against the stand-ins (`device/README.md`) |
 | `src/shots.rs`, `shots.sh` | The screenshot tour |
 | `ui/*.slint` | The screens: header and panel, chat, approval, lock screen, the menu and a picture seen whole |
 | `fonts/` | Inter and JetBrains Mono NL (OFL), built in |
@@ -82,8 +81,7 @@ published by the Free Software Foundation, version 3. It comes with no warranty;
 (`SPDX-License-Identifier: GPL-3.0-only`), and `Cargo.toml` says it too.
 
 Why: the screen is built with [Slint](https://slint.dev), whose free licence for an embedded
-device such as the desk is GPLv3 (`docs/native-ui.md`, section 1). The service, the web screen
-and the small display stay MIT: this program talks to the service over the local API, a socket,
+device such as the desk is GPLv3 (`docs/native-ui.md`, section 1). The service stays MIT: this program talks to the service over the local API, a socket,
 and nothing outside `screen/` includes or links its code. A `lantern-screen` binary is GPLv3 and
 its source is this directory. To keep a change of toolkit cheap, Slint stays at the edge: the
 `.slint` files and `bind.rs` and `platform.rs`; the model, the link, the key and button rules,

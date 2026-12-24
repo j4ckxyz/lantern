@@ -186,20 +186,11 @@ def test_hermess_widget_and_colour_tools_never_change_a_setting(tmp_path, monkey
 
 
 def test_the_installer_leaves_your_files_alone():
-    """An update must never overwrite /etc/lantern: the installer only makes its folders, and turns
-    display_rotate when it is told --rotate."""
+    """An update must never overwrite /etc/lantern: the installer only makes its folders."""
     script = (REPO / "device" / "install.sh").read_text()
-    # Every line that could write under /etc/lantern (or into "$toml", its settings.toml).
-    writes = [line.strip() for line in script.splitlines() if not line.strip().startswith("#") and (
-        (re.search(r">\s*/etc/lantern|(install|cp|mv|rm|tee|chmod|chown)\b[^#]*/etc/lantern", line)
-         and "<dir>" not in line)
-        or (re.search(r"sed -[A-Za-z]*i", line) and ("/etc/lantern" in line or '"$toml"' in line)))]
+    # Every line that could write under /etc/lantern (its settings.toml with it).
+    writes = [line.strip() for line in script.splitlines() if not line.strip().startswith("#") and "<dir>" not in line
+              and re.search(r">\s*/etc/lantern|(install|cp|mv|rm|tee|chmod|chown|sed -\S*i)\b[^#]*(/etc/lantern|settings\.toml)",
+                            line)]
     assert sorted(writes) == sorted(["install -d -m 0755 -o lantern -g lantern /etc/lantern",
-                                     "install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts",
-                                     'sed -Ei "s/^#? *display_rotate *=.*/display_rotate = $ROTATE/" "$toml"',
-                                     '"ROTATE=$ROTATE" >/etc/lantern/display']), writes
-    rotate = script[script.index("local toml=/etc/lantern/settings.toml"):]
-    assert 'sed -Ei "s/^#? *display_rotate *=.*/display_rotate = $ROTATE/" "$toml"' in rotate.split("}")[0]
-    assert '[ "$ROTATE_GIVEN" = 1 ] || return 0' in script[:script.index("local toml=/etc/lantern/settings.toml")]
-    # The touch screen's way round is kept from last time unless --rotate says otherwise.
-    assert "if [ -r /etc/lantern/display ]; then" in script[:script.index('case "$ROTATE" in')]
+                                     "install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts"])

@@ -1,10 +1,9 @@
 #!/bin/sh
 # `lantern` for the device's admin: runs the command as the service's own account and settings,
 # which is the only account that can read the sign-in and the OpenRouter key (`lantern stt-key`).
-# `lantern display` and `lantern talk` run as the screen's account instead, which may draw on the
-# small display's panel, read its touch panel and record from the microphone, but cannot read the
-# sign-in or the key. LANTERN_PASSWORD (for a scripted sign-in) is passed through without ever
-# appearing in the process list.
+# `lantern talk` runs as the screen's account instead, which may record from the microphone, but
+# cannot read the sign-in or the key. LANTERN_PASSWORD (for a scripted sign-in) is passed through
+# without ever appearing in the process list.
 case "${1:-}" in
     update)
         # A new version from GitHub, checked, installed beside this one; settings are kept, and a
@@ -12,33 +11,8 @@ case "${1:-}" in
         shift
         exec sudo bash /opt/lantern/current/device/install.sh --update "$@"
         ;;
-    display|talk)
-        LANTERN_DISPLAY_FB="" LANTERN_DISPLAY_ROTATE="" LANTERN_DISPLAY_THEME="" LANTERN_DISPLAY_TEXT_SIZE=""
-        LANTERN_DISPLAY_TOUCH="" LANTERN_DISPLAY_MIC="" LANTERN_DISPLAY_KEYS="" LANTERN_DISPLAY_KEYMAP=""
-        # shellcheck disable=SC1091
-        [ -r /etc/default/lantern-display ] && . /etc/default/lantern-display
-        set -- sudo -u kiosk LANTERN_DISPLAY_FB="$LANTERN_DISPLAY_FB" LANTERN_DISPLAY_ROTATE="$LANTERN_DISPLAY_ROTATE" \
-            LANTERN_DISPLAY_THEME="$LANTERN_DISPLAY_THEME" LANTERN_DISPLAY_TEXT_SIZE="$LANTERN_DISPLAY_TEXT_SIZE" \
-            LANTERN_DISPLAY_TOUCH="$LANTERN_DISPLAY_TOUCH" LANTERN_DISPLAY_MIC="$LANTERN_DISPLAY_MIC" \
-            LANTERN_DISPLAY_KEYS="$LANTERN_DISPLAY_KEYS" LANTERN_DISPLAY_KEYMAP="$LANTERN_DISPLAY_KEYMAP" \
-            /opt/lantern/current/venv/bin/lantern "$@"
-        calibrate=0
-        for arg in "$@"; do [ "$arg" = --calibrate ] && calibrate=1; done
-        # Calibrating needs the panel and its touch to itself: pause the display while it runs.
-        # Stopping the display gives the text console its framebuffer back (console.sh restore),
-        # so take it off again for the crosshairs when the panel is that framebuffer.
-        # The native screen (lantern-screen), where that is the one running, likewise.
-        unit=lantern-display
-        systemctl is-active --quiet lantern-screen && unit=lantern-screen
-        if [ "$calibrate" = 1 ] && systemctl is-active --quiet "$unit"; then
-            sudo systemctl stop "$unit"
-            sudo /opt/lantern/current/device/console.sh release || true
-            "$@"
-            status=$?
-            sudo systemctl start "$unit"
-            exit "$status"
-        fi
-        exec "$@"
+    talk)
+        exec sudo -u kiosk /opt/lantern/current/venv/bin/lantern "$@"
         ;;
 esac
 exec sudo -u lantern --preserve-env=LANTERN_PASSWORD LANTERN_HOME=/var/lib/lantern /opt/lantern/current/venv/bin/lantern "$@"

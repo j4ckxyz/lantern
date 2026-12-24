@@ -1,21 +1,17 @@
-"""The desk's screen talks to the service here: the built UI, media, and a WebSocket, on 127.0.0.1.
+"""The desk's screen talks to the service here: a WebSocket and the pictures it shows, on 127.0.0.1.
 
 One small server (the ``websockets`` library the service already uses answers plain HTTP GETs
-before any WebSocket handshake), so there is nothing else to install. Everything but the UI's
-static files needs the per-boot token: the kiosk opens ``/?t=<token>``, which sets an HttpOnly
-cookie for the rest. ``docs/local-api.md`` describes the paths.
+before any WebSocket handshake), so there is nothing else to install. Every path needs the per-boot
+token, as ``?t=<token>``: the screen reads it from the start address the service writes for its
+account. ``docs/local-api.md`` describes the paths.
 """
 
 from __future__ import annotations
 
 import base64
-import http.cookies
 import logging
-import mimetypes
-import os
 import re
 import secrets
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -30,22 +26,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("lantern.bridge")
 
-COOKIE = "lantern_ui"
-CSP = ("default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; "
-       "font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; "
-       "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 _RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _PROFILE = re.compile(r"^[\w.-]{1,64}$")
-
-
-def ui_dir() -> Optional[Path]:
-    """Where the built UI is: ``$LANTERN_UI_DIR``, the package's copy, or ``ui/dist`` in a checkout."""
-    candidates = [os.environ.get("LANTERN_UI_DIR") or "", str(Path(__file__).with_name("ui")),
-                  str(Path(__file__).resolve().parents[2] / "ui" / "dist")]
-    for candidate in candidates:
-        if candidate and (Path(candidate) / "index.html").is_file():
-            return Path(candidate)
-    return None
 
 
 class Bridge:
@@ -55,7 +37,6 @@ class Bridge:
         self.host, self.port = host, port
         self.dev = dev
         self.token = "dev" if dev else (token or secrets.token_urlsafe(24))
-        self.ui = ui_dir()
         self._server = None
         self._avatars: Dict[str, Tuple[bytes, str]] = {}
 
@@ -73,7 +54,7 @@ class Bridge:
     async def start(self) -> None:
         self._server = await serve(self._handle, self.host, self.port, process_request=self._process,
                                    max_size=1_000_000, server_header="lantern", compression=None)
-        log.info("screen at http://%s:%s/ (UI %s)", self.host, self.bound_port, self.ui or "not built")
+        log.info("waiting for the screen at http://%s:%s/", self.host, self.bound_port)
 
     async def stop(self) -> None:
         if self._server is not None:
@@ -83,34 +64,17 @@ class Bridge:
 
     # -- requests --------------------------------------------------------------------------
 
-    def _allowed(self, request: Request, query: Dict[str, Any]) -> bool:
-        given = (query.get("t") or [""])[0]
-        if given and secrets.compare_digest(given, self.token):
-            return True
-        cookie = http.cookies.SimpleCookie(request.headers.get("Cookie", ""))
-        morsel = cookie.get(COOKIE)
-        return bool(morsel and secrets.compare_digest(morsel.value, self.token))
+    def _allowed(self, query: Dict[str, Any]) -> bool:
+        return secrets.compare_digest((query.get("t") or [""])[0].encode(), self.token.encode())
 
     async def _process(self, connection: ServerConnection, request: Request) -> Optional[Response]:
         parts = urlsplit(request.path)
         path, query = unquote(parts.path), parse_qs(parts.query)
+        if not self._allowed(query):
+            return _plain(403, "This is only for the desk's own screen.")
         if path == "/ws":
-            if not self._allowed(request, query):
-                return _plain(403, "This connection is only for the desk's own screen.")
             return None  # carry on with the WebSocket handshake
         try:
-            if path.startswith("/assets/") or path in ("/favicon.ico", "/favicon.svg"):
-                return self._static(path.lstrip("/"), immutable=path.startswith("/assets/"))
-            if path in ("/", "/index.html"):
-                if not self._allowed(request, query):
-                    return _plain(403, "This page is only for the desk's own screen.")
-                response = self._static("index.html", immutable=False)
-                given = (query.get("t") or [""])[0]
-                if given:
-                    response.headers["Set-Cookie"] = f"{COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/"
-                return response
-            if not self._allowed(request, query):
-                return _plain(403, "Not for this page.")
             if path.startswith("/media/"):
                 body, mime = await self.service.media_bytes(path[len("/media/"):])
                 return _ranged(request, body, mime)
@@ -122,8 +86,6 @@ class Bridge:
                 return _bytes(200, body, mime, cache="private, max-age=86400")
             if path.startswith("/avatar/"):
                 return await self._avatar(path[len("/avatar/"):])
-            if self.ui is not None and "." not in path.rsplit("/", 1)[-1]:
-                return self._static("index.html", immutable=False)  # client-side routes
             return _plain(404, "Not found.")
         except LanternError as exc:
             return _plain(404 if "No such" in str(exc) else 502, str(exc))
@@ -146,21 +108,6 @@ class Bridge:
 
     def forget_avatars(self) -> None:
         self._avatars.clear()
-
-    def _static(self, relative: str, immutable: bool) -> Response:
-        if self.ui is None:
-            return _plain(503, "The screen's UI has not been built. Run: cd ui && npm install && npm run build")
-        target = (self.ui / relative).resolve()
-        if self.ui.resolve() not in target.parents or not target.is_file():
-            return _plain(404, "Not found.")
-        mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        if target.suffix == ".js" or target.suffix == ".mjs":
-            mime = "text/javascript"
-        elif target.suffix == ".woff2":
-            mime = "font/woff2"
-        cache = "public, max-age=31536000, immutable" if immutable else "no-cache"
-        extra = {"Content-Security-Policy": CSP} if target.name == "index.html" else None
-        return _bytes(200, target.read_bytes(), mime, cache=cache, extra=extra)
 
     # -- the WebSocket ---------------------------------------------------------------------
 

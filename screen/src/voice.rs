@@ -6,8 +6,7 @@
 //! it (`voice.end`); the service turns it into text and sends it. Nothing else is recorded, and
 //! nothing here logs the audio or the words.
 //!
-//! The same as the small display's mic.py: signed 16-bit little-endian mono at 16 kHz, about
-//! 100 ms at a time, at most a minute.
+//! Signed 16-bit little-endian mono at 16 kHz, about 100 ms at a time, at most a minute.
 
 use serde_json::{json, Value};
 use std::io::Read;
