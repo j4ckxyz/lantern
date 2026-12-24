@@ -220,7 +220,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `retry` | | | Try to connect now instead of waiting |
 | `status` | | `status` | The `hello` snapshot again |
 | `alive` | | | The UI is responsive. The kiosk watchdog restarts Chromium after 30 s without one |
-| `voice.start` | | `id` | Begin a voice message. Refused while not `ready`, while Hermes is answering, or without an OpenRouter key. A newer one cancels an older one |
+| `voice.start` | `answer`? | `id` | Begin a voice message. Refused while not `ready`, while Hermes is answering, or without an OpenRouter key. With `answer`, the id of the open question (a `clarify` prompt, never an `approval`, which is refused), what is said answers that question instead: one of its choices, or the words themselves where it has `free_text`; `voice.end` then gives an empty `message_id`. A newer one cancels an older one |
 | `voice.audio` | `id`, `pcm` | | Some of the recording: base64 of signed 16-bit little-endian mono PCM at 16 kHz, at most 64 KB of base64 a message and 60 s in all |
 | `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed by the client that recorded it (with the same short note); the answer comes when that is done |
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Downloads the wake word's models from openWakeWord's release and checks each one:
+# Puts the wake word's models in place: "Hey Hermes", Lantern's own, from wake/ beside this script,
+# and the rest downloaded from openWakeWord's release and checked:
 #
 #   bash wake-models.sh [FOLDER]        (default /opt/lantern-screen/wake)
 #
-# The models are CC BY-NC-SA 4.0 (non-commercial use only), so they are not part of Lantern.
+# The downloaded models are CC BY-NC-SA 4.0 (non-commercial use only), so they are not part of Lantern.
 # https://github.com/dscripka/openWakeWord
 set -euo pipefail
 
@@ -30,4 +31,8 @@ ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f melspectrogram.
 6ff566a01d12670e8d9e3c59da32651db1575d17272a601b7f8a39283dfbae3e alexa_v0.1.onnx alexa.onnx
 c2a311e8fa1338de89c31b3b46dc4dffd4af2f9a8d6ddead48893c2d301b1f18 hey_mycroft_v0.1.onnx hey_mycroft.onnx
 MODELS
+own=$(cd "$(dirname "$0")" && pwd)/wake
+if [ -d "$own" ] && [ "$own" != "$(cd "$dest" && pwd)" ]; then
+	cp "$own"/*.onnx "$dest/"
+fi
 echo "The wake word's models are in $dest"

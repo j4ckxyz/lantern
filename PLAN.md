@@ -858,13 +858,15 @@ to the desk like an Alexa, since it has no button and a keyboard is a nuisance t
 
 | Area | Decision | Why |
 |---|---|---|
-| Trigger | `wake_word` in settings.toml, off by default; "Hey Jarvis" is the one to use. Push to talk stays as it was, and records from the same open microphone | An open microphone is the owner's choice, so only the file has it: no screen and nothing Hermes can reach |
+| Trigger | `wake_word` in settings.toml, off by default; "Hey Hermes" is Jack's choice of phrase. Push to talk stays as it was, and records from the same open microphone | An open microphone is the owner's choice, so only the file has it: no screen and nothing Hermes can reach |
 | Where | In the native screen (`screen/src/wake.rs`), on the desk itself. Audio goes to the service only after the phrase | The room is never sent anywhere |
-| Models | openWakeWord's, downloaded by `screen/device/wake-models.sh` and checked by SHA-256, not shipped: they are CC BY-NC-SA 4.0 | Ready made, small (3.7 MB for one phrase) and good at this; the licence does not fit the repository's |
+| Models | openWakeWord's two shared models and its other phrases, downloaded by `screen/device/wake-models.sh` and checked by SHA-256, not shipped: they are CC BY-NC-SA 4.0. "Hey Hermes" is Lantern's own small model on top of them, trained on computer-made voices, British ones first, and shipped in `screen/device/wake/` | Ready made, small and good at this; the licence does not fit the repository's. Nobody publishes a "Hey Hermes" |
 | New dependency | `tract-onnx`, which runs the models. Pure Rust, nothing to install on the desk. The binary grows and the process takes about 30 MB in all | ONNX Runtime would be a C++ library to ship; Python with openWakeWord would be far heavier on 2 GB |
 | Ending | By loudness, against the room and the phrase: 1.3 s of quiet sends, 5 s of nothing drops it, 25 s is the most | No key is let go to end it |
 | The clock | The phrase opens it | Jack's choice: the lock has no PIN and any key opens it. **If a PIN is ever built, the wake word must be refused while it is on** |
-| Approvals | The phrase does nothing while a question or an approval waits | A voice is not proof of who is speaking |
+| Questions and approvals | A question from Hermes can be answered by voice (`voice.start` with `answer`). An approval never can: the service refuses, and the screen says it takes a press | Asked for: with no keyboard, an open question left the desk stuck. A voice is not proof of who is speaking |
+| Heard but not usable | The screen says why each time, and logs it. A recording that never ends is given up after 40 s, a transcription after 60 s | Saying the phrase to a desk that does nothing is worse than any reason |
+| A restarting Hermes | Tried at least every 4 to 6 seconds for ten minutes after a working connection is lost, then every 30 to 45. A 5xx no longer drops the sign-in | It is back in a minute or two, and backing off left the desk deaf for as long again |
 
 **Replies read aloud (decided and built 24 December 2026; not yet heard from a Pi).** Asked for: the
 desk talking back, on a Sony SRS-XB12 over Bluetooth.

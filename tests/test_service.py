@@ -248,6 +248,53 @@ def test_a_dropped_connection_comes_back_by_itself(run, short_tmp, desk_ctx):
     run(main())
 
 
+def test_a_hermes_that_restarts_is_tried_every_few_seconds_and_keeps_the_sign_in(run, short_tmp, desk_ctx, monkeypatch):
+    from lantern import service as module
+
+    monkeypatch.setattr(module.random, "uniform", lambda a, b: 0.0)
+
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            waits = []
+
+            async def no_wait(seconds):
+                if seconds is None:
+                    return False
+                waits.append(seconds)
+                if len(waits) == 6:
+                    fake.starting = False
+                await asyncio.sleep(0.01)
+                return False
+
+            monkeypatch.setattr(service, "_sleep", no_wait)
+            mark = len(screen.events)
+            fake.starting = True
+            fake.expire_tokens()  # so it must also renew its sign-in, which a starting Hermes can't do
+            for ws in list(fake.connections):
+                await ws.close()
+            await screen.wait("link", after=mark, where=lambda e: e["state"] == "ready", timeout=15)
+            links = [e for e in screen.events[mark:] if e["type"] == "link"]
+            assert "Hermes is restarting. Reconnecting." in [e.get("error") for e in links]
+            assert not [e for e in links if e["state"] == "signin"]
+            assert waits == [1.0, 2.0, 4.0, 4.0, 4.0, 4.0]
+    run(main())
+
+
+def test_a_sign_in_survives_a_hermes_that_is_not_ready(run, short_tmp, desk_ctx):
+    from lantern.errors import NotReady
+
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            before = dict(service.auth.creds)
+            fake.starting = True
+            with pytest.raises(NotReady):
+                await service.auth._refresh()
+            assert service.auth.creds == before
+    run(main())
+
+
 def test_settings_are_checked_and_kept(run, short_tmp, desk_ctx):
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):

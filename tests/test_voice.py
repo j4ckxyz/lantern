@@ -423,8 +423,8 @@ def b64(pcm: bytes) -> str:
     return base64.b64encode(pcm).decode()
 
 
-async def send_voice(screen, pcm: bytes = SPEECH) -> str:
-    started = await screen.op("voice.start")
+async def send_voice(screen, pcm: bytes = SPEECH, **fields: Any) -> str:
+    started = await screen.op("voice.start", **fields)
     assert started["ok"], started
     for at in range(0, len(pcm), 3200):
         await screen.ws.send(json.dumps({"op": "voice.audio", "id": started["id"], "pcm": b64(pcm[at:at + 3200])}))
@@ -509,6 +509,84 @@ def test_voice_waits_while_hermes_is_answering(run, short_tmp, desk_ctx, openrou
             refused = await screen.op("voice.start")
             assert not refused["ok"] and "still answering" in refused["error"]
     run(main())
+
+
+def test_a_voice_answers_an_open_question(run, short_tmp, desk_ctx, openrouter):
+    async def main():
+        with_key(short_tmp)
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            start = len(screen.events)
+            await screen.op("send", text="ask me")
+            first = (await screen.wait("prompt", after=start))["prompt"]
+
+            async def say(words, prompt):
+                openrouter.text = words
+                return await screen.op("voice.end", id=await send_voice(screen, answer=prompt["id"]))
+
+            wrong = await say("Water, please.", first)
+            assert not wrong["ok"] and "one of the answers" in wrong["error"]
+            assert service.conversation.prompt["id"] == first["id"]  # still open, to try again
+            mark = len(screen.events)
+            assert (await say("Coffee, please.", first))["message_id"] == ""
+            second = (await screen.wait("prompt", after=mark))["prompt"]
+            assert (await say("A biscuit", second))["ok"]
+            await screen.wait("turn.end", after=start)
+            late = await screen.op("voice.start", answer=second["id"])
+            assert not late["ok"] and "already been answered" in late["error"]
+            reply = screen.last("message")["message"]["text"]
+            assert '"q1": "Coffee"' in reply and '"q2": "A biscuit"' in reply
+    run(main())
+
+
+def test_words_for_a_question_answered_by_hand_do_not_answer_the_next(run, short_tmp, desk_ctx, openrouter):
+    async def main():
+        with_key(short_tmp)
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            await screen.op("send", text="ask me")
+            prompt = (await screen.wait("prompt"))["prompt"]
+            voice_id = await send_voice(screen, answer=prompt["id"])
+            mark = len(screen.events)
+            await screen.op("answer", id=prompt["id"], choice="Tea")
+            await screen.wait("prompt", after=mark)  # the next question, with the same id
+            late = await screen.op("voice.end", id=voice_id)
+            assert not late["ok"] and "already been answered" in late["error"]
+            assert service.conversation.prompt["text"] == "Anything to go with it?"
+    run(main())
+
+
+def test_a_voice_never_answers_an_approval(run, short_tmp, desk_ctx, openrouter):
+    async def main():
+        with_key(short_tmp)
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            await screen.op("send", text="please approve this")
+            prompt = (await screen.wait("prompt"))["prompt"]
+            refused = await screen.op("voice.start", answer=prompt["id"])
+            assert not refused["ok"] and "can't approve" in refused["error"]
+            assert not (await screen.op("voice.start"))["ok"]
+            assert service._voice is None and not openrouter.requests
+            assert service.conversation.prompt["id"] == prompt["id"]
+    run(main())
+
+
+def test_what_a_spoken_answer_means():
+    from lantern.errors import LanternError
+    from lantern.service import spoken_answer
+
+    def prompt(*choices, free_text=False):
+        return {"choices": [{"id": c, "label": c} for c in choices], "free_text": free_text}
+
+    assert spoken_answer("Tea.", prompt("Tea", "Coffee")) == ("Tea", None)
+    assert spoken_answer("I'll have the coffee", prompt("Tea", "Coffee")) == ("Coffee", None)
+    assert spoken_answer("No.", prompt("Yes", "No")) == ("No", None)
+    assert spoken_answer("tea", prompt("Tea", "Coffee", free_text=True)) == ("Tea", None)
+    assert spoken_answer("The second one", prompt("Tea", "Coffee", free_text=True)) == (None, "The second one")
+    assert spoken_answer("Anything", prompt()) == (None, "Anything")
+    for words in ("tea or coffee", "not tea", "Teapot", "don't, tea"):
+        with pytest.raises(LanternError):
+            spoken_answer(words, prompt("Tea", "Coffee"))
 
 
 def test_cancelling_while_listening_sends_nothing(run, short_tmp, desk_ctx, openrouter):

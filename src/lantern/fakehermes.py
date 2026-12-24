@@ -209,6 +209,7 @@ class FakeHermes:
         self.live: Dict[str, Dict[str, str]] = {}     # runtime id -> {stored, profile}
         self.speech_texts: List[str] = []
         self.interrupted: set = set()
+        self.starting = False  # True: every request gets a 503, as while a real one restarts
         # away_s: everything below happened that much longer ago (a desk back after a quiet spell).
         now = time.time() - away_s
         self.profiles: Dict[str, Dict[str, Any]] = {
@@ -280,7 +281,13 @@ class FakeHermes:
     async def start(self) -> None:
         from aiohttp import web
 
-        app = web.Application(client_max_size=64 * 1024 * 1024)
+        @web.middleware
+        async def not_yet(request, handler):
+            if self.starting:
+                return web.Response(status=503, text="Starting")
+            return await handler(request)
+
+        app = web.Application(client_max_size=64 * 1024 * 1024, middlewares=[not_yet])
         app.router.add_get("/api/status", self._status)
         app.router.add_get("/auth/native/authorize", self._authorize)
         app.router.add_post("/auth/password-login", self._password_login)
