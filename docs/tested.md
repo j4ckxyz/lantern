@@ -793,6 +793,8 @@ and how the stylus feels are all untried.
   End to end against the stand-ins, headless at 320x240 with stand-ins for `aplay` and `arecord`: a
   reply was heard while it was still being written, "Alexa" over it stopped both the speaking and
   Hermes, and the question that followed was recorded without the reply in it, sent and answered aloud.
+  Speed, changing voice and slow answers, against the stand-ins only: a test tone at 0.7 to 1.6 times
+  its pace kept its pitch without clicks, but no voice has been heard through it.
   That nothing is recorded while it speaks is tested in `screen/src/speech.rs`.
 - **The web screen's small layout on a real panel.** Only run in Playwright's Chromium at
   320x240 and 240x320. The installer's small-display mode runs `lantern display`, not Chromium,

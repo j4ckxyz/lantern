@@ -103,6 +103,39 @@ def test_hermes_changes_what_it_may_and_puts_it_back(run, short_tmp, desk_ctx):
     run(main())
 
 
+def test_hermes_changes_its_voice_within_the_owners_speech_model(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
+            speech = {"model": "hexgrad/kokoro-82m", "voice": "bf_emma", "api_key": "sk-or-secret",
+                      "base_url": "https://openrouter.ai/api/v1"}
+            fake.config["tts"] = {"provider": "openai", "openai": dict(speech)}
+            listed = await fake.mcp_call("list_voices", {})
+            assert _value(listed)["now"] == "bf_emma" and "af_heart" in _value(listed)["voices"]
+            assert "sk-or" not in _text(listed) and "https" not in _text(listed)
+            start = len(screen.events)
+            assert _value(await fake.mcp_call("change_voice", {"voice": "af_heart"}))["before"] == "bf_emma"
+            assert (await screen.wait("notice", after=start))["text"] == "Hermes changed its voice to af_heart."
+            # That one value, and nothing else.
+            assert fake.config["tts"] == {"provider": "openai", "openai": {**speech, "voice": "af_heart"}}
+            for voice in ("eve", "af_heart+af_bella", "", "../x"):
+                refused = await fake.mcp_call("change_voice", {"voice": voice})
+                assert refused["isError"] and "Nothing was changed" in _text(refused)
+            assert fake.config["tts"]["openai"]["voice"] == "af_heart"
+
+            fake.config["tts"]["openai"]["model"] = "x-ai/grok-voice-tts-1.0"
+            assert set(_value(await fake.mcp_call("list_voices", {}))["voices"]) >= {"eve", "leo"}
+            fake.config["tts"]["openai"]["model"] = "someone/else"
+            assert "no list of voices" in _text(await fake.mcp_call("change_voice", {"voice": "eve"}))
+            fake.config["tts"] = {}
+            assert "en-GB-SoniaNeural" in _value(await fake.mcp_call("list_voices", {}))["voices"]
+
+            done = _value(await fake.mcp_call("change_settings", {"changes": {"speech_speed": 1.2}}))
+            assert done["changed"] == {"speech_speed": {"from": 1.0, "to": 1.2}}
+            assert (await fake.mcp_call("change_settings", {"changes": {"speech_speed": 5}}))["isError"]
+    run(main())
+
+
 def test_hermes_starts_and_opens_chats_once_its_reply_is_done(run, short_tmp, desk_ctx):
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):

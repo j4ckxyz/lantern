@@ -28,6 +28,7 @@ from . import __version__, config
 from . import address
 from . import mcp
 from . import theme as theme_mod
+from . import voices
 from .auth import Auth
 from .bridge import Bridge
 from .conversation import Conversation
@@ -127,7 +128,8 @@ USES = frozenset({"send", "react", "expand", "history.more", "speak", "answer", 
                   "chat.compact"})
 
 
-# How long a message spoken over a reply waits for Hermes to stop writing that reply.
+# How long a message spoken over a reply waits for Hermes to stop writing that reply. Longer than
+# conversation.STOPPING_S, after which the desk stops waiting for it.
 STOP_WAIT_S = 8.0
 _STOPS = frozenset({"stop", "stop it", "stop that", "stop talking", "ok stop", "okay stop", "please stop", "stop please",
                     "be quiet", "quiet", "shush", "shut up", "enough", "thats enough", "cancel", "never mind",
@@ -742,6 +744,8 @@ class Service:
             return await self._install_font(str(args.get("name") or "").strip(), str(args.get("screen") or ""),
                                             args.get("use") is not False)
         self._ready()
+        if name in ("list_voices", "change_voice"):
+            return await self._voices(str(args.get("voice") or "").strip() if name == "change_voice" else None)
         if name == "list_chats":
             limit = args.get("limit") if isinstance(args.get("limit"), int) else 10
             rows = await c.sessions(c.view["profile"], limit=max(1, min(int(limit), 30)),
@@ -1137,10 +1141,8 @@ class Service:
             part, interrupt = str(self._question(answer).get("_qid") or ""), False
         elif self.conversation.turn and not interrupt:
             raise LanternError("Hermes is still answering. Wait a moment, or stop it.")
-        if interrupt:  # someone talked over the reply: it stops, whether or not it was all written
+        if interrupt:  # quiet at once; the reply itself is stopped once something is said (_voice_end)
             self._stop_speaking()
-            if self.conversation.turn:
-                asyncio.ensure_future(self._stop_turn())
         if self._voice is not None:
             self._voice_cancel(self._voice.id)
         cfg = config.load(self.home)  # `lantern stt-model` may have changed it since the start
@@ -1245,6 +1247,9 @@ class Service:
         if not text:
             self._voice_fail(voice, "I didn't catch that.")
         if voice.interrupt:
+            self._stop_speaking()
+            if self.conversation.turn:
+                await self._stop_turn()
             if _only_stop(text):  # "Alexa, stop": the reply has stopped, and there is nothing to ask
                 self._voice_cancel(voice.id)
                 return {"text": text, "message_id": ""}
@@ -1342,6 +1347,22 @@ class Service:
             raise LanternError("That reply has nothing to read aloud.")
         self._start_speaking(reading)
         return reading.id
+
+    async def _voices(self, wanted: Optional[str]) -> Dict[str, Any]:
+        """The voices Hermes's speech can use, and with ``wanted`` a change to one. One value of
+        Hermes's configuration is written, from the desk's own list, and nothing else of it is told."""
+        assert self.hermes is not None
+        profile = str(self.conversation.view.get("profile") or "")
+        path, now, choices = voices.of((await self.hermes.config(profile)).get("tts"))
+        if wanted is None:
+            return {"now": now, "voices": choices, "speech_speed": self.settings.get("speech_speed"),
+                    "speech_volume": self.settings.get("speech_volume")}
+        if wanted not in choices:
+            raise LanternError(f"That is not one of the voices here: {', '.join(choices)}. Nothing was changed.")
+        await self.hermes.set_config({"tts": {path: {"voice": wanted}}}, profile)
+        log.info("Hermes changed its voice from %s to %s", now or "its default", wanted)
+        self.broadcast({"type": "notice", "text": f"Hermes changed its voice to {wanted}.", "level": "info", "ttl_s": 6})
+        return {"voice": wanted, "before": now, "from": "your next reply"}
 
     def _start_speaking(self, reading: Reading) -> None:
         self._stop_speaking()
