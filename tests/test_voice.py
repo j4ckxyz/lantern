@@ -423,8 +423,8 @@ def b64(pcm: bytes) -> str:
     return base64.b64encode(pcm).decode()
 
 
-async def send_voice(screen, pcm: bytes = SPEECH) -> str:
-    started = await screen.op("voice.start")
+async def send_voice(screen, pcm: bytes = SPEECH, **fields) -> str:
+    started = await screen.op("voice.start", **fields)
     assert started["ok"], started
     for at in range(0, len(pcm), 3200):
         await screen.ws.send(json.dumps({"op": "voice.audio", "id": started["id"], "pcm": b64(pcm[at:at + 3200])}))
@@ -508,6 +508,36 @@ def test_voice_waits_while_hermes_is_answering(run, short_tmp, desk_ctx, openrou
             await screen.wait("turn.start")
             refused = await screen.op("voice.start")
             assert not refused["ok"] and "still answering" in refused["error"]
+    run(main())
+
+
+def test_talking_over_a_reply_stops_it_and_asks_the_next_thing(run, short_tmp, desk_ctx, openrouter):
+    async def main():
+        with_key(short_tmp)
+        async with desk_ctx(short_tmp, word_delay=0.05) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            await screen.op("settings.set", changes={"read_aloud": True, "short_replies": False})
+            await screen.op("send", text="tell me a long story please")
+            await screen.wait("speech.start")
+            start = len(screen.events)
+            voice_id = await send_voice(screen, interrupt=True)
+            assert (await screen.op("voice.end", id=voice_id))["ok"]
+            assert (await screen.wait("speech.end", after=start))["reason"] == "stopped"
+            assert (await screen.wait("turn.end", after=start))["outcome"] == "cancelled"
+            await screen.wait("speech.start", after=start)  # the next answer, spoken in its turn
+            assert "weather like tomorrow" in (await screen.wait("speech.end", after=start, where=lambda e: e["reason"] == "done")
+                                               and fake.speech_texts[-1])
+
+            # "Alexa, stop" only stops: there is nothing to ask Hermes.
+            await screen.op("send", text="tell me a long story again")
+            await screen.wait("turn.delta", after=len(screen.events))
+            asked, start = len(fake.notes), len(screen.events)
+            openrouter.text = " Stop."
+            voice_id = await send_voice(screen, interrupt=True)
+            assert (await screen.op("voice.end", id=voice_id))["ok"]
+            assert screen.of("voice")[-1]["state"] == "cancelled"
+            await screen.wait("turn.end", after=start)
+            assert len(fake.notes) == asked
     run(main())
 
 

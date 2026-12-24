@@ -449,6 +449,13 @@ impl Model {
         self.settings.get(key).and_then(Value::as_bool).unwrap_or(default)
     }
 
+    /// The words of Hermes's latest reply, with what it said on the way to it.
+    pub fn latest_reply(&self) -> String {
+        let written = self.turn.iter().map(|t| t.text.as_str());
+        let said = self.view.messages.iter().rev().take_while(|m| m.role == "assistant").map(|m| m.text.as_str());
+        written.chain(said).collect::<Vec<_>>().join("\n")
+    }
+
     /// The header's two lines (ui/src/components/Presence.tsx, MiniBar): while Hermes works, what
     /// it is doing and the tool it is running; otherwise its name and, with side chats, the chat.
     pub fn header_lines(&self) -> (String, String) {
