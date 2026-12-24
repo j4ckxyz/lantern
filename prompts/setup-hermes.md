@@ -80,7 +80,8 @@ Whichever way, the JSON it returns must contain `"auth_required": true` and `"ba
 6. **Optional, for reading answers aloud:** text-to-speech has to work (`tts` in config.yaml).
    Check by asking the dashboard: `POST /api/audio/speak` says plainly what is missing (for example
    "Enable Edge TTS with: hermes pm install --extra edge-tts"). Free local options are fine to set
-   up; ask before a paid provider.
+   up; ask before a paid provider. The desk speaks replies on its own speaker, so do not remember or
+   say that you cannot speak there: a note on the message says when a reply will be heard.
 
 **When you are done**, run the `curl` for the way I chose and show me the two fields. Then tell me
 the exact address to type into the desk's setup screen (or into the page the desk shows on my

@@ -84,14 +84,44 @@ def test_a_screen_that_says_its_size_gets_answers_that_fit_it(run, short_tmp, de
 
 
 def test_the_note_fits_the_screen_it_came_from():
-    from lantern.conversation import _NOTE_RE, DESK_NOTE, brief_note, reply_words
+    from lantern.conversation import _NOTE_RE, DESK_NOTE, brief_note, reply_words, spoken_note
 
     assert reply_words(30, 8) == 50  # the panel: about a screenful and a quarter
     assert reply_words(28, 15) == 90 and reply_words(8, 2) == 20 and reply_words(200, 100) == 400
     assert brief_note() == DESK_NOTE["brief"]  # a screen that never said its size
     assert "at most 40 words" in brief_note(words=40) and "Its screen" not in brief_note(words=40)
-    for note in (brief_note(30, 8), brief_note(30, 8, 25), DESK_NOTE["brief"], DESK_NOTE["full"]):
+    for note in (brief_note(30, 8), brief_note(30, 8, 25), DESK_NOTE["brief"], DESK_NOTE["full"],
+                 brief_note(30, 8, spoken=True), brief_note(spoken=True), spoken_note(), spoken_note(full=True)):
         assert _NOTE_RE.sub("", f"Will it rain?\n\n{note}") == "Will it rain?", note
+
+
+def test_hermes_is_told_when_its_answer_will_be_read_out(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+
+            async def note(**fields):
+                start = len(screen.events)
+                assert (await screen.op("send", text="Will it rain?", **fields))["ok"]
+                await screen.wait("turn.end", after=start)
+                mine = next(e["message"] for e in screen.events[start:]
+                            if e["type"] == "message" and e["message"]["role"] == "user")
+                assert mine["text"] == "Will it rain?"
+                return fake.notes[-1]
+
+            assert "out loud" not in await note()
+            await screen.op("settings.set", changes={"read_aloud": True})
+            assert "spoken out loud" in await note()
+            assert "full answer is fine" in await note(length="full")
+            # A small display is silent unless it says that it speaks.
+            await screen.op("screen.size", cols=30, rows=8)
+            assert "out loud" not in await note()
+            await screen.op("screen.size", cols=30, rows=8, speaks=True)
+            told = await note()
+            assert "spoken out loud" in told and "at most 50 words" in told
+            await screen.op("settings.set", changes={"short_replies": False})
+            assert "spoken out loud" in await note()
+    run(main())
 
 
 def test_side_chats_are_the_desks_own(run, short_tmp, desk_ctx):

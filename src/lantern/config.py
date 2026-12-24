@@ -323,7 +323,7 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "off_during_quiet": ("sleep", "Keep the screen off for the whole of quiet hours, even with a question "
                                   "waiting: nothing from Hermes lights it, and a touch, key or press lights it "
                                   "for 30 seconds. Read by the native screen only, so far"),
-    "read_aloud": ("sound", "Speak each reply as it finishes. On the native screen, only answers to what was "
+    "read_aloud": ("sound", "Speak each reply as Hermes writes it. On the native screen, only answers to what was "
                             "asked at the desk, and only with speaker set"),
     "speaker": ("sound", "The native screen's speaker for replies read aloud, as an ALSA device "
                          "(screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks"),

@@ -219,6 +219,58 @@ def test_reading_aloud_streams_pcm(run, short_tmp, desk_ctx):
     run(main())
 
 
+def test_a_reply_is_spoken_while_it_is_still_being_written(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp, word_delay=0.05) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            await screen.op("settings.set", changes={"read_aloud": True, "short_replies": False})
+            start = len(screen.events)
+            await screen.op("send", text="something long please")
+            end = await screen.wait("speech.end", after=start)
+            assert end["reason"] == "done"
+            kinds = [e["type"] for e in screen.events[start:]]
+            assert kinds.index("speech.start") < kinds.index("turn.end")
+            assert kinds.count("speech.start") == 1 and len(screen.binary) > 1
+            began = next(e for e in screen.events[start:] if e["type"] == "speech.start")
+            assert began["message_id"] == screen.last("message")["message"]["id"]
+            assert fake.speech_texts[-1].startswith("Your week at a glance") and "#" not in fake.speech_texts[-1]
+            assert len(fake.speech_texts) == 1
+
+            # Stopped part way: silent, and the rest of the reply does not start it again.
+            start = len(screen.events)
+            await screen.op("send", text="something long again")
+            await screen.wait("speech.start", after=start)
+            await screen.op("speak.stop")
+            assert (await screen.wait("speech.end", after=start))["reason"] == "stopped"
+            await screen.wait("turn.end", after=start)
+            await asyncio.sleep(0.2)
+            assert [e["type"] for e in screen.events[start:]].count("speech.start") == 1
+            await until(lambda: fake.speech_stops == 1)
+            assert len(fake.speech_texts) == 1
+
+            # What Hermes says before it uses a tool, and after, is one piece of speech.
+            start = len(screen.events)
+            await screen.op("send", text="slow one")
+            await screen.wait("speech.end", after=start)
+            assert fake.speech_texts[-1].startswith("I found the forecast; putting it together now.\nYou said")
+            assert [e["type"] for e in screen.events[start:]].count("speech.start") == 1
+    run(main())
+
+
+def test_a_voice_that_cannot_stream_says_the_whole_reply_once(run, short_tmp, desk_ctx):
+    async def main():
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            fake.flavour = "silent"
+            await screen.op("settings.set", changes={"read_aloud": True, "short_replies": False})
+            start = len(screen.events)
+            await screen.op("send", text="something long please")
+            await screen.wait("speech.clip", after=start)
+            assert (await screen.wait("speech.end", after=start))["reason"] == "done"
+            assert len(fake.speech_texts) == 1 and len(fake.speech_texts[0]) > 300
+    run(main())
+
+
 def test_signing_out_and_in_again(run, short_tmp, desk_ctx):
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):

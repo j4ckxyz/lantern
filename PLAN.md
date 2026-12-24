@@ -205,6 +205,7 @@ src/lantern/
   conversation.py   profiles, main chats, the open chat, turns, prompts, compaction
   media.py          MEDIA: tags, fetching through Hermes, image and audio proxying
   links.py          link previews (title, favicon) with strict fetch limits
+  reading.py        what of a reply is read aloud, sentence by sentence
   errors.py         the two errors the service speaks in
   fakehermes.py     the fake dashboard, promoted from tests for development
 helper/             lantern-helper: a small root service for Wi-Fi, Bluetooth, backlight,
@@ -876,7 +877,10 @@ desk talking back, on a Sony SRS-XB12 over Bluetooth.
 | Playing | The native screen (`screen/src/speech.rs`) plays the service's `speech.*` audio with `aplay`, on the `speaker` setting's device. Empty by default, and only the file has it | The service already streamed it; `alsa-utils` is already there. The desk stays silent until its owner says otherwise |
 | Bluetooth | BlueALSA (`bluez-alsa-utils`), set up by `screen/device/speaker.sh`: playing only (`a2dp-source`), and a small service that reconnects | PipeWire wants a login session, which the desk has none of, and more memory |
 | What is spoken | Only the answer to something asked at this desk, once, and only while the chat shows. Never the phone's messages, routines or approvals, nor anything on the clock | The room hears it, and Hermes can read email |
-| Hearing itself | While it speaks, and 0.8 s after, the microphone is ignored. So the wake word cannot interrupt; Esc, Space or the button does | There is no echo cancellation. A USB speakerphone with its own would allow talking over it |
+| When | From the first sentence, while Hermes is still writing (`src/lantern/reading.py`). Code, links and brackets are left out or smoothed on the way to the voice, never on the screen | Waiting for the whole reply cost 4 to 5 seconds on the Pi |
+| Hermes's words | The desk's note says that the reply will be heard, only when it will | Hermes cannot tell, said that it couldn't speak, and wrote for a page |
+| Talking over it | The wake word stops the reply (and Hermes, if still writing) and records the next question. "Stop" alone is not sent. An answer that says the wake word's name is let finish | As Alexa does |
+| Hearing itself | While it speaks, and 0.8 s after, nothing is recorded, but the wake word is still listened for | There is no echo cancellation, so the voice has to be louder than the speaker at the microphone. A USB speakerphone with its own would do better |
 | New dependency | `symphonia` (MP3 and WAV, pure Rust), for a Hermes voice that cannot stream | Those voices send one MP3, which `aplay` cannot play |
 
 **Open questions.**

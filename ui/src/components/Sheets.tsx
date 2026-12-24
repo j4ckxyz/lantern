@@ -245,7 +245,7 @@ export function MenuSheet({ s }: { s: AppState }) {
           <Speaker />
           <span>
             Read replies aloud
-            <small>{s.settings.read_aloud ? 'On: each reply is spoken as it finishes.' : 'Off: tap the speaker on a reply to hear it.'}</small>
+            <small>{s.settings.read_aloud ? 'On: each reply is spoken as it is written.' : 'Off: tap the speaker on a reply to hear it.'}</small>
           </span>
           <span class={`switch${s.settings.read_aloud ? ' on' : ''}`} aria-hidden="true" />
         </button>

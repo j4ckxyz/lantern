@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from lantern import links, media
-from lantern.service import speakable
+from lantern.reading import Reading, speakable
 
 
 def test_media_tags_are_taken_out_of_the_text():
@@ -98,3 +98,43 @@ def test_speech_leaves_out_code_and_addresses():
     text = speakable("## Plan\n\n- **Buy** milk, see [the list](https://x.example/l)\n\n```py\nprint(1)\n```\nhttps://a.example")
     assert "print" not in text and "https" not in text and "#" not in text and "*" not in text
     assert "Buy milk, see the list" in text
+
+
+def test_brackets_become_a_pause_a_voice_can_say():
+    assert speakable("Rain (light) till four.") == "Rain, light, till four."
+    assert speakable("It is 12 degrees (feels like 9).") == "It is 12 degrees, feels like 9."
+    assert speakable("(Quietly) yes, call main() [sic]") == "Quietly, yes, call main, sic"
+
+
+def test_quotes_tables_and_names_read_naturally():
+    assert speakable("> Tip: run this_week") == "Tip: run this week"
+    assert speakable("| Day | Event |\n|---|---|\n| Tue | Dentist |").split() == ["Day", "Event", "Tue", "Dentist"]
+
+
+def _said(*texts, end=None):
+    """What a Reading says after each of ``texts``, the reply as it grows, then the whole of it."""
+    r = Reading("a1")
+    out = []
+    for text, whole in [(t, False) for t in texts] + ([(end, True)] if end is not None else []):
+        before = len(r.said)
+        r.write(text, whole)
+        out.append("".join(r.said[before:]).strip())
+    return out
+
+
+def test_a_reply_is_read_out_a_sentence_at_a_time():
+    assert _said("It's", "It's dry. ", "It's dry. Take", end="It's dry. Take a coat!") == ["", "It's dry.", "", "Take a coat!"]
+    # A number, a list's marker, an aside, a link and code are never cut in two.
+    assert _said("It is 3.5 now", "1. ", "1. Milk\n", "Yes (I think. ", "See [the. ") == ["", "", "1. Milk", "", ""]
+    code = "Try this:\n```py\nprint(1). \nx = 2\n"
+    assert _said(code, end=code + "```\nThen run it.") == ["Try this:", "The code is on the screen.\nThen run it."]
+
+
+def test_words_hermes_replaces_are_not_said_twice():
+    r = Reading("a1")
+    r.write("One moment. Let me")
+    r.write("Something else entirely.", whole=True)
+    r.write("Here it is.", whole=True)  # the next part of the same reply
+    r.finish()
+    r.write("Too late.", whole=True)
+    assert "".join(r.said).split("\n") == ["One moment. Here it is.", ""]

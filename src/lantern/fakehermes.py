@@ -25,6 +25,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import math
 import struct
 import time
@@ -208,6 +209,7 @@ class FakeHermes:
         self.sockets_by_session: Dict[str, Any] = {}
         self.live: Dict[str, Dict[str, str]] = {}     # runtime id -> {stored, profile}
         self.speech_texts: List[str] = []
+        self.speech_stops = 0
         self.interrupted: set = set()
         self.starting = False  # True: every request gets a 503, as while a real one restarts
         # away_s: everything below happened that much longer ago (a desk back after a quiet spell).
@@ -510,22 +512,41 @@ class FakeHermes:
         self.tickets.discard(request.query["ticket"])
         ws = web.WebSocketResponse()
         await ws.prepare(request)
-        text = ""
+        # Like the real one: each sentence is spoken as soon as it has all come, and the socket
+        # stays open for the rest of the reply.
+        text, spoken, done = "", 0, False
         async for msg in ws:
             frame = json.loads(msg.data)
-            if "text" in frame:
-                text += frame["text"]
-            if frame.get("done"):
-                break
             if frame.get("stop"):
+                break
+            text += frame.get("text") or ""
+            done = bool(frame.get("done"))
+            if self.flavour == "silent" and text.strip():  # a voice that can only make whole clips
+                await ws.send_str(json.dumps({"type": "fallback"}))
                 await ws.close()
                 return ws
+            sentences = [m.group() for m in re.finditer(r"[^.!?]+(?:[.!?]+\s+|$)" if done else r"[^.!?]+[.!?]+\s+", text)]
+            for i in range(spoken, len(sentences)):
+                if not sentences[i].strip():
+                    continue
+                if spoken == 0:
+                    await ws.send_str(json.dumps({"type": "start", "sample_rate": 24000}))
+                try:
+                    await ws.send_bytes(tone_pcm(0.6, freq=200 + 30 * (i % 6)))
+                except ConnectionError:  # stopped, and gone already
+                    self.speech_stops += 1
+                    return ws
+                await asyncio.sleep(0.05)
+                spoken = i + 1
+            if done:
+                break
+        else:
+            done = False
+        if not done:  # stopped, by a word or by hanging up
+            self.speech_stops += 1
+            await ws.close()
+            return ws
         self.speech_texts.append(text)
-        await ws.send_str(json.dumps({"type": "start", "sample_rate": 24000}))
-        sentences = [s for s in text.replace("!", ".").replace("?", ".").split(".") if s.strip()] or [text]
-        for i, _ in enumerate(sentences[:6]):
-            await ws.send_bytes(tone_pcm(0.6, freq=200 + 30 * i))
-            await asyncio.sleep(0.05)
         await ws.send_str(json.dumps({"type": "end"}))
         await ws.close()
         return ws
@@ -853,7 +874,7 @@ class FakeHermes:
     async def _turn(self, ws, runtime: str, stored: str, text: str) -> None:
         self._add(stored, "user", text)
         # Like the model, read the desk's note on its own messages, and answer the words before it.
-        brief = "answer in a few short lines" in text or "Answer in at most" in text
+        brief = any(ask in text for ask in ("answer in a few short lines", "Answer in at most", "Answer in two or three"))
         self.styles.append("brief" if brief else "full" if "full answer is fine" in text else "")
         self.notes.append(text[text.rfind("(Sent from my Lantern desk"):] if "(Sent from my Lantern desk" in text else "")
         text = text.split("\n\n(Sent from my Lantern desk", 1)[0]

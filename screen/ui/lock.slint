@@ -154,7 +154,7 @@ component MusicWords inherits VerticalLayout {
     }
 }
 
-// What is playing on Spotify: the artwork, the words and Spotify's mark.
+// What is playing on Spotify when there is no artwork to show: the words and Spotify's mark.
 component MusicCard inherits Rectangle {
     in property <MusicData> m;
     property <bool> mini: Metrics.layout == "mini";
@@ -162,39 +162,16 @@ component MusicCard inherits Rectangle {
     border-radius: mini ? 12px : 16px;
     border-width: 1px;
     border-color: Palette.line;
-    // The layout around the two gives the card its height: a Rectangle ignores an `if`.
-    VerticalLayout {
-        if root.m.stacked: VerticalLayout {
-            padding: 8px;
-            spacing: 6px;
-            HorizontalLayout {
-                alignment: space-between;
-                if root.m.has-art: Artwork {
-                    m: root.m;
-                }
-                VerticalLayout {
-                    alignment: start;
-                    SpotifyMark { }
-                }
-            }
-            MusicWords {
-                m: root.m;
-            }
+    HorizontalLayout {
+        padding: root.mini ? 8px : 11px;
+        spacing: root.mini ? 10px : 13px;
+        MusicWords {
+            m: root.m;
+            horizontal-stretch: 1;
         }
-        if !root.m.stacked: HorizontalLayout {
-            padding: root.mini ? 8px : 11px;
-            spacing: root.mini ? 10px : 13px;
-            if root.m.has-art: Artwork {
-                m: root.m;
-            }
-            MusicWords {
-                m: root.m;
-                horizontal-stretch: 1;
-            }
-            VerticalLayout {
-                alignment: start;
-                SpotifyMark { }
-            }
+        VerticalLayout {
+            alignment: start;
+            SpotifyMark { }
         }
     }
 }
@@ -290,6 +267,89 @@ component Widgets inherits VerticalLayout {
     }
 }
 
+// The time and the date, small, for beside or above the artwork.
+component SmallClock inherits VerticalLayout {
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    property <bool> mini: Metrics.layout == "mini";
+    spacing: mini ? 1px : 4px;
+    alignment: start;
+    Text {
+        text: root.time;
+        color: Palette.text;
+        font-size: root.mini ? 28px : 48px;
+        font-weight: 500;
+        letter-spacing: -0.045 * self.font-size;
+    }
+    Text {
+        text: root.day;
+        color: Palette.text-2;
+        font-size: root.mini ? 11px : Metrics.fs-small;
+    }
+    Text {
+        text: root.date;
+        color: Palette.text-2;
+        font-size: root.mini ? 11px : Metrics.fs-small;
+    }
+}
+
+// The artwork of what is playing, as large as fits, with only the time and Spotify's mark. The
+// mark stays off the artwork, as Spotify asks.
+component CoverView inherits Rectangle {
+    in property <MusicData> m;
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    property <length> pad: Metrics.layout == "mini" ? 8px : 18px;
+    if !Metrics.portrait: HorizontalLayout {
+        padding: root.pad;
+        spacing: root.pad;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: space-between;
+            SmallClock {
+                time: root.time;
+                day: root.day;
+                date: root.date;
+            }
+            HorizontalLayout {
+                alignment: start;
+                SpotifyMark { }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Artwork {
+                m: root.m;
+            }
+        }
+    }
+    if Metrics.portrait: VerticalLayout {
+        padding: root.pad;
+        spacing: root.pad;
+        alignment: center;
+        HorizontalLayout {
+            alignment: space-between;
+            SmallClock {
+                time: root.time;
+                day: root.day;
+                date: root.date;
+            }
+            VerticalLayout {
+                alignment: end;
+                SpotifyMark { }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Artwork {
+                m: root.m;
+            }
+        }
+    }
+}
+
 export component LockView inherits Rectangle {
     in property <string> time;
     in property <string> day;
@@ -315,7 +375,15 @@ export component LockView inherits Rectangle {
         source: root.light;
         image-fit: fill;
     }
-    if !root.tall: HorizontalLayout {
+    if root.music.has-art: CoverView {
+        width: 100%;
+        height: 100%;
+        m: root.music;
+        time: root.time;
+        day: root.day;
+        date: root.date;
+    }
+    if !root.music.has-art && !root.tall: HorizontalLayout {
         padding-left: root.mini ? 16px : 28px;
         padding-right: root.mini ? 8px : 18px;
         padding-top: root.mini ? 8px : 18px;
@@ -341,7 +409,7 @@ export component LockView inherits Rectangle {
             }
         }
     }
-    if root.tall: VerticalLayout {
+    if !root.music.has-art && root.tall: VerticalLayout {
         padding-left: root.mini ? 10px : 18px;
         padding-right: root.mini ? 10px : 18px;
         padding-top: root.mini ? 18px : 28px;

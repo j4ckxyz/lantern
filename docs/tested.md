@@ -757,14 +757,26 @@ and how the stylus feels are all untried.
   against the stand-ins, headless at 320x240: it opened the clock, recorded the question and sent it
   when it ended; the phrase alone sent nothing; an approval on screen stayed unanswered; Space still
   recorded; and clearing `wake_word` closed the microphone.
-- **Spotify on the lock screen, with the real Spotify or on the device.** Not run: no real
-  sign-in, track or artwork has been fetched, and the card has not been seen on the panel. Run on a
-  development machine (24 December 2026) against a stand-in for Spotify written from its
-  documentation: signing in (one permission; a refusal, a wrong address and an address from another
-  sign-in turned away), the refresh token replaced each time and kept, asking only while a lock
-  screen shows, the setting stopping it, Spotify asking for quiet, and an ended sign-in dropped. The
-  card was drawn headless with a made-up picture at 320x240 and 240x320 in 16-bit colour and at
-  1280x720, in both themes, alone, with widgets, and with a long title.
+- **"Hey Hermes" on the device, or with a real voice.** Not run: only computer-made voices have said
+  it. On a development machine (24 December 2026), at the default sensitivity, on 525 clips in
+  voices kept out of its training: heard in 99.2% of the British clips and all the American ones
+  when clear, and in 98.9% and 99.6% with noise and echo added. In 3.2 hours of other computer-made
+  speech it woke 2 times when clear and 7 with noise and echo ("Hey Jarvis": 3 and 5), and to 1 and 4
+  of 63 phrases written to sound like it.
+- **The wake word when Hermes asks, or restarts, on the device.** Not run. On a development machine
+  (24 December 2026), headless and with the stand-ins: a question was answered by voice; an approval
+  was not, stayed open, and the screen said why; a Hermes stopped, replaced by a web server that is
+  not Hermes and then started again was reached within seconds, and the phrase then worked; and
+  three recordings in a row that came to nothing left the phrase working.
+- **Spotify's artwork alone on the lock screen, on the device.** Not run: this layout has not been
+  seen on the panel. The one before it has, with a real sign-in and real artwork (24 December 2026,
+  as its owner reports). Run on a development machine (24 December 2026) against a stand-in for
+  Spotify written from its documentation: signing in (one permission; a refusal, a wrong address and
+  an address from another sign-in turned away), the refresh token replaced each time and kept, asking
+  only while a lock screen shows, the setting stopping it, Spotify asking for quiet, and an ended
+  sign-in dropped. The artwork was drawn headless with a made-up picture at 320x240 and 240x320 in
+  16-bit colour and at 1280x720, in both themes, with and without widgets; and the words, with no
+  artwork and with artwork that would not load.
 - **Replies read aloud on the device.** Not run: BlueALSA and the Sony SRS-XB12 on a Pi, how long
   the sound takes to start, whether it stutters beside Wi-Fi and a Bluetooth keyboard, whether 0.8
   seconds is long enough for the desk not to hear its own last word, and `speaker.sh` for real (it
@@ -772,7 +784,16 @@ and how the stylus feels are all untried.
   machine (24 December 2026), headless at 320x240 against the stand-in Hermes, with `aplay`
   replaced by a program taking the sound in real time: a reply to something typed there was played
   to its end; one to another screen's message was not, in the chat or on the clock; Esc stopped
-  one part way. That nothing is recorded while it speaks is tested in `screen/src/speech.rs`.
+  one part way.
+  Speaking from the first sentence and the wake word over a reply: not run on a Pi with a microphone.
+  The wake word's models were run on computer-made speech (Kokoro's voices, 24 December 2026) with a
+  reply playing underneath and a made-up room. "Alexa" was heard 11 times in 12 when 10 dB louder than
+  the reply at the microphone, 9 in 12 at 5 dB and 6 in 12 when level with it. Of 32 readings of replies
+  written to sound like it ("lecture", "relax", "Alaska"; just under 4 minutes), 3 set it off.
+  End to end against the stand-ins, headless at 320x240 with stand-ins for `aplay` and `arecord`: a
+  reply was heard while it was still being written, "Alexa" over it stopped both the speaking and
+  Hermes, and the question that followed was recorded without the reply in it, sent and answered aloud.
+  That nothing is recorded while it speaks is tested in `screen/src/speech.rs`.
 - **The web screen's small layout on a real panel.** Only run in Playwright's Chromium at
   320x240 and 240x320. The installer's small-display mode runs `lantern display`, not Chromium,
   so the kiosk has not been run on the SPI panel at all: not under cage, not at scale 1, and not

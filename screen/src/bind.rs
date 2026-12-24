@@ -186,11 +186,15 @@ pub struct App {
     armed_at: Instant,
     me: std::rc::Weak<RefCell<App>>,
     avatar: Option<Image>,
+    /// The artwork that would not load, so its track shows as words instead.
+    art_failed: Option<String>,
     avatar_for: String,
     lights_key: String,
     keys: Keys,
     voice: Option<Recording>,
     voice_start: Option<String>,
+    /// The voice message being recorded was begun over a reply being read out, which it stops.
+    interrupting: bool,
     voice_ui: VoiceUi,
     /// The wake word: its settings (None: off), when settings.toml was last changed, the open
     /// microphone, and when to try again after it failed.
@@ -220,7 +224,7 @@ pub struct App {
     pad: Option<Pad>,
     /// The address was given here, so signing in follows by itself.
     setting_up: bool,
-    told_size: (i32, i32),
+    told_size: (i32, i32, bool),
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
     /// Where ALSA lists the sound cards (`/proc/asound`).
@@ -339,11 +343,13 @@ impl App {
             armed_at: Instant::now(),
             me: std::rc::Weak::new(),
             avatar: None,
+            art_failed: None,
             avatar_for: String::new(),
             lights_key: String::new(),
             keys: Keys::default(),
             voice: None,
             voice_start: None,
+            interrupting: false,
             voice_ui: VoiceUi::default(),
             wake_word: None,
             wake_file: None,
@@ -365,7 +371,7 @@ impl App {
             calibration: None,
             pad: None,
             setting_up: false,
-            told_size: (0, 0),
+            told_size: (0, 0, false),
             button_code: Arc::new(AtomicU32::new(0)),
             asound: std::path::PathBuf::from("/proc/asound"),
             backlight_failed: false,
@@ -685,7 +691,7 @@ impl App {
                     if crate::platform::with_frame(|_| ()).is_some() {
                         a.ops.fire("capture.able", json!({})); // a desktop window cannot picture itself
                     }
-                    a.told_size = (0, 0);
+                    a.told_size = (0, 0, false);
                     a.tell_size();
                 }
                 if c.attention {
@@ -1030,7 +1036,8 @@ impl App {
         ui.set_initial(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into());
         ui.set_name(name.into());
         let (mut l1, mut l2) = self.model.header_lines();
-        if self.speaking() && mood == Mood::Idle {
+        let writing = self.model.turn.as_ref().is_some_and(|t| t.status.is_empty() && !t.text.is_empty());
+        if self.speaking() && (mood == Mood::Idle || (mood == Mood::Working && writing)) {
             l1 = "Speaking".into();
             l2 = if self.controls.keyboard { "Esc to stop" } else { "" }.into();
         }
@@ -1246,7 +1253,13 @@ impl App {
                     }
                 }
             }
-            Err(e) => link::log::info(&format!("picture {url}: {e}")),
+            Err(e) => {
+                link::log::info(&format!("picture {url}: {e}"));
+                if self.model.music.as_ref().is_some_and(|m| m.art.as_deref() == Some(url.as_str())) {
+                    self.art_failed = Some(url);
+                    self.refresh_widgets();
+                }
+            }
         }
     }
 
@@ -1511,34 +1524,35 @@ impl App {
         let dark = self.dark();
         let widgets: Vec<WidgetData> =
             self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).map(|w| w.coloured(dark)).collect();
-        let music = self.playing(widgets.is_empty());
+        let music = self.playing();
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
         self.ui().set_music(music);
         let rows = arrange(widgets, mini, portrait, d.height, taken);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
     }
 
-    /// The lock screen's card for what is playing on Spotify; bigger with no widgets under it. The
+    /// What is playing on Spotify, for the lock screen: the artwork alone, as large as fits and in
+    /// place of the widgets, or the words in a card when there is none or it would not load. The
     /// artwork is shown whole and unaltered but for its corners, as Spotify asks.
-    fn playing(&mut self, alone: bool) -> MusicData {
-        let Some(track) = self.model.music.clone() else { return MusicData::default() };
+    fn playing(&mut self) -> MusicData {
+        let Some(track) = self.model.music.clone() else {
+            self.art_failed = None;
+            return MusicData::default();
+        };
         let d = self.display;
-        let stacked = d.layout() == "mini" && d.height <= d.width;
-        let art = if stacked && alone { 104.0 } else { 64.0 };
+        let mini = d.layout() == "mini";
         // Words that would run past the card's share of the screen end in "…"; most fit whole.
-        let (title, by) = music_columns(stacked, d.layout() == "mini");
-        let title_lines = if stacked && !alone { 3 } else { 4 };
+        let (title, by) = music_columns(mini);
         let mut out = MusicData {
             shown: true,
-            title: shorten(&track.title, title * title_lines).into(),
+            title: shorten(&track.title, title * 4).into(),
             by: shorten(&track.by, by * 2).into(),
-            stacked,
-            art_size: art,
-            has_art: track.art.is_some(),
             ..Default::default()
         };
-        if let Some(url) = track.art {
-            let side = (art * d.scale) as u32;
+        if let Some(url) = track.art.filter(|u| self.art_failed.as_ref() != Some(u)) {
+            out.has_art = true;
+            out.art_size = cover_side(d.width, d.height, mini);
+            let side = (out.art_size * d.scale) as u32;
             if let Some((image, _, _)) = self.cache.get(&url, side) {
                 out.art = image;
                 out.art_loaded = true;
@@ -2669,10 +2683,10 @@ impl App {
         let cols = (self.avail() / (m.get_fs_body() * 0.5)).floor() as i32;
         let header = if self.display.layout() == "wide" { 0.0 } else { m.get_bar() };
         let rows = ((self.display.height - header - m.get_hit() - 14.0) / m.get_lh_body()).floor() as i32;
-        let size = (cols.clamp(8, 200), rows.clamp(2, 100));
+        let size = (cols.clamp(8, 200), rows.clamp(2, 100), !self.speaker.is_empty());
         if size != self.told_size {
             self.told_size = size;
-            self.ops.fire("screen.size", json!({"cols": size.0, "rows": size.1}));
+            self.ops.fire("screen.size", json!({"cols": size.0, "rows": size.1, "speaks": size.2}));
         }
     }
 
@@ -3111,6 +3125,7 @@ impl App {
     }
 
     /// Why a hold cannot be a voice message now, or None.
+    /// Talking over a reply being read out stops it, so one still being written is no reason.
     fn cannot_talk(&self) -> Option<String> {
         if !self.model.connected || matches!(self.model.state.as_str(), "offline" | "connecting") {
             return Some("Reconnecting to Hermes. Try again in a moment.".into());
@@ -3125,7 +3140,10 @@ impl App {
                 self.model.voice_error.clone()
             });
         }
-        if self.model.turn.is_some() && self.question().is_none() {
+        if self.model.prompt.is_some() && self.question().is_none() {
+            return Some("Can't approve by voice. Hold Allow once instead.".into());
+        }
+        if self.model.turn.is_some() && !self.interrupting && self.question().is_none() {
             return Some("Hermes is answering. Wait for it, or stop it first.".into());
         }
         if self.mic().is_none() {
@@ -3135,6 +3153,7 @@ impl App {
     }
 
     fn voice_begin(&mut self) {
+        self.interrupting = self.talking_over();
         self.hush();
         if self.voice.is_some() || self.cannot_talk().is_some() {
             return;
@@ -3167,12 +3186,17 @@ impl App {
         let Some(r) = &self.voice else { return };
         r.hold();
         self.voice_ui = VoiceUi { state: "listening".into(), since: Some(Instant::now()), ..Default::default() };
-        let fields = self.question().map_or_else(|| json!({}), |id| json!({ "answer": id }));
+        let fields =
+            self.question().map_or_else(|| json!({ "interrupt": self.interrupting }), |id| json!({ "answer": id }));
         self.voice_start = Some(self.op("voice.start", fields, Pending::VoiceStart));
         self.refresh_voice();
     }
 
     // -- reading replies aloud ----------------------------------------------------------------------
+
+    fn talking_over(&self) -> bool {
+        self.speaking() && self.model.prompt.is_none()
+    }
 
     fn speaking(&self) -> bool {
         self.speech.is_some() || self.clip.is_some()
@@ -3317,6 +3341,7 @@ impl App {
             if self.speaker.is_empty() {
                 self.hush();
             }
+            self.tell_size();
             let settings = wake::Settings::read(&file);
             if settings != self.wake_word {
                 self.wake_word = settings;
@@ -3390,16 +3415,21 @@ impl App {
             recording.cancel();
             return;
         }
+        if self.speaking() && self.wake_word.as_ref().is_some_and(|w| w.said_in(&self.model.latest_reply())) {
+            // The reply itself says the word, so this may be the desk's own voice.
+            link::log::info("wake word: ignored, as the reply being read out says it");
+            recording.cancel();
+            return;
+        }
         self.input();
         if self.chats.is_some() {
             self.chats_close();
         }
         self.overlays_close();
         self.set_locked(false);
-        let approval = self.model.prompt.is_some() && self.question().is_none();
-        let why =
-            if approval { Some("Can't approve by voice. Hold Allow once instead.".into()) } else { self.cannot_talk() };
-        if let Some(why) = why {
+        self.interrupting = self.talking_over();
+        self.hush();
+        if let Some(why) = self.cannot_talk() {
             link::log::info(&format!("wake word: not used. {why}"));
             recording.cancel();
             self.voice_error(&why);
@@ -3484,6 +3514,14 @@ impl App {
         }
         match state.as_str() {
             "transcribing" => self.voice_ui.state = "transcribing".into(),
+            "cancelled" | "error" if self.asked == Asked::Sent => {
+                self.asked = Asked::No; // nothing was asked after all
+                if state == "cancelled" {
+                    self.voice_ui = VoiceUi::default();
+                } else {
+                    self.voice_error(if error.is_empty() { "That didn't work. Try again." } else { &error });
+                }
+            }
             "transcript" | "cancelled" if self.voice_ui.state != "error" => self.voice_ui = VoiceUi::default(),
             "error" => self.voice_error(if error.is_empty() { "That didn't work. Try again." } else { &error }),
             _ => {}
@@ -3607,11 +3645,22 @@ fn card_height(w: &WidgetData, mini: bool) -> f32 {
 }
 
 /// About how many characters of the Spotify card's title, and of its artist, fit on a line.
-fn music_columns(stacked: bool, mini: bool) -> (usize, usize) {
-    match (stacked, mini) {
-        (true, _) => (15, 18),
-        (false, true) => (11, 13),
-        (false, false) => (24, 30),
+fn music_columns(mini: bool) -> (usize, usize) {
+    if mini {
+        (11, 13)
+    } else {
+        (24, 30)
+    }
+}
+
+/// The artwork's side on the lock screen: what lock.slint's CoverView leaves beside the time, or
+/// under it in portrait.
+fn cover_side(width: f32, height: f32, mini: bool) -> f32 {
+    let (pad, column, header) = if mini { (8.0, 78.0, 64.0) } else { (18.0, 150.0, 100.0) };
+    if width >= height {
+        (height - 2.0 * pad).min(width - 3.0 * pad - column)
+    } else {
+        (width - 2.0 * pad).min(height - 3.0 * pad - header)
     }
 }
 
@@ -3637,15 +3686,10 @@ fn shorten(text: &str, most: usize) -> String {
 
 /// About how tall the Spotify card is, to know how many widgets fit under it.
 fn music_height(m: &MusicData, mini: bool) -> f32 {
-    let (title, by) = music_columns(m.stacked, mini);
+    let (title, by) = music_columns(mini);
     let (tall, small) = if mini { (16.0, 13.5) } else { (19.0, 15.0) };
     let words = columns(&m.title).div_ceil(title) as f32 * tall + columns(&m.by).div_ceil(by) as f32 * small;
-    let art = if m.has_art { m.art_size } else { 21.0 };
-    if m.stacked {
-        22.0 + art + words
-    } else {
-        art.max(words) + if mini { 16.0 } else { 24.0 }
-    }
+    words.max(21.0) + if mini { 16.0 } else { 24.0 }
 }
 
 /// The lock screen's rows, as lock.css lays them out: two widgets a row (a wide one alone), or one
@@ -3770,6 +3814,25 @@ fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
             out.progress = d.get("value").and_then(Value::as_f64).unwrap_or(0.0) as f32;
             out.big = format!("{}%", (out.progress * 100.0).round()).into();
             out.line = d.get("caption").and_then(Value::as_str).unwrap_or("").into();
+        }
+        "system" => {
+            let mut parts: Vec<String> = Vec::new();
+            for (key, label) in [("cpu", "CPU"), ("memory", "RAM"), ("storage", "Disk")] {
+                if let Some(v) = d.get(key).and_then(Value::as_f64) {
+                    parts.push(format!("{label} {}%", v.round() as i64));
+                }
+            }
+            if let (Some(used), Some(total)) =
+                (d.get("memory_used_mb").and_then(Value::as_f64), d.get("memory_total_mb").and_then(Value::as_f64))
+            {
+                parts.push(format!("RAM {:.1}/{:.1} GB", used / 1024.0, total / 1024.0));
+            }
+            if let (Some(used), Some(total)) =
+                (d.get("storage_used_gb").and_then(Value::as_f64), d.get("storage_total_gb").and_then(Value::as_f64))
+            {
+                parts.push(format!("Disk {used}/{total} GB"));
+            }
+            out.line = if parts.is_empty() { "Reading this machine".into() } else { parts.join(" · ").into() };
         }
         _ => return None,
     }
@@ -3912,10 +3975,32 @@ pub fn picture_thread(
 mod tests {
     #[test]
     fn long_titles_are_shortened_and_the_rest_left_alone() {
+        // The artwork fits beside the time, or under it, at each size the screen is drawn at.
+        assert_eq!(super::cover_side(320.0, 240.0, true), 218.0);
+        assert_eq!(super::cover_side(240.0, 320.0, true), 224.0);
+        assert_eq!(super::cover_side(640.0, 360.0, false), 324.0);
         assert_eq!(super::shorten("Clair de lune", 45), "Clair de lune");
         let long = super::shorten("The Rise and Fall of a Very Long Song Title (Remastered 2012)", 45);
         assert!(long.ends_with('…') && super::columns(&long) <= 45, "{long}");
         assert_eq!(super::shorten("月の光月の光", 7), "月の光…");
+    }
+
+    #[test]
+    fn a_system_widget_shows_cpu_memory_and_storage() {
+        let w = serde_json::json!({"id": "pi", "type": "system", "title": "Pi", "size": "wide",
+            "data": {"cpu": 5, "memory": 13, "storage": 3, "memory_used_mb": 238,
+                     "memory_total_mb": 1845, "storage_used_gb": 4.1, "storage_total_gb": 116.8}});
+        let card = super::widget(&w, 3).expect("a system widget is drawn");
+        assert_eq!(card.title.as_str(), "Pi");
+        assert!(card.wide);
+        assert!(card.line.starts_with("CPU 5% · RAM 13% · Disk 3%"), "{}", card.line);
+        assert!(card.line.contains("RAM 0.2/1.8 GB"), "{}", card.line);
+        assert!(card.line.contains("Disk 4.1/116.8 GB"), "{}", card.line);
+        // No data yet: it says what it is doing, and the card still has a height.
+        let blank = serde_json::json!({"type": "system", "title": "Pi", "data": {}});
+        let card = super::widget(&blank, 3).expect("a blank system widget is drawn");
+        assert_eq!(card.line.as_str(), "Reading this machine");
+        assert!(super::card_height(&card, true) > 0.0);
     }
 
     #[test]
