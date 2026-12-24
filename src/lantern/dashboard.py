@@ -29,6 +29,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 from urllib.parse import quote, urlencode
@@ -696,11 +697,13 @@ class Hermes:
 
     # -- speech ---------------------------------------------------------------------------
 
-    async def speak_stream(self, text: str, on_start: Callable[[int], Awaitable[None]],
+    async def speak_stream(self, parts: "asyncio.Queue[Optional[str]]", on_start: Callable[[int], Awaitable[None]],
                            on_audio: Callable[[bytes], Awaitable[None]], stop: asyncio.Event,
                            profile: str = "") -> None:
         """Hermes's streaming text-to-speech: PCM (s16le mono) per sentence as it is synthesised.
 
+        ``parts`` gives the text as it is written, then None. Hermes cuts it into sentences itself and
+        speaks each at once, so the first is heard while the rest is still being written.
         Raises :class:`SpeechFallback` when Hermes's voice cannot stream; ``speak_once`` then works."""
         from websockets.asyncio.client import connect
 
@@ -716,21 +719,32 @@ class Hermes:
             log.info("speak-stream unavailable (%s); using the whole clip", exc)
             raise SpeechFallback() from None
         async with ws:
-            await ws.send(json.dumps({"text": text}))
-            await ws.send(json.dumps({"done": True}))
+            moved = time.monotonic()
+
+            async def feed() -> None:
+                nonlocal moved
+                while (part := await parts.get()) is not None:
+                    await ws.send(json.dumps({"text": part}))
+                await ws.send(json.dumps({"done": True}))
+                moved = time.monotonic()
+
+            feeder = asyncio.ensure_future(feed())
             stopper = asyncio.ensure_future(stop.wait())
+            receive = asyncio.ensure_future(ws.recv())
             try:
                 while True:
-                    receive = asyncio.ensure_future(ws.recv())
-                    done, _ = await asyncio.wait({receive, stopper}, timeout=60, return_when=asyncio.FIRST_COMPLETED)
+                    done, _ = await asyncio.wait({receive, stopper}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
                     if stopper in done:
-                        receive.cancel()
                         await ws.send(json.dumps({"stop": True}))
                         return
                     if not done:
-                        receive.cancel()
-                        raise LanternError("Hermes stopped sending speech.")
+                        # Quiet is only wrong once it has all the words: until then Hermes may be thinking.
+                        if feeder.done() and time.monotonic() - moved > 60:
+                            raise LanternError("Hermes stopped sending speech.")
+                        continue
                     message = receive.result()
+                    moved = time.monotonic()
+                    receive = asyncio.ensure_future(ws.recv())
                     if isinstance(message, (bytes, bytearray)):
                         await on_audio(bytes(message))
                         continue
@@ -745,7 +759,9 @@ class Hermes:
                     elif kind == "error":
                         raise LanternError(str(frame.get("message") or "Hermes could not speak that."))
             finally:
-                stopper.cancel()
+                for task in (feeder, stopper, receive):
+                    task.cancel()
+                await asyncio.gather(feeder, stopper, receive, return_exceptions=True)
 
     async def speak_once(self, text: str, profile: str = "") -> Dict[str, Any]:
         """The whole reply as one audio file (``/api/audio/speak``): ``{data_url, mime_type}``."""

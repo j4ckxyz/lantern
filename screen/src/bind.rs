@@ -184,6 +184,8 @@ pub struct App {
     keys: Keys,
     voice: Option<Recording>,
     voice_start: Option<String>,
+    /// The voice message being recorded was begun over a reply being read out, which it stops.
+    interrupting: bool,
     voice_ui: VoiceUi,
     /// The wake word: its settings (None: off), when settings.toml was last changed, the open
     /// microphone, and when to try again after it failed.
@@ -209,7 +211,7 @@ pub struct App {
     finger: Finger,
     talk: Option<Talk>,
     calibration: Option<Calibration>,
-    told_size: (i32, i32),
+    told_size: (i32, i32, bool),
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
     /// Where ALSA lists the sound cards (`/proc/asound`).
@@ -333,6 +335,7 @@ impl App {
             keys: Keys::default(),
             voice: None,
             voice_start: None,
+            interrupting: false,
             voice_ui: VoiceUi::default(),
             wake_word: None,
             wake_file: None,
@@ -352,7 +355,7 @@ impl App {
             finger: Finger::default(),
             talk: None,
             calibration: None,
-            told_size: (0, 0),
+            told_size: (0, 0, false),
             button_code: Arc::new(AtomicU32::new(0)),
             asound: std::path::PathBuf::from("/proc/asound"),
             backlight_failed: false,
@@ -614,7 +617,7 @@ impl App {
                     if crate::platform::with_frame(|_| ()).is_some() {
                         a.ops.fire("capture.able", json!({})); // a desktop window cannot picture itself
                     }
-                    a.told_size = (0, 0);
+                    a.told_size = (0, 0, false);
                     a.tell_size();
                 }
                 if c.attention {
@@ -937,7 +940,8 @@ impl App {
         ui.set_initial(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default().into());
         ui.set_name(name.into());
         let (mut l1, mut l2) = self.model.header_lines();
-        if self.speaking() && mood == Mood::Idle {
+        let writing = self.model.turn.as_ref().is_some_and(|t| t.status.is_empty() && !t.text.is_empty());
+        if self.speaking() && (mood == Mood::Idle || (mood == Mood::Working && writing)) {
             l1 = "Speaking".into();
             l2 = if self.controls.keyboard { "Esc to stop" } else { "" }.into();
         }
@@ -2281,10 +2285,10 @@ impl App {
         let cols = (self.avail() / (m.get_fs_body() * 0.5)).floor() as i32;
         let header = if self.display.layout() == "wide" { 0.0 } else { m.get_bar() };
         let rows = ((self.display.height - header - m.get_hit() - 14.0) / m.get_lh_body()).floor() as i32;
-        let size = (cols.clamp(8, 200), rows.clamp(2, 100));
+        let size = (cols.clamp(8, 200), rows.clamp(2, 100), !self.speaker.is_empty());
         if size != self.told_size {
             self.told_size = size;
-            self.ops.fire("screen.size", json!({"cols": size.0, "rows": size.1}));
+            self.ops.fire("screen.size", json!({"cols": size.0, "rows": size.1, "speaks": size.2}));
         }
     }
 
@@ -2698,6 +2702,7 @@ impl App {
     }
 
     /// Why a hold cannot be a voice message now, or None.
+    /// Talking over a reply being read out stops it, so one still being written is no reason.
     fn cannot_talk(&self) -> Option<String> {
         if !self.model.connected || self.model.state != "ready" {
             return Some("Not connected to Hermes right now.".into());
@@ -2709,7 +2714,7 @@ impl App {
                 self.model.voice_error.clone()
             });
         }
-        if self.model.turn.is_some() {
+        if self.model.turn.is_some() && !self.interrupting {
             return Some("Hermes is answering. Wait for it, or stop it first.".into());
         }
         if self.mic().is_none() {
@@ -2719,6 +2724,7 @@ impl App {
     }
 
     fn voice_begin(&mut self) {
+        self.interrupting = self.speaking();
         self.hush();
         if self.voice.is_some() || self.cannot_talk().is_some() {
             return;
@@ -2750,7 +2756,7 @@ impl App {
         let Some(r) = &self.voice else { return };
         r.hold();
         self.voice_ui = VoiceUi { state: "listening".into(), ..Default::default() };
-        self.voice_start = Some(self.op("voice.start", json!({}), Pending::VoiceStart));
+        self.voice_start = Some(self.op("voice.start", json!({"interrupt": self.interrupting}), Pending::VoiceStart));
         self.refresh_voice();
     }
 
@@ -2881,6 +2887,7 @@ impl App {
             if self.speaker.is_empty() {
                 self.hush();
             }
+            self.tell_size();
             let settings = wake::Settings::read(&file);
             if settings != self.wake_word {
                 self.wake_word = settings;
@@ -2948,6 +2955,13 @@ impl App {
             recording.cancel();
             return;
         }
+        self.interrupting = self.speaking();
+        if self.interrupting && self.wake_word.as_ref().is_some_and(|w| w.said_in(&self.model.latest_reply())) {
+            // The reply itself says the word, so this may be the desk's own voice.
+            link::log::info("wake word: ignored, as the reply being read out says it");
+            recording.cancel();
+            return;
+        }
         if let Some(why) = self.cannot_talk() {
             recording.cancel();
             if !self.locked && !self.asleep() {
@@ -2955,6 +2969,7 @@ impl App {
             }
             return;
         }
+        self.hush();
         self.input();
         if self.chats.is_some() {
             self.chats_close();
@@ -3038,6 +3053,14 @@ impl App {
         }
         match state.as_str() {
             "transcribing" => self.voice_ui.state = "transcribing".into(),
+            "cancelled" | "error" if self.asked == Asked::Sent => {
+                self.asked = Asked::No; // nothing was asked after all
+                if state == "cancelled" {
+                    self.voice_ui = VoiceUi::default();
+                } else {
+                    self.voice_error(if error.is_empty() { "That didn't work. Try again." } else { &error });
+                }
+            }
             "transcript" | "cancelled" if self.voice_ui.state != "error" => self.voice_ui = VoiceUi::default(),
             "error" => self.voice_error(if error.is_empty() { "That didn't work. Try again." } else { &error }),
             _ => {}

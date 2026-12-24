@@ -51,11 +51,27 @@ def reply_words(cols: int, rows: int) -> int:
     return max(low, min(high, round(cols * rows * 1.25 / 6 / 5) * 5))
 
 
-def brief_note(cols: int = 0, rows: int = 0, words: int = 0) -> str:
+# For an answer that will be read out: Hermes cannot tell by itself, and says that it can't speak.
+_ALOUD = ("Your reply is spoken out loud on my desk's speaker as you write it, so this is a conversation and not "
+          "a page. Talk like a person who is pleased to be asked: contractions, everyday words, short sentences of "
+          "different lengths, and real warmth. Open with a short sentence, because I hear each one as you finish "
+          "it. No lists, headings, links, code, emoji, symbols or brackets, and nothing that only makes sense "
+          "written down.")
+
+
+def spoken_note(full: bool = False) -> str:
+    """The desk's note on a message whose answer is read aloud, when no short answer is asked for."""
+    return f"(Sent from my Lantern desk. {_ALOUD}{' A full answer is fine this time.' if full else ''})"
+
+
+def brief_note(cols: int = 0, rows: int = 0, words: int = 0, spoken: bool = False) -> str:
     """The desk's note asking for a short answer. Given the screen it was sent from (or a budget of
     its own), it says how many words fit: models keep to a number far better than to "brief"."""
     if not words and cols > 0 and rows > 0:
         words = reply_words(cols, rows)
+    if spoken:
+        most = f" Answer in at most {words} words" if words else " Answer in two or three sentences"
+        return f"(Sent from my Lantern desk. {_ALOUD}{most}, with the answer itself first. I can ask for more.)"
     if not words:
         return DESK_NOTE["brief"]
     screen = f" Its screen shows {cols} characters by {rows} lines." if cols > 0 and rows > 0 else ""
@@ -131,7 +147,9 @@ class Conversation:
         self._turn_ended_at = float("-inf")  # on the monotonic clock, like _news_from
         self._news_from = float("-inf")  # a change reaching the desk before this is no news for a fresh chat
         self._open_lock = asyncio.Lock()
-        self.on_reply: Optional[Callable[[Dict[str, Any]], None]] = None
+        # Hermes is writing a reply: its message id, the text of the part being written, and "writing",
+        # "part" (that part is whole, and more may follow), "done", "over" (it broke off) or "stopped".
+        self.on_writing: Callable[[str, str, str], None] = lambda message_id, text, state: None
         self._commands: Dict[str, List[Dict[str, Any]]] = {}
         self._commands_busy: Optional[tuple] = None  # (command, until) after one Hermes did not finish
         saved = config.read_json(home / "state.json", {}) or {}
@@ -371,6 +389,8 @@ class Conversation:
     async def _leave(self) -> None:
         if self.sid and self.hermes is not None:
             await self.hermes.leave(self.view["profile"], self.sid)
+        if self.turn:
+            self.on_writing(f"a{self.turn['id']}", "", "stopped")
         self.sid, self.turn, self._own_turn = "", None, False
         if self.prompt:
             self.emit({"type": "prompt.close", "id": self.prompt["id"]})
@@ -442,11 +462,12 @@ class Conversation:
     # -- talking ----------------------------------------------------------------------------
 
     async def send(self, text: str, display: str = "", style: str = "", page: Optional[tuple] = None,
-                   words: int = 0) -> str:
+                   words: int = 0, spoken: bool = False) -> str:
         """Send a message in the open chat. ``display`` is what the screen shows when it differs from
         what Hermes is sent (a command that expands into a longer prompt). ``style`` (``brief`` or
         ``full``) adds the desk's note for this one turn; a brief one fits ``page`` (the columns and
-        lines of the screen it came from), or ``words`` when that is set."""
+        lines of the screen it came from), or ``words`` when that is set. ``spoken`` says the answer
+        will be read aloud."""
         assert self.hermes is not None
         text = (text or "").strip()
         if not text:
@@ -462,7 +483,9 @@ class Conversation:
         message = {"id": f"u{uuid.uuid4().hex[:12]}", "role": "user", "text": display or text, "ts": time.time(), "media": []}
         if style == "brief":
             cols, rows = page or (0, 0)
-            text = f"{text}\n\n{brief_note(cols, rows, words)}"
+            text = f"{text}\n\n{brief_note(cols, rows, words, spoken)}"
+        elif spoken:
+            text = f"{text}\n\n{spoken_note(style == 'full')}"
         elif style in DESK_NOTE:
             text = f"{text}\n\n{DESK_NOTE[style]}"
         self._own_turn = True
@@ -581,14 +604,14 @@ class Conversation:
         self.emit({"type": "message", "message": message})
         return reactions
 
-    async def expand(self, message_id: str) -> str:
+    async def expand(self, message_id: str, spoken: bool = False) -> str:
         """Ask for the full version of one of Hermes's replies."""
         message = next((m for m in self.view["messages"] if m["id"] == message_id and m["role"] == "assistant"), None)
         if message is None:
             raise LanternError("That reply is no longer here.")
         excerpt = " ".join(message["text"].split())[:90]
         return await self.send(f"Please give me the full, detailed version of your answer: \"{excerpt}...\"",
-                               display="Longer answer, please", style="full")
+                               display="Longer answer, please", style="full", spoken=spoken)
 
     async def stop(self) -> None:
         if self.hermes is not None and self.sid:
@@ -627,6 +650,7 @@ class Conversation:
     def connection_lost(self) -> None:
         self.sid = ""
         if self.turn:
+            self.on_writing(f"a{self.turn['id']}", "", "over")
             self.turn = None
             self.emit({"type": "turn.end", "outcome": "failure", "error": "The connection to Hermes dropped."})
         if self.prompt:
@@ -691,7 +715,9 @@ class Conversation:
             if turn["status"] == "Thinking":
                 turn["status"] = ""
                 self._activity()
-            self.emit({"type": "turn.delta", "text": media_mod.displayable(turn["raw"])})
+            shown = media_mod.displayable(turn["raw"])
+            self.emit({"type": "turn.delta", "text": shown})
+            self.on_writing(f"a{turn['id']}", shown, "writing")
         elif kind in ("reasoning.delta", "thinking.delta", "reasoning.available", "tool.generating"):
             # Hermes is thinking (or writing a tool call). The reasoning and the spinner's own words
             # are never shown; the screen animates instead.
@@ -741,6 +767,7 @@ class Conversation:
                 self.view["messages"].append(message)
                 self.emit({"type": "message", "message": message})
             if turn:
+                self.on_writing(f"a{turn['id']}", cleaned if text else media_mod.displayable(turn["raw"]), "part")
                 turn["raw"], turn["applied"] = "", {}
                 self.emit({"type": "turn.delta", "text": ""})
         elif kind == "message.complete":
@@ -755,6 +782,7 @@ class Conversation:
                        "level": "error", "ttl_s": 12})
             if turn:
                 self.turn = None
+                self.on_writing(f"a{turn['id']}", "", "over")
                 self.emit({"type": "turn.end", "outcome": "failure", "error": str(payload.get("message") or "")})
         elif kind in ("notice", "notification.show"):
             text = str(payload.get("text") or payload.get("message") or "").strip()
@@ -805,8 +833,11 @@ class Conversation:
             self.view["messages"].append(message)
             self._loaded += 1
             self.emit({"type": "message", "message": message})
-            if outcome == "success" and self.on_reply:
-                self.on_reply(message)
+        # A reply Hermes sent as a recording is not read out as well.
+        ended = "over" if outcome == "failure" else "done"
+        if outcome == "cancelled" or any(m.get("voice") for m in items):
+            ended = "stopped"
+        self.on_writing(f"a{turn['id']}", cleaned if ended == "done" else "", ended)
         self.emit({"type": "turn.end", "outcome": outcome, **({"error": error} if error else {})})
         if not own:
             # Someone else's turn (the phone, a routine): the stored transcript has their message too.

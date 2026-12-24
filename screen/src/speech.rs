@@ -6,18 +6,23 @@
 //! Anyone in the room hears it, so only an answer to something asked at this desk is read out
 //! ([`Asked`]), and never from the clock (bind.rs).
 //!
-//! The desk must not hear itself: while it speaks, and for a moment after, [`hushed`] says so,
-//! and nothing the microphone picks up is recorded or taken for the wake word.
+//! The desk must not take its own voice for someone's: while it speaks, and for a moment after,
+//! [`hushed`] says so, and nothing the microphone picks up is recorded. The wake word is still
+//! listened for, so that someone can talk over a reply (wake.rs).
 
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Bluetooth speakers swallow the first moment of a stream as they start.
 const LEAD: Duration = Duration::from_millis(300);
+/// Hermes is read out as it writes, so its next sentence may be a while coming (it may be using a
+/// tool). Silence fills the wait, or the speaker would stop and swallow the start of what follows.
+const AHEAD: Duration = Duration::from_millis(400);
+const FILL: Duration = Duration::from_millis(100);
 /// Sound still on its way through the speaker once `aplay` has finished, or has been stopped.
 const TAIL: Duration = Duration::from_millis(800);
 const TAIL_STOPPED: Duration = Duration::from_millis(400);
@@ -108,7 +113,8 @@ pub struct Speech {
     odd: Option<u8>,
     bytes_per_second: usize,
     bytes: usize,
-    begun: Instant,
+    /// When the last of it came.
+    finished: Option<Instant>,
 }
 
 impl Speech {
@@ -141,12 +147,21 @@ impl Speech {
         let child = Arc::new(Mutex::new(Some(child)));
         let (stopped, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let bytes_per_second = rate as usize * 2;
-        let lead = vec![0u8; (bytes_per_second as f32 * LEAD.as_secs_f32()) as usize & !1];
+        let silence = move |t: Duration| vec![0u8; (bytes_per_second as f32 * t.as_secs_f32()) as usize & !1];
         hush();
         let (c, s, d) = (child.clone(), stopped.clone(), done.clone());
         let body = move || {
-            let mut open = stdin.write_all(&lead).is_ok();
-            for chunk in sound {
+            let begun = Instant::now();
+            let mut open = stdin.write_all(&silence(LEAD)).is_ok();
+            let mut given = LEAD;
+            loop {
+                let chunk = match sound.recv_timeout(FILL / 2) {
+                    Ok(chunk) => chunk,
+                    Err(RecvTimeoutError::Timeout) if given < begun.elapsed() + AHEAD => silence(FILL),
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                given += Duration::from_secs_f64(chunk.len() as f64 / bytes_per_second as f64);
                 // Gone (stopped, or the speaker went): the rest is taken and thrown away.
                 open = open && stdin.write_all(&chunk).is_ok();
             }
@@ -185,7 +200,7 @@ impl Speech {
             odd: None,
             bytes_per_second,
             bytes: 0,
-            begun: Instant::now(),
+            finished: None,
         })
     }
 
@@ -206,15 +221,15 @@ impl Speech {
     /// No more is coming: it plays to its end.
     pub fn finish(&mut self) {
         self.feed = None;
+        self.finished.get_or_insert_with(Instant::now);
     }
 
     /// Everything has come and there has been ample time to play it, yet it goes on: the speaker
     /// went away without a word.
     pub fn stuck(&self) -> bool {
         let length = Duration::from_secs_f64(self.bytes as f64 / self.bytes_per_second as f64);
-        self.feed.is_none()
-            && !self.done.load(Ordering::SeqCst)
-            && self.begun.elapsed() > length * 2 + Duration::from_secs(20)
+        !self.done.load(Ordering::SeqCst)
+            && self.finished.is_some_and(|at| at.elapsed() > length * 2 + Duration::from_secs(20))
     }
 }
 
@@ -299,6 +314,26 @@ mod tests {
             .starts_with("-q -D bluealsa -f S16_LE -r 24000 -c 1"));
         std::thread::sleep(TAIL);
         assert!(!hushed());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_wait_between_sentences_is_filled_with_silence() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let (dir, program) = script("d", "cat >DIR/sound\n");
+        let (tx, rx) = mpsc::channel();
+        let mut s = Speech::start(&["sh", &program], "x", "x", 24000, 1.0, move |e| drop(tx.send(e))).unwrap();
+        s.push(&[1; 4800]); // a tenth of a second
+        std::thread::sleep(Duration::from_millis(1000));
+        s.push(&[2; 4800]);
+        s.finish();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(()));
+        let sound = std::fs::read(dir.join("sound")).unwrap();
+        let at = |v: u8| sound.iter().position(|b| *b == v).unwrap() as f64 / 48_000.0;
+        assert!((0.3..0.5).contains(&at(1)), "{}", at(1));
+        // As long after the first as it came, give or take what is kept in hand.
+        assert!((0.9..1.8).contains(&at(2)), "{}", at(2));
+        std::thread::sleep(TAIL);
         std::fs::remove_dir_all(&dir).ok();
     }
 
