@@ -271,3 +271,26 @@ export component Pill inherits Rectangle {
         }
     }
 }
+
+// Closes a sheet, by touch.
+export component CloseButton inherits Rectangle {
+    callback clicked();
+    width: 40px;
+    height: 34px;
+    border-radius: 10px;
+    background: ta.pressed ? Palette.surface-3 : transparent;
+    Path {
+        width: 13px;
+        height: 13px;
+        viewbox-width: 13;
+        viewbox-height: 13;
+        stroke: Palette.text-2;
+        stroke-width: 2px;
+        commands: "M 1 1 L 12 12 M 12 1 L 1 12";
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}

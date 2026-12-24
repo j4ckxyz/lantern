@@ -11,15 +11,16 @@ import "../fonts/Inter-Italic.ttf";
 import "../fonts/JetBrainsMonoNL-Regular.ttf";
 
 import { Palette, Metrics, Motion } from "theme.slint";
-import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, MusicData, ToolData, ChatRow, MenuRow, MenuOption } from "types.slint";
+import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, MusicData, ToolData, ChatRow, MenuRow, MenuOption, PadKey } from "types.slint";
 import { Avatar, Ring, Thinking, More, StopIcon } from "parts.slint";
 import { ChatView, Composer, VoiceBar, ChatsSheet } from "chat.slint";
 import { PromptCard } from "prompt.slint";
 import { LockView } from "lock.slint";
 import { MenuSheet, PictureViewer } from "menu.slint";
 import { TargetView } from "touch.slint";
+import { PadView } from "pad.slint";
 
-export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow, MenuRow, MenuOption }
+export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, ToolData, ChatRow, MenuRow, MenuOption, PadKey }
 
 component AvatarWithRing inherits Rectangle {
     in property <length> size;
@@ -303,6 +304,8 @@ component Presence inherits Rectangle {
 component StatusLine inherits Rectangle {
     in property <string> text;
     in property <bool> warn;
+    // What its button says ("": no button)
+    in property <string> action;
     callback retry();
     height: 34px;
     border-radius: 12px;
@@ -319,7 +322,7 @@ component StatusLine inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if root.warn: VerticalLayout {
+        if root.action != "": VerticalLayout {
             alignment: center;
             Rectangle {
                 height: 26px;
@@ -327,7 +330,7 @@ component StatusLine inherits Rectangle {
                 border-radius: 13px;
                 background: Palette.surface-2;
                 Text {
-                    text: "Retry";
+                    text: root.action;
                     color: Palette.text;
                     font-size: Metrics.fs-meta;
                     font-weight: 600;
@@ -354,6 +357,8 @@ export component AppWindow inherits Window {
     in property <string> status;
     in property <[ToolData]> tools;
     in property <bool> working;
+    // A reply is being read aloud: Stop in the header ends it
+    in property <bool> speaking;
     in property <float> progress: -1;
     in property <string> time;
     in property <string> day;
@@ -369,6 +374,7 @@ export component AppWindow inherits Window {
     in property <MusicData> music;
     in property <string> link-text;
     in property <bool> link-warn;
+    in property <string> link-action;
     in property <bool> can-send: true;
     in-out property <string> draft;
     // 0 on, 1 dimmed, 2 off: while it is not 0 the first touch or key only wakes the screen
@@ -424,6 +430,20 @@ export component AppWindow inherits Window {
     // The touch panel: there is one, holding the message box talks, and what the box says
     in property <bool> touchable;
     in property <bool> talkable;
+    // A tap on the box opens the on-screen keyboard; sheets have a cross to close them
+    in property <bool> tappable;
+    in property <bool> closable;
+    in property <bool> pad-open;
+    in property <string> pad-title;
+    in property <string> pad-text;
+    in property <string> pad-placeholder;
+    in property <string> pad-warning;
+    in property <bool> pad-multi-line;
+    in property <bool> pad-secret;
+    in property <bool> pad-revealed;
+    in property <bool> pad-busy;
+    in property <[PadKey]> pad-keys;
+    in property <bool> viewer-steps;
     in property <string> message-hint: "Message Hermes";
     // Lining it up with the picture: the target to press, counting from 0
     in property <bool> calibrating;
@@ -434,6 +454,13 @@ export component AppWindow inherits Window {
 
     callback talk-down();
     callback voice-tapped();
+    callback type-tapped();
+    callback pad-key(int);
+    callback pad-close();
+    callback pad-reveal();
+    callback earlier();
+    callback menu-back();
+    callback viewer-step(int);
     callback send(string);
     callback stop();
     callback retry();
@@ -513,8 +540,8 @@ export component AppWindow inherits Window {
                 name: root.name;
                 status: root.line1;
                 tools: root.tools;
-                working: root.working;
-                show-stop: root.working && root.prompt.shown;
+                working: root.working || root.speaking;
+                show-stop: (root.working && root.prompt.shown) || root.speaking;
                 time: root.time;
                 day: root.day;
                 date: root.date;
@@ -538,7 +565,7 @@ export component AppWindow inherits Window {
                     line1: root.line1;
                     line2: root.line2;
                     time: root.time;
-                    show-stop: root.working && root.prompt.shown;
+                    show-stop: (root.working && root.prompt.shown) || root.speaking;
                     progress: root.progress;
                     avatar: root.avatar;
                     has-avatar: root.has-avatar;
@@ -557,6 +584,9 @@ export component AppWindow inherits Window {
                     empty-text: root.empty-text;
                     earlier-title: root.earlier-title;
                     earlier-text: root.earlier-text;
+                    earlier => {
+                        root.earlier();
+                    }
                     link(url) => {
                         root.link(url);
                     }
@@ -571,6 +601,7 @@ export component AppWindow inherits Window {
                     StatusLine {
                         text: root.link-text;
                         warn: root.link-warn;
+                        action: root.link-action;
                         retry => {
                             root.retry();
                         }
@@ -604,7 +635,11 @@ export component AppWindow inherits Window {
                         working: root.working;
                         enabled: root.can-send;
                         talkable: root.talkable && !root.prompt.shown;
+                        tappable: root.tappable;
                         placeholder: root.message-hint;
+                        tapped => {
+                            root.type-tapped();
+                        }
                         talk-down => {
                             root.talk-down();
                         }
@@ -630,6 +665,7 @@ export component AppWindow inherits Window {
             at: root.chats-at;
             loading: root.chats-loading;
             hint: root.chats-hint;
+            closable: root.closable;
             pick(i) => {
                 root.pick-chat(i);
             }
@@ -647,6 +683,10 @@ export component AppWindow inherits Window {
             height: root.wide ? root.height : root.height - Metrics.bar;
             title: root.menu-title;
             hint: root.menu-hint;
+            closable: root.closable;
+            back => {
+                root.menu-back();
+            }
             rows: root.menu-rows;
             at: root.menu-at;
             loading: root.menu-loading;
@@ -678,8 +718,34 @@ export component AppWindow inherits Window {
             loaded: root.viewer-loaded;
             caption: root.viewer-caption;
             hint: root.viewer-hint;
+            steps: root.viewer-steps;
+            step(n) => {
+                root.viewer-step(n);
+            }
             close => {
                 root.close-viewer();
+            }
+        }
+
+        // Typing by touch, over everything but the lock screen.
+        if root.pad-open: PadView {
+            title: root.pad-title;
+            text: root.pad-text;
+            placeholder: root.pad-placeholder;
+            warning: root.pad-warning;
+            multi-line: root.pad-multi-line;
+            secret: root.pad-secret;
+            revealed: root.pad-revealed;
+            busy: root.pad-busy;
+            keys: root.pad-keys;
+            key(i) => {
+                root.pad-key(i);
+            }
+            close => {
+                root.pad-close();
+            }
+            reveal => {
+                root.pad-reveal();
             }
         }
 
@@ -739,7 +805,9 @@ export component AppWindow inherits Window {
     // Keys go to whatever has focus, and to nothing when nothing has it, so something always has
     // it: the message box while it takes typing, otherwise the scope that hands every key to Rust.
     public function refocus() {
-        if root.menu-open && root.menu-editing {
+        if root.pad-open {
+            keys.focus();
+        } else if root.menu-open && root.menu-editing {
             menu.focus-edit();
         } else if !root.keyboard || (root.prompt.shown && !root.prompt.free-text) || root.voice-state != "" || root.chats-open || root.locked || !root.can-send || root.menu-open || root.viewer-open {
             keys.focus();
@@ -760,6 +828,9 @@ export component AppWindow inherits Window {
         root.refocus();
     }
     changed menu-editing => {
+        root.refocus();
+    }
+    changed pad-open => {
         root.refocus();
     }
     changed viewer-open => {

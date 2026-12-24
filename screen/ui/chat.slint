@@ -2,7 +2,7 @@
 // The conversation: messages as blocks, the reply being written, and the message box.
 import { Palette, Metrics, Motion } from "theme.slint";
 import { BlockData, MessageData, ChatRow } from "types.slint";
-import { Thinking, SendIcon, StopIcon, SpeakerIcon, FileIcon } from "parts.slint";
+import { Thinking, SendIcon, StopIcon, SpeakerIcon, FileIcon, CloseButton } from "parts.slint";
 
 component BlockView inherits VerticalLayout {
     in property <BlockData> b;
@@ -258,6 +258,7 @@ export component ChatView inherits Flickable {
     // On a fresh chat: the one before it, a key away
     in property <string> earlier-title;
     in property <string> earlier-text;
+    callback earlier();
     callback link(string);
     callback view-picture(string);
     property <bool> stick: true;
@@ -317,6 +318,11 @@ export component ChatView inherits Flickable {
                         overflow: elide;
                     }
                 }
+                TouchArea {
+                    clicked => {
+                        root.earlier();
+                    }
+                }
             }
         }
         for m in root.messages: MessageView {
@@ -351,8 +357,11 @@ export component Composer inherits Rectangle {
     in property <bool> enabled: true;
     // With a touch panel and a microphone: holding the box, with nothing typed, talks.
     in property <bool> talkable;
+    // With a touch panel and no keyboard: a tap opens the on-screen one.
+    in property <bool> tappable;
     in property <string> placeholder: "Message Hermes";
     callback talk-down();
+    callback tapped();
     in-out property <string> text <=> input.text;
     callback send(string);
     callback stop();
@@ -371,6 +380,10 @@ export component Composer inherits Rectangle {
         padding-bottom: 3px;
         spacing: 6px;
         Rectangle {
+            // A long message scrolls in here; it never makes the box (and the screen) wider.
+            min-width: 0px;
+            preferred-width: 0px;
+            horizontal-stretch: 1;
             input := TextInput {
                 width: 100%;
                 height: 100%;
@@ -394,6 +407,11 @@ export component Composer inherits Rectangle {
                 color: Palette.text-3;
                 font-size: Metrics.fs-body;
                 vertical-alignment: center;
+            }
+            if root.tappable && root.enabled: TouchArea {
+                clicked => {
+                    root.tapped();
+                }
             }
         }
         Rectangle {
@@ -492,6 +510,8 @@ export component ChatsSheet inherits Rectangle {
     in property <int> at;
     in property <bool> loading;
     in property <string> hint;
+    // By touch: a cross to close it
+    in property <bool> closable;
     callback pick(int);
     callback close();
     property <length> row-height: Metrics.fs-small * 1.4 + Metrics.fs-meta * 1.4 + 14px;
@@ -499,7 +519,7 @@ export component ChatsSheet inherits Rectangle {
     // The list, then "Back to the chat" (at == rows.length) once it has loaded.
     property <int> count: root.loading && root.rows.length == 0 ? 0 : root.rows.length + 1;
     // The hint goes under the title when the two do not fit side by side.
-    property <bool> hint-below: root.hint != "" && title-t.preferred-width + 8px + hint-m.preferred-width > root.width - 2 * Metrics.gutter;
+    property <bool> hint-below: root.hint != "" && title-t.preferred-width + 8px + hint-m.preferred-width > root.width - 2 * Metrics.gutter - (root.closable ? 48px : 0px);
     background: Palette.bg;
     hint-m := Text {
         text: root.hint;
@@ -515,6 +535,7 @@ export component ChatsSheet inherits Rectangle {
             spacing: 8px;
             title-t := Text {
                 text: "Earlier chats";
+                vertical-alignment: center;
                 color: Palette.text;
                 font-size: Metrics.fs-name;
                 font-weight: 600;
@@ -525,6 +546,12 @@ export component ChatsSheet inherits Rectangle {
                 color: Palette.text-3;
                 font-size: Metrics.fs-meta;
                 vertical-alignment: center;
+            }
+            if root.closable: CloseButton {
+                height: 28px;
+                clicked => {
+                    root.close();
+                }
             }
         }
         if root.hint-below: Text {

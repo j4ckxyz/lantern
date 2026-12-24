@@ -285,7 +285,8 @@ Lantern reads it straight from `/dev/input` with the standard library, and finds
 
 **On the native screen**, the first touch opens the calibration by itself: press four rings, the
 last of which checks the other three. **Line up the stylus** in the menu does it again, which a
-change of `rotate=` needs. With the text display, **calibrate it once**, with the stylus:
+change of `rotate=` needs. Everything there works by touch alone, typing and signing in included
+([native-ui.md](native-ui.md)). With the text display, **calibrate it once**, with the stylus:
 
 ```sh
 lantern display --calibrate

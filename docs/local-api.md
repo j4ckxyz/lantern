@@ -120,7 +120,7 @@ out):
 when it cannot, `error` says what to do, in a sentence.
 
 `widgets` are the lock screen's, set by Hermes through the desk's MCP tools (`src/lantern/widgets.py`
-has the format): `{id, type: clock|weather|stat|text|list|progress|image, title, size: small|wide,
+has the format): `{id, type: clock|weather|stat|text|list|progress|image|system, title, size: small|wide,
 zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?, style?: {accent?,
 background?}}`. `style` is the widget's own colours, already worked out by the service: the look's
 for its type, then for its id, then those Hermes gave it; each checked to read (the background
@@ -170,7 +170,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `notice` | `text`, `level` (`info`, `warning`, `error`), `ttl_s` | A short message to show for a while |
 | `lock` | `off` | Hermes asked for the lock screen (`lock_screen`): show it now, or with `off` switch the screen off (a screen that cannot shows its lock screen). Only a person's touch or key ends it, not anything that arrives meanwhile, though a question or an approval for them still shows |
 | `settings` | `settings` | Settings changed |
-| `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM |
+| `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM. With `read_aloud` it can come while the reply is still being written, before its `message` (whose `id` is this `message_id`), and quiet spells between sentences are normal |
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
 | `hermes` | `hermes` | Settings of Hermes's that matter to the desk: `reactions_seen` (whether the model hears about reactions) |
 | `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, or fetched values arrived) |
@@ -220,12 +220,12 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `retry` | | | Try to connect now instead of waiting |
 | `status` | | `status` | The `hello` snapshot again |
 | `alive` | | | The UI is responsive. The kiosk watchdog restarts Chromium after 30 s without one |
-| `voice.start` | | `id` | Begin a voice message. Refused while not `ready`, while Hermes is answering, or without an OpenRouter key. A newer one cancels an older one |
+| `voice.start` | `interrupt?` | `id` | Begin a voice message. `interrupt: true` says it was begun over a reply being read out: the speaking stops, a reply still being written is stopped too, and the message is sent once it has. If only "stop" (or the like) was said, nothing is sent and the message ends as `cancelled`. Otherwise refused while Hermes is answering. Refused while not `ready`, or without an OpenRouter key. A newer one cancels an older one |
 | `voice.audio` | `id`, `pcm` | | Some of the recording: base64 of signed 16-bit little-endian mono PCM at 16 kHz, at most 64 KB of base64 a message and 60 s in all |
 | `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed by the client that recorded it (with the same short note); the answer comes when that is done |
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
 | `voice.check` | | `voice` | Look for the OpenRouter key again (`lantern stt-key` sends this after saving or clearing it). When that changes whether voice is available, every client gets a fresh `hello` |
-| `screen.size` | `cols`, `rows` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The small display says so when it connects and when its text size changes |
+| `screen.size` | `cols`, `rows`, `speaks?` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The small display says so when it connects and when its text size changes. `speaks: true` says it reads replies out; with `read_aloud` on, the note then says so, and asks for a reply written to be heard. A client that never says `screen.size` is taken to speak |
 | `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display and the native screen say so when they connect |
 | `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
 
@@ -273,7 +273,7 @@ screen can change.
 | `theme` | `dark`, `light`, `auto` | `dark` |
 | `sounds` | bool: thinking sounds | `false` |
 | `sound_volume`, `speech_volume` | 0 to 1 | `0.4`, `0.8` |
-| `read_aloud` | bool: speak each reply as it finishes | `false` |
+| `read_aloud` | bool: speak each reply, from its first sentence, as Hermes writes it | `false` |
 | `brightness` | 0.05 to 1 | `0.8` |
 | `dim_after_s`, `off_after_s` | seconds; 0 never | `120`, `600` |
 | `quiet_start`, `quiet_end` | `"HH:MM"` | `"23:00"`, `"07:00"` |

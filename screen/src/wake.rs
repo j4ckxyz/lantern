@@ -403,6 +403,14 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_with_the_phrases_name_in_it_may_be_the_desks_own_voice() {
+        let word = |w: &str| Settings { models: PathBuf::new(), word: w.into(), threshold: 0.5 };
+        assert!(word("alexa").said_in("That's what Alexa's for."));
+        assert!(!word("alexa").said_in("Alexander is relaxed."));
+        assert!(word("hey_hermes").said_in("I'm Hermes.") && !word("hey_hermes").said_in("Hey there."));
+    }
+
+    #[test]
     fn nothing_said_is_given_up_and_endless_noise_is_cut() {
         // The phrase's own last sound is not a message.
         let after = [900.0, 700.0].into_iter().chain(std::iter::repeat(20.0));

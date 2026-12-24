@@ -298,7 +298,7 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "font": ("screen", "The touch screen's typeface: a font family installed on the desk, or one in fonts/ "
                        "beside this file. Empty: Lantern's own"),
     "brightness": ("screen", "The backlight. Not used yet"),
-    "touch_keyboard": ("screen", "When the touch screen offers its own keyboard. Not used yet"),
+    "touch_keyboard": ("screen", "When the native screen offers a keyboard of its own to a touch"),
     "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
     "new_chat_after_s": ("chats", "Seconds with nothing new in the open chat before the desk shows a fresh one "
                                   "(the first message makes it, and the earlier chat is a key or tap away). "
@@ -323,7 +323,7 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "off_during_quiet": ("sleep", "Keep the screen off for the whole of quiet hours, even with a question "
                                   "waiting: nothing from Hermes lights it, and a touch, key or press lights it "
                                   "for 30 seconds. Read by the native screen only, so far"),
-    "read_aloud": ("sound", "Speak each reply as it finishes. On the native screen, only answers to what was "
+    "read_aloud": ("sound", "Speak each reply as Hermes writes it. On the native screen, only answers to what was "
                             "asked at the desk, and only with speaker set"),
     "speaker": ("sound", "The native screen's speaker for replies read aloud, as an ALSA device "
                          "(screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks"),

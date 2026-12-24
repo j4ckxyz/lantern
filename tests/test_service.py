@@ -245,7 +245,8 @@ def test_a_reply_is_spoken_while_it_is_still_being_written(run, short_tmp, desk_
             await screen.wait("turn.end", after=start)
             await asyncio.sleep(0.2)
             assert [e["type"] for e in screen.events[start:]].count("speech.start") == 1
-            assert fake.speech_stops == 1 and len(fake.speech_texts) == 1
+            await until(lambda: fake.speech_stops == 1)
+            assert len(fake.speech_texts) == 1
 
             # What Hermes says before it uses a tool, and after, is one piece of speech.
             start = len(screen.events)

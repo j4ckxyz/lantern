@@ -62,6 +62,7 @@ _WIDGET_HELP = (
     "text: data {text} (up to 280 characters); "
     "list: data {items: [{text, detail}]} (up to 6); "
     "progress: data {value 0 to 1, caption}; "
+    "system: this computer's CPU, memory and storage, filled in by the desk every 10 seconds (no data or source); "
     "image: a tiny picture pushed by you, not fetched: data {cols, rows (each 1 to 64, cols times rows at "
     "most 1024), colours (1 to 16 as '#rrggbb'), cells (one hex digit per pixel into colours), caption?}. "
     "Optional source {url: an https JSON address, fields: {widget field: path such as 'price.gbp' or "
