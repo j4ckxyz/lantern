@@ -19,6 +19,7 @@ mod markdown;
 mod media;
 mod menu;
 mod model;
+mod pad;
 mod platform;
 mod shots;
 mod sleep;

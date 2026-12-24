@@ -17,6 +17,8 @@ pub enum Do {
     Chats,
     NewChat,
     Lock,
+    /// The longer answer to the last question.
+    Longer,
     /// Line the touch panel up with the picture.
     Calibrate,
 }
@@ -81,7 +83,7 @@ pub struct Menu {
     pub described: bool,
     actions: Vec<(Do, String)>,
     settings: Vec<Value>,
-    /// A keyboard can type a value of one's own.
+    /// A keyboard, on the desk or on the screen, can type a value of one's own.
     keyboard: bool,
 }
 

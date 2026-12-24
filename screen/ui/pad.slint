@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Typing by touch: what is being typed, over an on-screen keyboard. The keys and what they do are
+// pad.rs's; this draws them. A key works as the stylus lands, and Backspace repeats while held.
+import { Palette, Metrics } from "theme.slint";
+import { PadKey } from "types.slint";
+import { CloseButton } from "parts.slint";
+
+component KeyCap inherits Rectangle {
+    in property <PadKey> k;
+    in property <bool> enabled;
+    callback pressed();
+    property <bool> word: k.kind != "char";
+    Rectangle {
+        x: 1.5px;
+        y: 2px;
+        width: parent.width - 3px;
+        height: parent.height - 4px;
+        border-radius: 7px;
+        background: ta.pressed ? Palette.accent : k.kind == "done" ? Palette.accent-fill : k.on ? Palette.accent-soft : root.word && k.kind != "space" ? Palette.surface : Palette.surface-2;
+        border-width: k.kind == "done" ? 0px : 1px;
+        border-color: k.on ? Palette.accent : Palette.line;
+        if k.kind == "back": Path {
+            width: 20px;
+            height: 14px;
+            viewbox-width: 20;
+            viewbox-height: 14;
+            stroke: Palette.text;
+            stroke-width: 1.5px;
+            commands: "M 6 1 H 19 V 13 H 6 L 1 7 Z M 9.5 4.5 L 14.5 9.5 M 14.5 4.5 L 9.5 9.5";
+        }
+        if k.kind == "shift": Path {
+            width: 16px;
+            height: 16px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: Palette.text;
+            stroke-width: 1.5px;
+            fill: k.on ? Palette.text : transparent;
+            commands: k.lock ? "M 8 1 L 15 8 H 11 V 12 H 5 V 8 H 1 Z M 5 15 H 11" : "M 8 2 L 15 9 H 11 V 14 H 5 V 9 H 1 Z";
+        }
+        if k.kind != "back" && k.kind != "shift": Text {
+            text: k.label;
+            color: k.kind == "done" || ta.pressed ? Palette.on-accent : k.kind == "space" ? Palette.text-3 : Palette.text;
+            font-size: root.word ? Metrics.fs-small : Metrics.fs-body;
+            font-weight: k.kind == "done" ? 600 : 400;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        pointer-event(e) => {
+            // Send waits for the stylus to lift, so its release cannot land on what is underneath.
+            if e.kind == PointerEventKind.down && k.kind != "done" {
+                root.pressed();
+            }
+        }
+        clicked => {
+            if k.kind == "done" {
+                root.pressed();
+            }
+        }
+    }
+    property <bool> repeating;
+    Timer {
+        running: ta.pressed && k.kind == "back";
+        interval: root.repeating ? 90ms : 450ms;
+        triggered => {
+            root.repeating = true;
+            root.pressed();
+        }
+    }
+    property <bool> down: ta.pressed;
+    changed down => {
+        root.repeating = false;
+    }
+}
+
+export component PadView inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> placeholder;
+    in property <string> warning;
+    in property <bool> multi-line;
+    in property <bool> secret;
+    in property <bool> revealed;
+    in property <bool> busy;
+    in property <[PadKey]> keys;
+    callback key(int);
+    callback close();
+    callback reveal();
+    property <length> key-h: min(52px, (root.height - 84px) / 4);
+    property <length> keys-top: root.height - 4 * root.key-h - 2px;
+    // A long refusal takes room from the field, which keeps a line.
+    property <length> title-h: min(max(34px, heading.preferred-height + 4px), root.keys-top - 37px);
+    background: Palette.bg;
+    // So that a touch between the keys reaches nothing underneath.
+    TouchArea { }
+
+    heading := Text {
+        x: Metrics.gutter;
+        y: 0px;
+        width: root.width - self.x - 44px;
+        height: root.title-h;
+        // What went wrong, in its place until something is typed.
+        text: root.warning != "" ? root.warning : root.title;
+        color: root.warning != "" ? Palette.danger : Palette.text;
+        font-size: root.warning != "" ? Metrics.fs-meta : Metrics.fs-small;
+        font-weight: root.warning != "" ? 400 : 600;
+        wrap: root.warning != "" ? word-wrap : no-wrap;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    CloseButton {
+        x: root.width - self.width;
+        y: 0px;
+        clicked => {
+            root.close();
+        }
+    }
+    Rectangle {
+        x: 6px;
+        y: root.title-h + 1px;
+        width: root.width - 12px;
+        height: root.keys-top - self.y - 5px;
+        border-radius: 10px;
+        background: Palette.surface;
+        border-width: 1px;
+        border-color: root.warning != "" ? Palette.danger : Palette.accent;
+        area := Rectangle {
+            x: 10px;
+            y: 3px;
+            width: parent.width - 20px - (root.secret ? 48px : 0px);
+            height: parent.height - 6px;
+            clip: true;
+            // The end of what is typed stays in view, with a mark where the next letter goes.
+            if !root.multi-line && root.text != "": line := Text {
+                x: min(0px, area.width - self.preferred-width - 4px);
+                width: self.preferred-width;
+                height: 100%;
+                text: root.text;
+                color: Palette.text;
+                font-size: Metrics.fs-body;
+                vertical-alignment: center;
+                Rectangle {
+                    x: parent.width + 1px;
+                    y: (parent.height - self.height) / 2;
+                    width: 2px;
+                    height: Metrics.fs-body * 1.2;
+                    background: Palette.accent;
+                }
+            }
+            if root.multi-line && root.text != "": Text {
+                width: 100%;
+                height: self.preferred-height;
+                y: self.height > area.height ? area.height - self.height : (self.height > Metrics.fs-body * 2 ? 0px : min(8px, (area.height - self.height) / 2));
+                text: root.text;
+                color: Palette.text;
+                font-size: Metrics.fs-body;
+                wrap: word-wrap;
+            }
+            if root.text == "": Text {
+                width: 100%;
+                height: min(parent.height, 40px);
+                text: root.placeholder;
+                color: Palette.text-3;
+                font-size: Metrics.fs-body;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.secret: TouchArea {
+            x: parent.width - self.width;
+            width: 52px;
+            clicked => {
+                root.reveal();
+            }
+            Text {
+                text: root.revealed ? "Hide" : "Show";
+                color: Palette.accent;
+                font-size: Metrics.fs-small;
+                font-weight: 600;
+            }
+        }
+    }
+    for k[i] in root.keys: KeyCap {
+        x: 1px + k.x * (root.width - 2px);
+        y: root.keys-top + k.row * root.key-h;
+        width: k.w * (root.width - 2px);
+        height: root.key-h;
+        k: k;
+        enabled: !root.busy;
+        pressed => {
+            root.key(i);
+        }
+    }
+}

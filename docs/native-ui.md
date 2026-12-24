@@ -325,6 +325,16 @@ the map, the fourth has to land where the map says, or it starts again and nothi
 Holding the bar at the bottom talks (250 ms, so a tap does nothing); letting go sends, sliding up
 60 px cancels. Allow once needs its whole hold by touch too, and sliding off it ends the hold.
 
+Nothing needs a keyboard. With none plugged in (or always: `touch_keyboard`), a tap on the bar
+opens one on the screen (`src/pad.rs`): letters, two pages of symbols that between them have every
+character a password can, and Send. It writes messages, commands, answers and a setting's own
+value. A question or an approval that arrives closes it, and what was typed stays in the message
+box. On a desk that is not set up, **Set up** takes the address (kept only if a Hermes answers
+there, and with a warning if it is not encrypted), then the user name and password, which is shown
+as dots until **Show**. The screen locking forgets a half-typed password, and Hermes cannot take a
+picture while anything is being typed. **Stop** in the header ends a reply being read aloud;
+**Longer answer** is in the menu; the sides of a picture step to the next; lists have a cross.
+
 **Keyboard.** evdev with the gb or us keymap (from `/etc/default/keyboard` or `display_keymap`),
 grabbed so keys never reach the console, as in PR #5. The Logitech K380 is a Bluetooth HID
 device, so it is one more `/dev/input/event*`, found again when it reconnects. The keys, as the

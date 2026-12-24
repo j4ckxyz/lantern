@@ -687,6 +687,13 @@ layer is; pictures from `--snapshot`, looked at by eye.
 | The overlay | `lantern-touch.dtbo` merged into the Pi 4's device tree with the Raspberry Pi's own `dtmerge`, and put SPI1, its pins, the chip select and the interrupt where the wiring table has them |
 | `device/touch.sh` | Against a boot folder, a `/sys` and a `dtoverlay` of the test's own (`tests/test_touch_setup.py`): on, off, a refused overlay and a panel that never appears |
 
+**Everything by touch alone**, later the same day, the same way at both sizes: from a desk with no
+address to signed in (an address where nothing answers was refused and not kept, and so was a wrong
+password; neither password was in a log), messages, closing the keyboard and going on, a question
+with choices and one without, an approval arriving part way through typing, a setting's own value
+refused and then saved, stopping speech (a stand-in `aplay`), a longer answer, stepping through
+pictures, and the lists' crosses. The keyboard was also looked at on 640x360.
+
 **Not run on a Pi or with a real touch layer yet**: the wiring, the overlay in a running kernel,
 and how the stylus feels are all untried.
 
