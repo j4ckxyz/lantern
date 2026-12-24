@@ -1504,6 +1504,19 @@ class Painter:
                         lay.font, t.text3 if dim else accent))
             if data.get("caption"):
                 line(str(data["caption"]), lay.small, t.text3)
+        elif kind == "system":
+            parts = []
+            for key, label in (("cpu", "CPU"), ("memory", "RAM"), ("storage", "Disk")):
+                if isinstance(data.get(key), (int, float)) and not isinstance(data.get(key), bool):
+                    parts.append(f"{label} {round(data[key])}%")
+            line(" · ".join(parts) if parts else "Reading this machine", lay.font, t.text2 if dim else t.text)
+            notes = []
+            if isinstance(data.get("memory_used_mb"), (int, float)) and isinstance(data.get("memory_total_mb"), (int, float)):
+                notes.append(f"RAM {data['memory_used_mb'] / 1024:.1f}/{data['memory_total_mb'] / 1024:.1f} GB")
+            if isinstance(data.get("storage_used_gb"), (int, float)) and isinstance(data.get("storage_total_gb"), (int, float)):
+                notes.append(f"Disk {data['storage_used_gb']}/{data['storage_total_gb']} GB")
+            if notes:
+                line(" · ".join(notes), lay.small, t.text3)
         elif kind == "image":
             image = widget_image(data, inner, lay)
             if image is not None:

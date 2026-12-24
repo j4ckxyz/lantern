@@ -189,6 +189,13 @@
   opacity: 0.7;
 }
 
+.widget .w-sys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-variant-numeric: tabular-nums;
+}
+
 .widget .w-art {
   display: block;
   width: 84px;

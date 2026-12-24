@@ -8,7 +8,8 @@ itself. Where the numbers come from is up to the widget:
 * **fetched by the desk**: ``source`` names a public JSON address and which fields to read, and the
   desk polls it itself (no Hermes needed; same guards as link previews: public addresses only,
   small answers, not too often);
-* **computed on the desk**: ``clock`` (any time zone) and ``weather`` (Open-Meteo, no key needed).
+* **computed on the desk**: ``clock`` (any time zone), ``weather`` (Open-Meteo, no key needed) and
+  ``system`` (this machine's CPU, memory and storage).
 
 A widget::
 
@@ -25,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from datetime import datetime
@@ -38,11 +40,12 @@ from .errors import LanternError
 
 log = logging.getLogger("lantern.widgets")
 
-TYPES = ("clock", "weather", "stat", "text", "list", "progress", "image")
+TYPES = ("clock", "weather", "stat", "text", "list", "progress", "image", "system")
 SIZES = ("small", "wide")
 MAX_WIDGETS = 8
 MAX_FETCHED = 6
 MIN_EVERY_S = 300
+SYSTEM_EVERY_S = 10
 SOURCE_BYTES = 256_000
 _ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _PATH = re.compile(r"^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+|\[\d+\])*$")
@@ -127,6 +130,9 @@ def clean_data(kind: str, data: Any) -> Dict[str, Any]:
             out["value"] = _number(data["value"], "data.value", 0, 1)
         if data.get("caption") not in (None, ""):
             out["caption"] = _text(data["caption"], "data.caption", 80)
+    elif kind == "system":
+        if data:
+            raise WidgetError("A system widget is filled in by the desk; leave data out.")
     elif kind == "image":
         cols, rows = data.get("cols"), data.get("rows")
         for name, value in (("cols", cols), ("rows", rows)):
@@ -186,7 +192,7 @@ def clean_widget(raw: Any) -> Dict[str, Any]:
     w["data"] = clean_data(kind, raw.get("data"))
     source = raw.get("source")
     if source is not None:
-        if kind in ("clock", "weather"):
+        if kind in ("clock", "weather", "system"):
             raise WidgetError(f"A {kind} widget gets its own data; leave source out.")
         if not isinstance(source, dict):
             raise WidgetError("source must be an object.")
@@ -250,6 +256,7 @@ class Widgets:
         self.styles: Dict[str, Dict[str, str]] = {}  # the look's colours for widgets, by type or id
         self._task: Optional[asyncio.Task] = None
         self._wake = asyncio.Event()
+        self._cpu_prev: Optional[tuple] = None
 
     # -- what Hermes changes ----------------------------------------------------------------
 
@@ -367,7 +374,9 @@ class Widgets:
         """Fetch what is due (or everything, with ``force``)."""
         now = time.time()
         for w in list(self.items):
-            if w["type"] == "weather":
+            if w["type"] == "system":
+                every = SYSTEM_EVERY_S
+            elif w["type"] == "weather":
                 every = 900
             elif w.get("source"):
                 every = w["source"]["every_s"]
@@ -385,8 +394,41 @@ class Widgets:
                 log.info("widget %s: %s", w["id"], exc)
             self.emit({"type": "widgets", "widgets": self.public()})
 
+    def _system_data(self) -> Dict[str, Any]:
+        """This machine's CPU, memory and storage, read from /proc and statvfs."""
+        data: Dict[str, Any] = {}
+        times = _cpu_times()
+        if times is not None:
+            if self._cpu_prev is not None:
+                total, idle = times
+                p_total, p_idle = self._cpu_prev
+                d_total, d_idle = total - p_total, idle - p_idle
+                cpu = round(100 * (1 - d_idle / d_total)) if d_total > 0 else 0
+            else:
+                try:
+                    cpu = round(min(100, os.getloadavg()[0] / (os.cpu_count() or 1) * 100))
+                except OSError:
+                    cpu = 0
+            self._cpu_prev = times
+            data["cpu"] = max(0, min(100, int(cpu)))
+        memory = _memory()
+        if memory is not None:
+            used_kb, total_kb = memory
+            data["memory"] = round(100 * used_kb / total_kb) if total_kb else 0
+            data["memory_used_mb"] = round(used_kb / 1024)
+            data["memory_total_mb"] = round(total_kb / 1024)
+        disk = _disk(self.home)
+        if disk is not None:
+            used, total = disk
+            data["storage"] = round(100 * used / (total or 1))
+            data["storage_used_gb"] = round(used / 1024 ** 3, 1)
+            data["storage_total_gb"] = round(total / 1024 ** 3, 1)
+        return data
+
     async def _fetch(self, w: Dict[str, Any]) -> Dict[str, Any]:
         loop = asyncio.get_running_loop()
+        if w["type"] == "system":
+            return await loop.run_in_executor(None, self._system_data)
         if w["type"] == "weather":
             url = WEATHER_URL.format(lat=w["latitude"], lon=w["longitude"],
                                      unit="fahrenheit" if w.get("units") == "F" else "celsius")
@@ -412,10 +454,54 @@ class Widgets:
             except Exception:
                 log.exception("refreshing widgets failed")
             self._wake.clear()
+            wait = SYSTEM_EVERY_S if any(w["type"] == "system" for w in self.items) else 60
             try:
-                await asyncio.wait_for(self._wake.wait(), 60)
+                await asyncio.wait_for(self._wake.wait(), wait)
             except asyncio.TimeoutError:
                 pass
+
+
+def _cpu_times() -> Optional[tuple]:
+    """(total, idle) jiffies from /proc/stat, or None where there is no /proc."""
+    try:
+        with open("/proc/stat", encoding="ascii") as f:
+            parts = f.readline().split()
+        if not parts or parts[0] != "cpu":
+            return None
+        nums = [int(x) for x in parts[1:8]]
+        idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+        return sum(nums), idle
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _memory() -> Optional[tuple]:
+    """(used kB, total kB) from /proc/meminfo, or None."""
+    try:
+        info: Dict[str, int] = {}
+        with open("/proc/meminfo", encoding="ascii") as f:
+            for row in f:
+                key, _, rest = row.partition(":")
+                if key in ("MemTotal", "MemAvailable", "MemFree"):
+                    info[key] = int(rest.split()[0])
+        total = info.get("MemTotal")
+        if not total:
+            return None
+        avail = info.get("MemAvailable", info.get("MemFree", 0))
+        return max(0, total - avail), total
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _disk(path: Path) -> Optional[tuple]:
+    """(used bytes, total bytes) of the filesystem holding path, or None."""
+    try:
+        st = os.statvfs(str(path))
+        total = st.f_blocks * st.f_frsize
+        used = (st.f_blocks - st.f_bfree) * st.f_frsize
+        return used, total
+    except OSError:
+        return None
 
 
 def _fetch_json(url: str) -> Any:

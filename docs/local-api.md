@@ -120,7 +120,7 @@ out):
 when it cannot, `error` says what to do, in a sentence.
 
 `widgets` are the lock screen's, set by Hermes through the desk's MCP tools (`src/lantern/widgets.py`
-has the format): `{id, type: clock|weather|stat|text|list|progress|image, title, size: small|wide,
+has the format): `{id, type: clock|weather|stat|text|list|progress|image|system, title, size: small|wide,
 zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?, style?: {accent?,
 background?}}`. `style` is the widget's own colours, already worked out by the service: the look's
 for its type, then for its id, then those Hermes gave it; each checked to read (the background

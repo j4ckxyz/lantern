@@ -151,12 +151,16 @@ def test_fetched_widgets_read_their_own_data(run, short_tmp, desk_ctx):
                 {"id": "btc", "type": "stat", "title": "Bitcoin", "data": {"unit": "GBP"},
                  "source": {"url": "https://api.example.com/btc", "fields": {"value": "price.gbp"}, "every_s": 600}},
                 {"id": "home", "type": "weather", "title": "Home", "latitude": 51.5, "longitude": -0.12},
+                {"id": "pi", "type": "system", "title": "Pi"},
             ]})
             await service.desk.widgets.refresh(force=True)
             widgets = {w["id"]: w for w in service.desk.widgets.public()}
             assert widgets["btc"]["data"] == {"unit": "GBP", "value": 51234.5} and widgets["btc"]["from"] == "api.example.com"
             assert widgets["home"]["data"]["summary"] == "Cloudy" and widgets["home"]["data"]["high"] == 13.0
             assert "source" not in widgets["btc"]  # the address stays on the desk
+            pi = widgets["pi"]["data"]
+            assert "source" not in widgets["pi"] and 0 <= pi["cpu"] <= 100 and 0 < pi["memory"] <= 100
+            assert pi["memory_total_mb"] > 0 and 0 < pi["storage"] <= 100 and pi["storage_total_gb"] > 0
     run(main())
 
 
@@ -177,6 +181,9 @@ def test_fetched_widgets_read_their_own_data(run, short_tmp, desk_ctx):
     ({"id": "a", "type": "image", "data": {"cols": 33, "rows": 33, "colours": ["#ff0000"], "cells": "0" * 1089}},
      "at most 1024"),
     ({"id": "a", "type": "image", "data": {"cols": 1, "rows": 1, "colours": ["red"], "cells": "0"}}, "colours like"),
+    ({"id": "a", "type": "system", "data": {"cpu": 5}}, "leave data out"),
+    ({"id": "a", "type": "system", "source": {"url": "https://x.example/a", "fields": {"value": "a"}, "every_s": 300}},
+     "leave source out"),
 ])
 def test_widgets_that_cannot_be_shown_are_explained(raw, says):
     with pytest.raises(WidgetError, match=says):

@@ -369,6 +369,22 @@ def test_an_image_widget_draws_its_pixels_and_caption():
     assert image is not None and image["scale"] == 3 and image["colours"] == [(255, 0, 0), (0, 255, 0)]
 
 
+def test_a_system_widget_shows_cpu_memory_and_disk():
+    model, now, wall = demo.scene("lock")
+    model.widgets = [{"id": "pi", "type": "system", "title": "Pi", "size": "wide",
+                      "data": {"cpu": 12, "memory": 54, "storage": 41, "memory_used_mb": 1024,
+                               "memory_total_mb": 1946, "storage_used_gb": 12.4, "storage_total_gb": 28.9}}]
+    painter = Painter(320, 240, canvas.RGB565)
+    painter.paint(model, now, wall)
+    assert painter.mode == "rest" and not painter.overflow
+    assert any("CPU 12% · RAM 54% · Disk 41%" in text for text in painter.shown), painter.shown
+    # No data yet: it says what it is doing, and never breaks the card.
+    model.widgets[0]["data"] = {}
+    painter = Painter(320, 240, canvas.RGB565)
+    painter.paint(model, now, wall)
+    assert painter.mode == "rest" and not painter.overflow and "Reading this machine" in painter.shown
+
+
 def test_widgets_that_do_not_fit_take_turns():
     model, now, wall = demo.scene("lock")
     painter = Painter(320, 240, canvas.RGB565, "", "large")
