@@ -184,6 +184,8 @@ pub struct App {
     armed_at: Instant,
     me: std::rc::Weak<RefCell<App>>,
     avatar: Option<Image>,
+    /// The artwork that would not load, so its track shows as words instead.
+    art_failed: Option<String>,
     avatar_for: String,
     lights_key: String,
     keys: Keys,
@@ -337,6 +339,7 @@ impl App {
             armed_at: Instant::now(),
             me: std::rc::Weak::new(),
             avatar: None,
+            art_failed: None,
             avatar_for: String::new(),
             lights_key: String::new(),
             keys: Keys::default(),
@@ -1244,7 +1247,13 @@ impl App {
                     }
                 }
             }
-            Err(e) => link::log::info(&format!("picture {url}: {e}")),
+            Err(e) => {
+                link::log::info(&format!("picture {url}: {e}"));
+                if self.model.music.as_ref().is_some_and(|m| m.art.as_deref() == Some(url.as_str())) {
+                    self.art_failed = Some(url);
+                    self.refresh_widgets();
+                }
+            }
         }
     }
 
@@ -1509,34 +1518,35 @@ impl App {
         let dark = self.dark();
         let widgets: Vec<WidgetData> =
             self.model.widgets.iter().filter_map(|w| widget(w, list_lines)).map(|w| w.coloured(dark)).collect();
-        let music = self.playing(widgets.is_empty());
+        let music = self.playing();
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
         self.ui().set_music(music);
         let rows = arrange(widgets, mini, portrait, d.height, taken);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
     }
 
-    /// The lock screen's card for what is playing on Spotify; bigger with no widgets under it. The
+    /// What is playing on Spotify, for the lock screen: the artwork alone, as large as fits and in
+    /// place of the widgets, or the words in a card when there is none or it would not load. The
     /// artwork is shown whole and unaltered but for its corners, as Spotify asks.
-    fn playing(&mut self, alone: bool) -> MusicData {
-        let Some(track) = self.model.music.clone() else { return MusicData::default() };
+    fn playing(&mut self) -> MusicData {
+        let Some(track) = self.model.music.clone() else {
+            self.art_failed = None;
+            return MusicData::default();
+        };
         let d = self.display;
-        let stacked = d.layout() == "mini" && d.height <= d.width;
-        let art = if stacked && alone { 104.0 } else { 64.0 };
+        let mini = d.layout() == "mini";
         // Words that would run past the card's share of the screen end in "…"; most fit whole.
-        let (title, by) = music_columns(stacked, d.layout() == "mini");
-        let title_lines = if stacked && !alone { 3 } else { 4 };
+        let (title, by) = music_columns(mini);
         let mut out = MusicData {
             shown: true,
-            title: shorten(&track.title, title * title_lines).into(),
+            title: shorten(&track.title, title * 4).into(),
             by: shorten(&track.by, by * 2).into(),
-            stacked,
-            art_size: art,
-            has_art: track.art.is_some(),
             ..Default::default()
         };
-        if let Some(url) = track.art {
-            let side = (art * d.scale) as u32;
+        if let Some(url) = track.art.filter(|u| self.art_failed.as_ref() != Some(u)) {
+            out.has_art = true;
+            out.art_size = cover_side(d.width, d.height, mini);
+            let side = (out.art_size * d.scale) as u32;
             if let Some((image, _, _)) = self.cache.get(&url, side) {
                 out.art = image;
                 out.art_loaded = true;
@@ -3562,11 +3572,22 @@ fn card_height(w: &WidgetData, mini: bool) -> f32 {
 }
 
 /// About how many characters of the Spotify card's title, and of its artist, fit on a line.
-fn music_columns(stacked: bool, mini: bool) -> (usize, usize) {
-    match (stacked, mini) {
-        (true, _) => (15, 18),
-        (false, true) => (11, 13),
-        (false, false) => (24, 30),
+fn music_columns(mini: bool) -> (usize, usize) {
+    if mini {
+        (11, 13)
+    } else {
+        (24, 30)
+    }
+}
+
+/// The artwork's side on the lock screen: what lock.slint's CoverView leaves beside the time, or
+/// under it in portrait.
+fn cover_side(width: f32, height: f32, mini: bool) -> f32 {
+    let (pad, column, header) = if mini { (8.0, 78.0, 64.0) } else { (18.0, 150.0, 100.0) };
+    if width >= height {
+        (height - 2.0 * pad).min(width - 3.0 * pad - column)
+    } else {
+        (width - 2.0 * pad).min(height - 3.0 * pad - header)
     }
 }
 
@@ -3592,15 +3613,10 @@ fn shorten(text: &str, most: usize) -> String {
 
 /// About how tall the Spotify card is, to know how many widgets fit under it.
 fn music_height(m: &MusicData, mini: bool) -> f32 {
-    let (title, by) = music_columns(m.stacked, mini);
+    let (title, by) = music_columns(mini);
     let (tall, small) = if mini { (16.0, 13.5) } else { (19.0, 15.0) };
     let words = columns(&m.title).div_ceil(title) as f32 * tall + columns(&m.by).div_ceil(by) as f32 * small;
-    let art = if m.has_art { m.art_size } else { 21.0 };
-    if m.stacked {
-        22.0 + art + words
-    } else {
-        art.max(words) + if mini { 16.0 } else { 24.0 }
-    }
+    words.max(21.0) + if mini { 16.0 } else { 24.0 }
 }
 
 /// The lock screen's rows, as lock.css lays them out: two widgets a row (a wide one alone), or one
@@ -3867,6 +3883,10 @@ pub fn picture_thread(
 mod tests {
     #[test]
     fn long_titles_are_shortened_and_the_rest_left_alone() {
+        // The artwork fits beside the time, or under it, at each size the screen is drawn at.
+        assert_eq!(super::cover_side(320.0, 240.0, true), 218.0);
+        assert_eq!(super::cover_side(240.0, 320.0, true), 224.0);
+        assert_eq!(super::cover_side(640.0, 360.0, false), 324.0);
         assert_eq!(super::shorten("Clair de lune", 45), "Clair de lune");
         let long = super::shorten("The Rise and Fall of a Very Long Song Title (Remastered 2012)", 45);
         assert!(long.ends_with('…') && super::columns(&long) <= 45, "{long}");
