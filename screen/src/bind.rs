@@ -3726,6 +3726,27 @@ fn widget(w: &Value, list_lines: usize) -> Option<WidgetData> {
             out.big = format!("{}%", (out.progress * 100.0).round()).into();
             out.line = d.get("caption").and_then(Value::as_str).unwrap_or("").into();
         }
+        "system" => {
+            let mut parts: Vec<String> = Vec::new();
+            for (key, label) in [("cpu", "CPU"), ("memory", "RAM"), ("storage", "Disk")] {
+                if let Some(v) = d.get(key).and_then(Value::as_f64) {
+                    parts.push(format!("{label} {}%", v.round() as i64));
+                }
+            }
+            if let (Some(used), Some(total)) = (
+                d.get("memory_used_mb").and_then(Value::as_f64),
+                d.get("memory_total_mb").and_then(Value::as_f64),
+            ) {
+                parts.push(format!("RAM {:.1}/{:.1} GB", used / 1024.0, total / 1024.0));
+            }
+            if let (Some(used), Some(total)) = (
+                d.get("storage_used_gb").and_then(Value::as_f64),
+                d.get("storage_total_gb").and_then(Value::as_f64),
+            ) {
+                parts.push(format!("Disk {used}/{total} GB"));
+            }
+            out.line = if parts.is_empty() { "Reading this machine".into() } else { parts.join(" · ").into() };
+        }
         _ => return None,
     }
     if w.get("error").is_some_and(|e| !e.is_null()) {
@@ -3871,6 +3892,24 @@ mod tests {
         let long = super::shorten("The Rise and Fall of a Very Long Song Title (Remastered 2012)", 45);
         assert!(long.ends_with('…') && super::columns(&long) <= 45, "{long}");
         assert_eq!(super::shorten("月の光月の光", 7), "月の光…");
+    }
+
+    #[test]
+    fn a_system_widget_shows_cpu_memory_and_storage() {
+        let w = serde_json::json!({"id": "pi", "type": "system", "title": "Pi", "size": "wide",
+            "data": {"cpu": 5, "memory": 13, "storage": 3, "memory_used_mb": 238,
+                     "memory_total_mb": 1845, "storage_used_gb": 4.1, "storage_total_gb": 116.8}});
+        let card = super::widget(&w, 3).expect("a system widget is drawn");
+        assert_eq!(card.title.as_str(), "Pi");
+        assert!(card.wide);
+        assert!(card.line.starts_with("CPU 5% · RAM 13% · Disk 3%"), "{}", card.line);
+        assert!(card.line.contains("RAM 0.2/1.8 GB"), "{}", card.line);
+        assert!(card.line.contains("Disk 4.1/116.8 GB"), "{}", card.line);
+        // No data yet: it says what it is doing, and the card still has a height.
+        let blank = serde_json::json!({"type": "system", "title": "Pi", "data": {}});
+        let card = super::widget(&blank, 3).expect("a blank system widget is drawn");
+        assert_eq!(card.line.as_str(), "Reading this machine");
+        assert!(super::card_height(&card, true) > 0.0);
     }
 
     #[test]
