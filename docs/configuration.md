@@ -451,20 +451,21 @@ Voice messages, turned into text through OpenRouter. The key is never here: lant
 | `stt_model` (file only) | an OpenRouter model, such as "openai/whisper-large-v3-turbo" | `"openai/whisper-large-v3-turbo"` | The OpenRouter speech-to-text model |
 | `stt_providers` (file only) | a list of OpenRouter providers, such as ["groq", "deepinfra"], or [] | `["groq", "deepinfra"]` | OpenRouter providers to ask first, in order; then any other |
 | `stt_language` (file only) | a language code such as "en", or "" | `"en"` | The language you speak. Empty: detected, which is a little slower |
-| `wake_word` (file only) | a phrase's model, such as "hey_jarvis", or "" | `""` | Say this to talk, with nothing to press: hey_jarvis, alexa, hey_mycroft, or the name of a model file in /opt/lantern-screen/wake. The microphone stays open, and the phrase is recognised on the desk itself. Read by the native screen only. Empty: off |
+| `wake_word` (file only) | a phrase's model, such as "hey_hermes", or "" | `""` | Say this to talk, with nothing to press: hey_hermes, hey_jarvis, alexa, hey_mycroft, or the name of a model file in /opt/lantern-screen/wake. The microphone stays open, and the phrase is recognised on the desk itself. Read by the native screen only. Empty: off |
 | `wake_sensitivity` (file only) | a number from 0.05 to 0.95 | `0.5` | How readily the wake word is heard. Higher hears it more easily, and mistakes other things for it more often |
 
 #### The wake word
 
-With `wake_word = "hey_jarvis"`, say "Hey Jarvis" and carry on talking, with nothing to press. The
+With `wake_word = "hey_hermes"`, say "Hey Hermes" and carry on talking, with nothing to press. The
 message goes when you stop. It works from the chat, the clock and a dark screen, and opens the
 clock as any key does. It needs the native screen, voice messages set up (`lantern stt-key`) and
-the models, which are not part of Lantern because their licence (CC BY-NC-SA 4.0) is for
-non-commercial use only. Fetch them once, as whoever owns `/opt/lantern-screen`:
+the models. "Hey Hermes" is Lantern's own (`screen/device/wake/`), but the two it builds on and the
+other phrases are not part of Lantern, because their licence (CC BY-NC-SA 4.0) is for
+non-commercial use only. Put them all in place once, as whoever owns `/opt/lantern-screen`:
 
 ```sh
 bash ~/lantern-screen/wake-models.sh
-sudo lantern config set wake_word=hey_jarvis     # wake_word= turns it off again
+sudo lantern config set wake_word=hey_hermes     # wake_word= turns it off again
 ```
 
 What to know before you turn it on:
@@ -475,10 +476,15 @@ What to know before you turn it on:
 - **It does not know whose voice it is.** Anyone in the room, and a television or a call, can ask
   Hermes something and see the answer, which includes whatever Hermes can read, such as email. If
   that matters, turn it off when others are there, and keep Hermes's own permissions small.
-- **It can only send a message.** While a question or an approval waits, the phrase does nothing,
-  so a voice can never allow anything. (A tool Hermes runs without asking still runs.)
+- **It can answer a question, but never an approval.** While Hermes asks something, what you say
+  after the phrase is the answer. An approval still takes a deliberate press on the desk, and the
+  service refuses a voice there. Two things that does not cover: a tool Hermes runs without asking,
+  and a question that is really a permission ("Shall I send it?"), which anyone in the room could
+  answer. So have Hermes ask for approval, not just ask, before anything that matters.
+- **If it was heard but can't be used, the screen says why** (reconnecting, still answering, an
+  approval), and so does the log: `journalctl -u lantern-screen | grep 'wake word'`.
 - It sometimes mishears. Lower `wake_sensitivity` if it wakes by itself, raise it if it misses you.
-- It rests with the screen when `off_during_quiet` keeps that off, and while Hermes is out of reach.
+- It rests with the screen when `off_during_quiet` keeps that off.
 - Only this file turns it on: not Hermes, nor a screen.
 
 ### `[keys]`

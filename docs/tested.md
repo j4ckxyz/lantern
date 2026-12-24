@@ -757,6 +757,17 @@ and how the stylus feels are all untried.
   against the stand-ins, headless at 320x240: it opened the clock, recorded the question and sent it
   when it ended; the phrase alone sent nothing; an approval on screen stayed unanswered; Space still
   recorded; and clearing `wake_word` closed the microphone.
+- **"Hey Hermes" on the device, or with a real voice.** Not run: only computer-made voices have said
+  it. On a development machine (24 December 2026), at the default sensitivity, on 525 clips in
+  voices kept out of its training: heard in 99.2% of the British clips and all the American ones
+  when clear, and in 98.9% and 99.6% with noise and echo added. In 3.2 hours of other computer-made
+  speech it woke 2 times when clear and 7 with noise and echo ("Hey Jarvis": 3 and 5), and to 1 and 4
+  of 63 phrases written to sound like it.
+- **The wake word when Hermes asks, or restarts, on the device.** Not run. On a development machine
+  (24 December 2026), headless and with the stand-ins: a question was answered by voice; an approval
+  was not, stayed open, and the screen said why; a Hermes stopped, replaced by a web server that is
+  not Hermes and then started again was reached within seconds, and the phrase then worked; and
+  three recordings in a row that came to nothing left the phrase working.
 - **Spotify's artwork alone on the lock screen, on the device.** Not run: this layout has not been
   seen on the panel. The one before it has, with a real sign-in and real artwork (24 December 2026,
   as its owner reports). Run on a development machine (24 December 2026) against a stand-in for

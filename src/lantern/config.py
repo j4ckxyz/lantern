@@ -335,8 +335,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "stt_model": ("voice", "The OpenRouter speech-to-text model"),
     "stt_providers": ("voice", "OpenRouter providers to ask first, in order; then any other"),
     "stt_language": ("voice", "The language you speak. Empty: detected, which is a little slower"),
-    "wake_word": ("voice", "Say this to talk, with nothing to press: hey_jarvis, alexa, hey_mycroft, or the name "
-                           "of a model file in /opt/lantern-screen/wake. The microphone stays open, and the "
+    "wake_word": ("voice", "Say this to talk, with nothing to press: hey_hermes, hey_jarvis, alexa, hey_mycroft, "
+                           "or the name of a model file in /opt/lantern-screen/wake. The microphone stays open, and the "
                            "phrase is recognised on the desk itself. Read by the native screen only. Empty: off"),
     "wake_sensitivity": ("voice", "How readily the wake word is heard. Higher hears it more easily, and "
                                   "mistakes other things for it more often"),
@@ -442,7 +442,7 @@ def allowed(key: str) -> str:
         "stt_model": 'an OpenRouter model, such as "openai/whisper-large-v3-turbo"',
         "stt_providers": 'a list of OpenRouter providers, such as ["groq", "deepinfra"], or []',
         "stt_language": 'a language code such as "en", or ""',
-        "wake_word": 'a phrase\'s model, such as "hey_jarvis", or ""',
+        "wake_word": 'a phrase\'s model, such as "hey_hermes", or ""',
         "display_fb": 'a framebuffer\'s driver name or device, or ""',
         "display_rotate": "0, 90, 180 or 270",
         "display_touch": 'a device, a device\'s name, "off", or ""',

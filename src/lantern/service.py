@@ -34,7 +34,7 @@ from .conversation import Conversation
 from .pairing import PORT as PAIR_PORT, Pairing
 from .deskhost import DeskHost
 from .dashboard import SpeechFallback, Hermes
-from .errors import LanternError, NeedsSignIn
+from .errors import LanternError, NeedsSignIn, NotReady
 from .links import Blocked, Fetcher
 from .music import Music
 from .reading import Reading
@@ -103,8 +103,10 @@ class _Client:
 class _Voice:
     """One voice message being recorded or turned into text. The audio stays in memory only."""
 
-    def __init__(self, client: Optional[_Client], interrupt: bool = False):
+    def __init__(self, client: Optional[_Client], interrupt: bool = False, answer: str = "", part: str = ""):
         self.interrupt = interrupt  # it was begun over a reply being read out
+        self.answer = answer  # the question from Hermes it answers, else it is a message
+        self.part = part  # which of that prompt's questions, as one prompt can ask several in turn
         self.id = f"v{uuid.uuid4().hex[:10]}"
         self.client = client
         self.pcm = bytearray()
@@ -116,6 +118,7 @@ class _Voice:
         self.pcm = bytearray()
 
 
+RESTART_S = 600.0  # how long after losing Hermes the desk keeps trying every few seconds
 SETTINGS_POLL_S = 2.0  # how often settings.toml is looked at for changes
 QUIET_CHECK_S = 30.0  # how often the open chat is looked at for a quiet spell (new_chat_after_s)
 AFTER_REPLY_MAX_S = 600.0  # a chat Hermes asked for waits this long at most for its reply to finish
@@ -164,6 +167,8 @@ class Service:
         self.state = SETUP if not self.cfg.get("url") else CONNECTING
         self.error, self.detail = "", ""
         self.retry_at = 0.0
+        self._opened = False  # this connection reached Hermes
+        self._worked = ""  # the address of a Hermes this desk has talked to since it started
         self.conversation = Conversation(self.home, self.broadcast)
         self.conversation.on_writing = self._read_along
         self.fetcher = Fetcher()
@@ -261,6 +266,7 @@ class Service:
 
     async def _connect_forever(self) -> None:
         delay = 1.0
+        lost_at = -1e9  # when a connection that had worked was lost
         while not self._stopping:
             if not self.cfg.get("url") or self.auth is None:
                 await self._set_state(SETUP)
@@ -268,7 +274,6 @@ class Service:
                 continue
             self.hermes = Hermes(self.auth.base, self.auth, self.conversation.on_event, self.conversation.on_request)
             await self._set_state(CONNECTING)
-            started = time.monotonic()
             self._attempt = asyncio.ensure_future(self.hermes.gateway.run(self._on_open))
             try:
                 await self._attempt
@@ -289,19 +294,24 @@ class Service:
                 continue
             except Exception as exc:  # anything at all: say so, wait, try again
                 error, detail = _explain(exc)
+                if isinstance(exc, NotReady) and self._worked == self.auth.base:
+                    error = "Hermes is restarting. Reconnecting."
                 log.info("connection to Hermes ended: %s (%s)", error, detail)
             self.conversation.connection_lost()
             if self._stopping:
                 break
-            if time.monotonic() - started > 60:
-                delay = 1.0  # it had been working; try again quickly
+            if self._opened:
+                self._opened, delay, lost_at = False, 1.0, time.monotonic()  # it had been working
+            # A Hermes that restarts is back within minutes: keep looking every few seconds, then ease off.
+            most = 4.0 if time.monotonic() - lost_at < RESTART_S else 30.0
+            delay = min(delay, most)
             wait = delay + random.uniform(0, delay / 2)
             self.retry_at = time.time() + wait
             await self._set_state(OFFLINE, error=error, detail=detail, retry_in=round(wait))
             if await self._sleep(wait):
                 delay = 1.0
             else:
-                delay = min(delay * 2, 30.0)
+                delay = min(delay * 2, most)
         await self._set_state(OFFLINE)
 
     async def _sleep(self, seconds: Optional[float]) -> bool:
@@ -325,6 +335,7 @@ class Service:
         assert self.hermes is not None
         await self.conversation.start(self.hermes, self.settings)
         self.error = self.detail = ""
+        self._opened, self._worked = True, self.auth.base if self.auth is not None else ""
         self._features = self.features()
         await self._set_state(READY)
         await self.check_quiet()  # a desk that comes back after a quiet spell starts afresh
@@ -1043,7 +1054,7 @@ class Service:
         # A voice message's parts are handled without waiting on anything before they take effect, so
         # they apply in the order they arrived.
         if op == "voice.start":
-            return self._voice_start(client, msg.get("interrupt") is True)
+            return self._voice_start(client, msg.get("interrupt") is True, str(msg.get("answer") or ""))
         if op == "voice.audio":
             self._voice_audio(str(msg.get("id") or ""), msg.get("pcm"))
             return None
@@ -1124,11 +1135,14 @@ class Service:
         return bool(client is not None and client.speaks and self.settings.get("read_aloud")
                     and self.features().get("speech"))
 
-    def _voice_start(self, client: Optional[_Client], interrupt: bool = False) -> Dict[str, Any]:
+    def _voice_start(self, client: Optional[_Client], interrupt: bool = False, answer: str = "") -> Dict[str, Any]:
         self._ready()
         if not config.read_key(self.home):
             raise LanternError(NO_VOICE_KEY)
-        if self.conversation.turn and not interrupt:
+        part = ""
+        if answer:  # its turn waits for this, so it is neither a reason to refuse nor to be stopped
+            part, interrupt = str(self._question(answer).get("_qid") or ""), False
+        elif self.conversation.turn and not interrupt:
             raise LanternError("Hermes is still answering. Wait a moment, or stop it.")
         if interrupt:  # someone talked over the reply: it stops, whether or not it was all written
             self._stop_speaking()
@@ -1138,10 +1152,20 @@ class Service:
             self._voice_cancel(self._voice.id)
         cfg = config.load(self.home)  # `lantern stt-model` may have changed it since the start
         self.stt.model, self.stt.providers, self.stt.language = cfg["stt_model"], cfg["stt_providers"], cfg["stt_language"]
-        voice = self._voice = _Voice(client, interrupt)
+        voice = self._voice = _Voice(client, interrupt, answer, part)
         self.broadcast({"type": "voice", "id": voice.id, "state": "listening"})
         asyncio.ensure_future(self._warm())
         return {"id": voice.id}
+
+    def _question(self, prompt_id: str) -> Dict[str, Any]:
+        """The open question ``prompt_id``, for a voice to answer. Never an approval: anyone in the
+        room can speak, so those take a deliberate press."""
+        prompt = self.conversation.prompt
+        if prompt is None or prompt["id"] != prompt_id:
+            raise LanternError("That question has already been answered.")
+        if prompt["kind"] != "clarify":
+            raise LanternError("A voice can't approve this. Answer it on the desk.")
+        return prompt
 
     async def _stop_turn(self) -> None:
         try:
@@ -1237,7 +1261,15 @@ class Service:
             if voice.cancelled or self._voice is not voice:
                 raise LanternError("Cancelled.")
         try:  # as if typed by the client that recorded it: with the same note, to fit its screen
-            message_id = await self.conversation.send(text, style=self._reply_style(), **self._reply_fit(voice.client))
+            message_id = ""
+            if voice.answer:
+                prompt = self._question(voice.answer)
+                if str(prompt.get("_qid") or "") != voice.part:  # answered by hand meanwhile: not these words' question
+                    raise LanternError("That question has already been answered.")
+                choice, said = spoken_answer(text, prompt)
+                await self.conversation.answer(voice.answer, choice, said)
+            else:
+                message_id = await self.conversation.send(text, style=self._reply_style(), **self._reply_fit(voice.client))
         except LanternError as exc:
             self._voice_fail(voice, str(exc))
         self._voice = None
@@ -1393,6 +1425,25 @@ def _data_url_bytes(data_url: str) -> bytes:
     if not body:
         raise LanternError("Hermes sent no audio.")
     return base64.b64decode(body) if ";base64" in head else body.encode()
+
+
+def spoken_answer(text: str, prompt: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
+    """What was said, as ``(choice, text)`` for ``Conversation.answer``: one of the question's choices
+    when it names exactly one, else the words themselves where the question takes them."""
+    def plain(s: str) -> str:
+        return " ".join(re.findall(r"\w+", s.lower().replace("'", "")))
+
+    said = plain(text)
+    choices = [str(c["id"]) for c in prompt.get("choices") or []]
+    exact = [c for c in choices if plain(c) == said]
+    if len(exact) == 1:
+        return exact[0], None
+    if prompt.get("free_text") or not choices:
+        return None, text  # Hermes makes better sense of "the second one" or "not Tuesday" than this can
+    named = [c for c in choices if plain(c) and f" {plain(c)} " in f" {said} "]
+    if len(named) == 1 and not re.search(r"\b(no|not|dont|isnt|neither)\b", said.replace(plain(named[0]), "")):
+        return named[0], None
+    raise LanternError("That wasn't one of the answers. Say one as it is written.")
 
 
 def _explain(exc: BaseException) -> Tuple[str, str]:

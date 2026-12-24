@@ -124,6 +124,8 @@ struct VoiceUi {
     until: Option<Instant>,
     /// Begun by the wake word: it ends by itself, when the talking stops.
     hands_free: bool,
+    /// When it reached this state, for one that never leaves it.
+    since: Option<Instant>,
 }
 
 /// A touch on the panel, from when it lands until it lifts.
@@ -1696,6 +1698,7 @@ impl App {
             self.voice_ui = VoiceUi::default();
             self.refresh_voice();
         }
+        self.voice_check(now);
         self.wake_tick(now);
         if self.calibration.as_ref().is_some_and(|c| c.since.elapsed() >= CALIBRATE_FOR) {
             self.calibration = None;
@@ -3139,10 +3142,19 @@ impl App {
         voice::find(&self.model.setting_str("mic", ""), &self.asound)
     }
 
+    /// The question from Hermes on screen, which a voice message answers. Never an approval: a
+    /// voice does not say who is speaking, so those take a touch or a key (the service refuses too).
+    fn question(&self) -> Option<String> {
+        self.model.prompt.as_ref().filter(|p| p.kind == "clarify").map(|p| p.id.clone())
+    }
+
     /// Why a hold cannot be a voice message now, or None.
     /// Talking over a reply being read out stops it, so one still being written is no reason.
     fn cannot_talk(&self) -> Option<String> {
-        if !self.model.connected || self.model.state != "ready" {
+        if !self.model.connected || matches!(self.model.state.as_str(), "offline" | "connecting") {
+            return Some("Reconnecting to Hermes. Try again in a moment.".into());
+        }
+        if self.model.state != "ready" {
             return Some("Not connected to Hermes right now.".into());
         }
         if !self.model.voice_available {
@@ -3152,7 +3164,10 @@ impl App {
                 self.model.voice_error.clone()
             });
         }
-        if self.model.turn.is_some() && !self.interrupting {
+        if self.model.prompt.is_some() && self.question().is_none() {
+            return Some("Can't approve by voice. Hold Allow once instead.".into());
+        }
+        if self.model.turn.is_some() && !self.interrupting && self.question().is_none() {
             return Some("Hermes is answering. Wait for it, or stop it first.".into());
         }
         if self.mic().is_none() {
@@ -3162,7 +3177,7 @@ impl App {
     }
 
     fn voice_begin(&mut self) {
-        self.interrupting = self.speaking();
+        self.interrupting = self.talking_over();
         self.hush();
         if self.voice.is_some() || self.cannot_talk().is_some() {
             return;
@@ -3194,12 +3209,18 @@ impl App {
         self.pad_drop(); // the voice message shows where it was
         let Some(r) = &self.voice else { return };
         r.hold();
-        self.voice_ui = VoiceUi { state: "listening".into(), ..Default::default() };
-        self.voice_start = Some(self.op("voice.start", json!({"interrupt": self.interrupting}), Pending::VoiceStart));
+        self.voice_ui = VoiceUi { state: "listening".into(), since: Some(Instant::now()), ..Default::default() };
+        let fields =
+            self.question().map_or_else(|| json!({ "interrupt": self.interrupting }), |id| json!({ "answer": id }));
+        self.voice_start = Some(self.op("voice.start", fields, Pending::VoiceStart));
         self.refresh_voice();
     }
 
     // -- reading replies aloud ----------------------------------------------------------------------
+
+    fn talking_over(&self) -> bool {
+        self.speaking() && self.model.prompt.is_none()
+    }
 
     fn speaking(&self) -> bool {
         self.speech.is_some() || self.clip.is_some()
@@ -3312,6 +3333,24 @@ impl App {
         self.refresh_header();
     }
 
+    /// Once a second: nothing about one voice message may keep the next from starting. A recording
+    /// that has ended is let go (the wake word's end quietly, on the listener's thread), and one
+    /// whose end never came is given up.
+    fn voice_check(&mut self, now: Instant) {
+        self.voice_poll();
+        let after = |s: u64| self.voice_ui.since.is_some_and(|t| now.duration_since(t) > Duration::from_secs(s));
+        if self.voice_ui.state == "listening" && self.voice_ui.hands_free && after(40) {
+            link::log::info("voice: the microphone went quiet part way; opening it again");
+            self.voice_cancel();
+            self.wake = None;
+            self.voice_error("The microphone stopped. Try again.");
+        } else if self.voice_ui.state == "transcribing" && after(60) {
+            link::log::info("voice: no answer about the last message for a minute; given up");
+            self.voice_cancel();
+            self.voice_error("That took too long. Try again.");
+        }
+    }
+
     // -- the wake word ----------------------------------------------------------------------------
 
     /// Once a second: follows `wake_word` in settings.toml (only the file has it, so nothing that
@@ -3343,7 +3382,9 @@ impl App {
         let s = self.sleep_settings();
         let kept_dark = s.off_during_quiet && sleep::in_quiet(s.quiet, self.minute());
         let device = self.mic().filter(|_| {
-            self.model.connected && self.model.state == "ready" && self.model.voice_available && !kept_dark
+            // While Hermes is away too, so that the phrase still gets an answer: why it can't talk.
+            let set_up = matches!(self.model.state.as_str(), "ready" | "offline" | "connecting");
+            self.model.connected && set_up && self.model.voice_available && !kept_dark
         });
         let (Some(settings), Some(device)) = (&self.wake_word, device) else {
             self.wake = None;
@@ -3387,34 +3428,38 @@ impl App {
         }
     }
 
-    /// Someone said the wake word: a voice message, as if a key were held. It opens the clock, as
-    /// any key does, but never touches a question or an approval.
+    /// Someone said the wake word: a voice message, as if a key were held, or the answer to a
+    /// question from Hermes. It opens the clock, as any key does. It never answers an approval,
+    /// and whenever it can't be used the screen says why.
     fn wake_heard(&mut self, recording: Recording) {
-        if self.model.prompt.is_some() || self.voice_busy() {
+        self.voice_poll();
+        if self.voice_busy() {
+            // The screen already shows what it is doing.
+            link::log::info(&format!("wake word: ignored, still {} the last message", self.voice_ui.state));
             recording.cancel();
             return;
         }
-        self.interrupting = self.speaking();
-        if self.interrupting && self.wake_word.as_ref().is_some_and(|w| w.said_in(&self.model.latest_reply())) {
+        if self.speaking() && self.wake_word.as_ref().is_some_and(|w| w.said_in(&self.model.latest_reply())) {
             // The reply itself says the word, so this may be the desk's own voice.
             link::log::info("wake word: ignored, as the reply being read out says it");
             recording.cancel();
             return;
         }
-        if let Some(why) = self.cannot_talk() {
-            recording.cancel();
-            if !self.locked && !self.asleep() {
-                self.voice_error(&why);
-            }
-            return;
-        }
-        self.hush();
         self.input();
         if self.chats.is_some() {
             self.chats_close();
         }
         self.overlays_close();
         self.set_locked(false);
+        self.interrupting = self.talking_over();
+        self.hush();
+        if let Some(why) = self.cannot_talk() {
+            link::log::info(&format!("wake word: not used. {why}"));
+            recording.cancel();
+            self.voice_error(&why);
+            self.kick();
+            return;
+        }
         self.voice = Some(recording);
         self.voice_hold();
         self.voice_ui.hands_free = true;
@@ -3428,6 +3473,7 @@ impl App {
             r.release();
             self.asked = Asked::Sent;
             self.voice_ui.state = "transcribing".into();
+            self.voice_ui.since = Some(Instant::now());
             self.refresh_voice();
         }
     }
@@ -3538,7 +3584,11 @@ impl App {
                     _ => "",
                 },
             ),
-            "error" => (v.error.clone(), ""),
+            // One line each: what is wrong, then what to do.
+            "error" => match v.error.split_once(". ") {
+                Some((what, then)) => (what.to_string(), then),
+                None => (v.error.clone(), ""),
+            },
             _ => (String::new(), ""),
         };
         let level = if v.state == "listening" { self.voice.as_ref().map(|r| r.level()).unwrap_or(0.0) } else { 0.0 };
@@ -3603,7 +3653,7 @@ fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, new: Vec<T>) {
 }
 
 /// The types of widget `widget` draws, for the service to check what Hermes sends against.
-const WIDGET_TYPES: &[&str] = &["clock", "weather", "stat", "text", "list", "progress", "system", "image", "custom"];
+const WIDGET_TYPES: &[&str] = &["clock", "weather", "stat", "text", "list", "progress", "image", "system", "custom"];
 
 /// How wide a widget's card is inside, from lock.slint's margins.
 fn card_space(w: &Value, mini: bool, portrait: bool, width: f32) -> parts::Space {
@@ -3751,7 +3801,18 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, ta
     rows
 }
 
-/// One lock-screen widget, drawn by its type (ui/src/components/Widgets.tsx).
+/// One of the desk's own readings (a `system` widget): "62% of 1.9 GB", or "62%" on a narrow card.
+fn reading(percent: Option<&Value>, total_gb: Option<f64>, narrow: bool) -> Option<String> {
+    let percent = percent?.as_f64()?;
+    Some(match total_gb.filter(|_| !narrow) {
+        Some(gb) if gb >= 10.0 => format!("{percent:.0}% of {gb:.0} GB"),
+        Some(gb) => format!("{percent:.0}% of {gb:.1} GB"),
+        None => format!("{percent:.0}%"),
+    })
+}
+
+/// One lock-screen widget, drawn by its type. A type the service accepts (`TYPES` in
+/// src/lantern/widgets.py) needs a case here, or it is not shown.
 fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetData> {
     let kind = w.get("type").and_then(Value::as_str)?.to_string();
     let d = w.get("data").cloned().unwrap_or(Value::Null);
@@ -3847,23 +3908,20 @@ fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetDat
             out.parts = ModelRc::new(VecModel::from(rows));
         }
         "system" => {
-            let mut parts: Vec<String> = Vec::new();
-            for (key, label) in [("cpu", "CPU"), ("memory", "RAM"), ("storage", "Disk")] {
-                if let Some(v) = d.get(key).and_then(Value::as_f64) {
-                    parts.push(format!("{label} {}%", v.round() as i64));
-                }
+            let narrow = space.mini && space.width < 100.0;
+            let total = |k: &str, per: f64| d.get(k).and_then(Value::as_f64).map(|n| n / per);
+            let lines: Vec<WidgetLine> = [
+                ("CPU", reading(d.get("cpu"), None, narrow)),
+                ("Memory", reading(d.get("memory"), total("memory_total_mb", 1024.0), narrow)),
+                ("Storage", reading(d.get("storage"), total("storage_total_gb", 1.0), narrow)),
+            ]
+            .into_iter()
+            .filter_map(|(text, detail)| Some(WidgetLine { text: text.into(), detail: detail?.into() }))
+            .collect();
+            if lines.is_empty() {
+                out.line = "Reading this machine".into();
             }
-            if let (Some(used), Some(total)) =
-                (d.get("memory_used_mb").and_then(Value::as_f64), d.get("memory_total_mb").and_then(Value::as_f64))
-            {
-                parts.push(format!("RAM {:.1}/{:.1} GB", used / 1024.0, total / 1024.0));
-            }
-            if let (Some(used), Some(total)) =
-                (d.get("storage_used_gb").and_then(Value::as_f64), d.get("storage_total_gb").and_then(Value::as_f64))
-            {
-                parts.push(format!("Disk {used}/{total} GB"));
-            }
-            out.line = if parts.is_empty() { "Reading this machine".into() } else { parts.join(" · ").into() };
+            out.lines = ModelRc::new(VecModel::from(lines));
         }
         _ => return None,
     }
@@ -4004,7 +4062,60 @@ pub fn picture_thread(
 
 #[cfg(test)]
 mod tests {
-    const SPACE: super::parts::Space = super::parts::Space { mini: true, width: 136.0 };
+    use serde_json::json;
+    use slint::Model;
+
+    /// A widget's card on the small panel.
+    fn space(w: &serde_json::Value, portrait: bool) -> crate::parts::Space {
+        super::card_space(w, true, portrait, if portrait { 240.0 } else { 320.0 })
+    }
+
+    /// Hermes cannot see the lock screen, so what does not fit at 320x240 has to be said.
+    #[test]
+    fn what_does_not_fit_the_small_panel_is_known() {
+        let stat = |id: &str| json!({"id": id, "type": "stat", "title": id, "data": {"value": 4, "caption": "x"}});
+        let items: Vec<_> = (0..6).map(|i| json!({"text": format!("{i}")})).collect();
+        let list = json!({"type": "list", "items": items});
+        let tall = json!({"id": "tall", "type": "custom", "title": "T", "parts": [list.clone(), list]});
+        let shown = |widgets: &[serde_json::Value]| -> Vec<(String, bool)> {
+            let cards = widgets.iter().filter_map(|w| super::widget(w, 2, space(w, false))).collect();
+            super::arrange(cards, true, false, 240.0, 0.0).iter().map(|r| (r.a.id.to_string(), r.a.cut)).collect()
+        };
+        let four = shown(&[stat("a"), stat("b"), stat("c"), stat("d")]);
+        assert!(four.len() < 4 && four.iter().all(|(_, cut)| !cut), "{four:?}");
+        assert_eq!(shown(&[tall, stat("a")]), [("tall".to_string(), true)]);
+    }
+
+    /// Each line of a widget, as "text detail".
+    fn lines(w: &super::WidgetData) -> Vec<String> {
+        w.lines.iter().map(|l| format!("{} {}", l.text, l.detail)).collect()
+    }
+
+    #[test]
+    fn every_widget_type_the_service_takes_is_drawn() {
+        let source = include_str!("../../src/lantern/widgets.py");
+        let types = source.lines().find(|l| l.starts_with("TYPES = (")).expect("TYPES in widgets.py");
+        let names: Vec<&str> = types.split('"').skip(1).step_by(2).collect();
+        assert!(names.contains(&"system"), "{names:?}");
+        assert_eq!(names, super::WIDGET_TYPES); // what the service is told, for Hermes
+        for name in names {
+            let w = json!({"id": "a", "type": name, "title": "A", "zone": "UTC", "data": {}});
+            assert!(super::widget(&w, 2, space(&w, false)).is_some(), "no drawing for a {name} widget");
+        }
+    }
+
+    #[test]
+    fn the_desks_own_readings_are_three_lines() {
+        let data = json!({"cpu": 7, "memory": 62, "memory_used_mb": 1180, "memory_total_mb": 1896,
+                          "storage": 23, "storage_used_gb": 6.6, "storage_total_gb": 28.9});
+        let w = json!({"id": "pi", "type": "system", "title": "Lantern", "size": "small", "data": data});
+        let shown = super::widget(&w, 2, space(&w, false)).unwrap();
+        assert_eq!(lines(&shown), ["CPU 7%", "Memory 62% of 1.9 GB", "Storage 23% of 29 GB"]);
+        let narrow = super::widget(&w, 2, space(&w, true)).unwrap();
+        assert_eq!(lines(&narrow), ["CPU 7%", "Memory 62%", "Storage 23%"]);
+        let waiting = super::widget(&json!({"type": "system", "data": {}}), 2, space(&w, false)).unwrap();
+        assert_eq!(waiting.line, "Reading this machine");
+    }
 
     #[test]
     fn long_titles_are_shortened_and_the_rest_left_alone() {
@@ -4016,24 +4127,6 @@ mod tests {
         let long = super::shorten("The Rise and Fall of a Very Long Song Title (Remastered 2012)", 45);
         assert!(long.ends_with('…') && super::columns(&long) <= 45, "{long}");
         assert_eq!(super::shorten("月の光月の光", 7), "月の光…");
-    }
-
-    #[test]
-    fn a_system_widget_shows_cpu_memory_and_storage() {
-        let w = serde_json::json!({"id": "pi", "type": "system", "title": "Pi", "size": "wide",
-            "data": {"cpu": 5, "memory": 13, "storage": 3, "memory_used_mb": 238,
-                     "memory_total_mb": 1845, "storage_used_gb": 4.1, "storage_total_gb": 116.8}});
-        let card = super::widget(&w, 3, SPACE).expect("a system widget is drawn");
-        assert_eq!(card.title.as_str(), "Pi");
-        assert!(card.wide);
-        assert!(card.line.starts_with("CPU 5% · RAM 13% · Disk 3%"), "{}", card.line);
-        assert!(card.line.contains("RAM 0.2/1.8 GB"), "{}", card.line);
-        assert!(card.line.contains("Disk 4.1/116.8 GB"), "{}", card.line);
-        // No data yet: it says what it is doing, and the card still has a height.
-        let blank = serde_json::json!({"type": "system", "title": "Pi", "data": {}});
-        let card = super::widget(&blank, 3, SPACE).expect("a blank system widget is drawn");
-        assert_eq!(card.line.as_str(), "Reading this machine");
-        assert!(super::card_height(&card, true) > 0.0);
     }
 
     #[test]

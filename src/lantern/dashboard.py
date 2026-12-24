@@ -35,7 +35,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 from urllib.parse import quote, urlencode
 
 from .auth import Auth, Http, split_url
-from .errors import LanternError, NeedsSignIn
+from .errors import LanternError, NeedsSignIn, NotReady
 
 log = logging.getLogger("lantern.dashboard")
 
@@ -175,7 +175,7 @@ class Gateway:
         status = await self.http.raw("GET", "/api/status", timeout=15, signed=False)
         info = status.json()
         if status.status != 200 or not isinstance(info, dict) or "version" not in info:
-            raise LanternError(f"{self.http.base} does not look like a Hermes dashboard.")
+            raise NotReady(f"{self.http.base} does not look like a Hermes dashboard.")
         self.status = info
         version = parse_version(str(info.get("version") or ""))
         if version and version < OLDEST_HERMES:
@@ -190,7 +190,7 @@ class Gateway:
             return urlencode({"ticket": ticket["ticket"]})
         self.auth.open_dashboard = True
         if not await self.auth.read_page_token():
-            raise LanternError("This Hermes dashboard did not offer a way to connect.")
+            raise NotReady("This Hermes dashboard did not offer a way to connect.")
         return urlencode({"token": self.auth.page_token})
 
     async def _heartbeat(self, ws) -> None:
