@@ -15,28 +15,8 @@ Where ideas came from
   the optional platform plugin of earlier versions. That plugin has been
   removed from this version; it remains in the project's history.
 
-Bundled into the screen's UI when it is built, each under its own licence
--------------------------------------------------------------------------
-
-* Preact (https://preactjs.com), MIT.
-* markdown-it (https://github.com/markdown-it/markdown-it), MIT.
-* DOMPurify (https://github.com/cure53/DOMPurify), Apache 2.0 or MPL 2.0.
-* highlight.js (https://highlightjs.org), BSD 3-Clause.
-* qrcode-generator (https://github.com/kazuhikoarase/qrcode-generator), MIT.
-* Inter (https://rsms.me/inter/) and JetBrains Mono
-  (https://www.jetbrains.com/lp/mono/) fonts, SIL Open Font License 1.1, via
-  Fontsource.
-
-Bundled with the service, under its own licence
------------------------------------------------
-
-* Terminus Font (https://terminus-font.sourceforge.net) by Dimitar Toshkov
-  Zhekov, SIL Open Font License 1.1: the console's PSF files from Debian's
-  console-setup, unchanged, used by the small display. The licence is in
-  src/lantern/fonts/LICENSE.txt.
-
-The native screen (screen/), a separate program under its own licence
----------------------------------------------------------------------
+The screen (screen/), a separate program under its own licence
+--------------------------------------------------------------
 
 * screen/ is GPL-3.0-only (screen/LICENSE), not MIT like the rest of this
   repository, because it is built with Slint (https://slint.dev), which it
@@ -54,6 +34,6 @@ The native screen (screen/), a separate program under its own licence
 Installed on the device from Raspberry Pi OS, each under its own licence
 ------------------------------------------------------------------------
 
-* cage, Chromium, Plymouth, PipeWire and Noto Color Emoji.
+* ALSA's tools (alsa-utils).
 * websockets (https://github.com/python-websockets/websockets), BSD 3-Clause,
   the service's only Python dependency.

@@ -861,7 +861,7 @@ impl App {
         m.set_layout(layout.into());
         let size = self.model.setting_str("text_size", "comfortable");
         let mini = layout == "mini";
-        // ui/src/styles/mini.css and tokens.css: body, line, code, meta, small, name
+        // Sizes: body, line, code, meta, small, name
         let t: [f32; 6] = match (mini, size.as_str()) {
             (true, "compact") => [14.0, 20.0, 11.0, 11.0, 12.0, 13.0],
             (true, "large") => [18.0, 25.0, 13.0, 13.0, 14.0, 15.0],
@@ -960,7 +960,7 @@ impl App {
             p.set_accent_fill(accent);
             p.set_accent_soft(accent.with_alpha(0.16));
         } else if let Some((accent, fill)) = accent_setting(&self.model.setting_str("accent", ""), dark) {
-            // A look with no accent: the accent setting, as the small display had it.
+            // A look with no accent: the accent setting.
             p.set_accent(accent);
             p.set_accent_fill(fill);
             p.set_accent_soft(accent.with_alpha(0.16));
@@ -3975,7 +3975,7 @@ fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetDat
 }
 
 impl WidgetData {
-    /// A widget's own colours for the theme, as the web screen has them (ui/src/styles/lock.css):
+    /// A widget's own colours for the theme:
     /// its background on the card in the dark theme and a hint of it in the light one; its accent
     /// on the title, the big number and the bar, deepened in the light theme so it still reads.
     fn coloured(mut self, dark: bool) -> Self {
@@ -4010,7 +4010,7 @@ fn luminance(c: Color) -> f32 {
 }
 
 /// The `accent` setting (amber, green, blue, white or #rrggbb) as the accent and its fill, for a
-/// look that has none: the small display's colours, brighter on the dark theme.
+/// look that has none, brighter on the dark theme.
 fn accent_setting(name: &str, dark: bool) -> Option<(Color, Color)> {
     let rgb = |r, g, b| Color::from_rgb_u8(r, g, b);
     let (bright, deep) = match name {

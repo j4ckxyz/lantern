@@ -20,6 +20,9 @@ from .client import connect
 from .errors import LanternError
 
 
+SCREEN = Path("/opt/lantern-screen/lantern-screen")  # where the installer puts the desk's screen
+
+
 def say(text: str = "") -> None:
     print(text, flush=True)
 
@@ -46,7 +49,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     url_file = os.environ.get("LANTERN_URL_FILE")
     token = ""
-    if url_file and Path(url_file).is_file():  # restarted this boot: keep the token the open page has
+    if url_file and Path(url_file).is_file():  # restarted this boot: keep the token the screen has
         token = Path(url_file).read_text().strip().partition("?t=")[2]
 
     async def main() -> None:
@@ -56,10 +59,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             await asyncio.sleep(0.05)
         if service.bridge._server:
             say(f"screen: {service.bridge.start_url}")
-            if url_file:  # the kiosk reads the start URL (with this boot's token) from here
+            if url_file:  # the screen reads the start URL (with this boot's token) from here
                 path = Path(url_file)
                 config.write_private(path, service.bridge.start_url + "\n")
-                os.chmod(path, 0o640)  # readable by the kiosk account (group lantern), nobody else
+                os.chmod(path, 0o640)  # readable by the screen's account (group lantern), nobody else
         await task
 
     try:
@@ -235,9 +238,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     check(sys.version_info >= (3, 11), f"Python {sys.version.split()[0]}", "Python 3.11 or later is needed.")
     check(bool(cfg.get("url")), f"Hermes address: {cfg.get('url') or '(not set)'}", "Run: lantern setup <address>")
     check(shutil.which("tailscale") is not None, "Tailscale installed", "Install it from tailscale.com/download/linux")
-    from .bridge import ui_dir
-
-    check(ui_dir() is not None, f"screen UI built: {ui_dir() or '(missing)'}", "Build it: cd ui && npm install && npm run build")
+    check(SCREEN.is_file(), f"the desk's screen installed: {SCREEN}" if SCREEN.is_file() else "the desk's screen (lantern-screen)",
+          "The installer puts it there (device/install.sh). On another computer: make screen")
     path, _, problems, _ = _settings_now()
     check(not problems, f"settings: {path}", "lantern config check says what to fix")
     voice_key = bool(config.read_key())
@@ -286,7 +288,7 @@ def _save_key(key: str) -> int:
 
 
 def _voice_check() -> None:
-    """Tell the service the key changed, so the screens show "Hold to talk" (or stop) now."""
+    """Tell the service the key changed, so the screen shows "Hold to talk" (or stop) now."""
     if _service_running():
         with contextlib.suppress(LanternError), connect() as h:
             h.request("voice.check")
@@ -402,6 +404,7 @@ def _looks(chosen: str, name: str, show: bool, as_json: bool) -> int:
 _PACK_MAX_FILE = 8 * 1024 * 1024
 _PACK_MAX_TOTAL = 32 * 1024 * 1024
 _PACK_MAX_FILES = 200
+# (.psf: bitmap fonts in a pack from an earlier version, kept though no screen draws with them now.)
 _FONT_SUFFIXES = (".ttf", ".otf", ".ttc", ".psf", ".psf.gz")
 
 
@@ -510,26 +513,17 @@ def _import(source: str) -> int:
 
 
 def _beside_problems(values: Dict[str, Any]) -> List[str]:
-    """What is wrong with the files settings.toml names: the look in themes/, the small display's
-    font folder in fonts/."""
+    """What is wrong with the file settings.toml names: the look in themes/."""
     from . import theme
 
-    out = []
     _, problem = theme.load_look(str(values.get("colours") or "lantern"))
-    if problem:
-        out.append(problem)
-    folder = values.get("display_font")
-    if folder and not (config.fonts_dir() / str(folder)).is_dir():
-        out.append(f"display_font: there is no folder {config.fonts_dir() / str(folder)}.")
-    return out
+    return [problem] if problem else []
 
 
 def _after_change(keys: List[str]) -> None:
     say("The desk picks this up within a few seconds.")
-    if any(k in config.DISPLAY_ENV for k in keys):
-        say("The small display reads display_* as it starts: sudo systemctl restart lantern-display")
-    if "display_backlight" in keys:
-        say("The native screen reads display_backlight as it starts: sudo systemctl restart lantern-screen")
+    if any(k.startswith("display_") for k in keys):
+        say("The screen reads display_* as it starts: sudo systemctl restart lantern-screen")
 
 
 def cmd_config(args: argparse.Namespace) -> int:
@@ -612,7 +606,7 @@ def cmd_config(args: argparse.Namespace) -> int:
         problem = _unknown_bot(str(changes["default_profile"]))
         if problem:
             return fail(problem)
-    for problem in _beside_problems({k: v for k, v in changes.items() if k in ("colours", "display_font") and v}):
+    for problem in _beside_problems({k: v for k, v in changes.items() if k == "colours" and v}):
         return fail(problem)
     try:
         config.write_settings(changes)
@@ -777,20 +771,11 @@ def cmd_bot(args: argparse.Namespace) -> int:
 
 
 def cmd_talk(args: argparse.Namespace) -> int:
-    from .display.talk import main as talk_main
+    from .talk import main as talk_main
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     return talk_main(args)
-
-
-def cmd_display(args: argparse.Namespace) -> int:
-    from .display.app import main as display_main
-
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    logging.getLogger("websockets").setLevel(logging.WARNING)
-    return display_main(args)
 
 
 def cmd_fakehermes(args: argparse.Namespace) -> int:
@@ -810,7 +795,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("run", help="run the service the desk's screen talks to")
     p.add_argument("--port", type=int, default=8765, help="port on 127.0.0.1 for the screen (default 8765)")
-    p.add_argument("--dev", action="store_true", help="development: fixed token 'dev', for a Vite dev server")
+    p.add_argument("--dev", action="store_true", help="development: fixed token 'dev', for a screen on this computer")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=cmd_run)
 
@@ -846,33 +831,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p = sub.add_parser("doctor", help="check what the desk needs")
     p.set_defaults(fn=cmd_doctor)
-
-    from .display.demo import NAMES as SCENES
-
-    p = sub.add_parser("display", help="show the conversation on a small screen (a framebuffer), or in a picture",
-                       description="Draw the open chat on a small panel such as a 2.8 inch SPI TFT. Settings also "
-                                   "come from LANTERN_DISPLAY_FB, _ROTATE, _THEME and _TEXT_SIZE.")
-    p.add_argument("--fb", metavar="DEVICE", help="the framebuffer to draw on (default: the panel's own, found by itself)")
-    p.add_argument("--png", metavar="FILE", help="draw into a PNG instead, kept up to date")
-    p.add_argument("--size", metavar="WxH", help="the picture's size with --png (default 320x240)")
-    p.add_argument("--rotate", type=int, choices=(0, 90, 180, 270), help="turn the picture clockwise, if the "
-                   "panel's driver cannot")
-    p.add_argument("--theme", choices=("dark", "light", "mono"), help="default: the desk's theme setting; "
-                   "mono for a one-colour OLED")
-    p.add_argument("--text-size", choices=("compact", "comfortable", "large"), help="default: the desk's setting")
-    p.add_argument("--accent", metavar="COLOUR", help="the highlight colour, such as amber or #3fb6ff, to see a look "
-                   "(default: the desk's look, then its accent setting)")
-    p.add_argument("--font", metavar="FOLDER", help="draw with the PSF fonts in this folder (default: display_font)")
-    p.add_argument("--socket", metavar="PATH", help="use the service's Unix socket (default: its WebSocket, "
-                   "with this boot's token, as the touch screen does)")
-    p.add_argument("--demo", choices=SCENES, help="draw a sample screen without the service, then stop")
-    p.add_argument("--once", action="store_true", help="draw what the service shows now, print it, then stop")
-    p.add_argument("--calibrate", action="store_true", help="press three targets to line the touch panel up "
-                   "with the picture, and save it (stop lantern-display first; lantern-admin does)")
-    p.add_argument("--list", action="store_true", help="list this machine's framebuffers, touch panel, keys and microphone")
-    p.add_argument("--which", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument("-v", "--verbose", action="store_true")
-    p.set_defaults(fn=cmd_display)
 
     p = sub.add_parser("stt-key", help="save the OpenRouter key for voice messages (read from the terminal "
                        "or standard input, never the command line)")
@@ -943,8 +901,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 130
     except BrokenPipeError:
         # `lantern status | head`: the reader went away, so end quietly, as other commands do.
-        # (Not by resetting SIGPIPE: that would also let a closed socket kill `lantern run`,
-        # `lantern display` or `lantern talk`.)
+        # (Not by resetting SIGPIPE: that would also let a closed socket kill `lantern run`
+        # or `lantern talk`.)
         with contextlib.suppress(OSError):
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 141

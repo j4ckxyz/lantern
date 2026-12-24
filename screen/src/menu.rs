@@ -395,8 +395,8 @@ fn text(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-/// A section's heading: the first part of what it is for ("The small display's panel. Read as
-/// it starts…" is "The small display's panel").
+/// A section's heading: the first part of what it is for ("The panel. Read as it starts…"
+/// is "The panel").
 fn heading(about: &str) -> String {
     let cut = [". ", ": "].iter().filter_map(|p| about.find(p)).min().unwrap_or(about.len());
     about[..cut].trim_end_matches('.').to_string()

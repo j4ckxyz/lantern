@@ -204,8 +204,8 @@ extern "C" fn on_usr1(_: libc::c_int) {
     SNAPSHOT.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Stopped (by systemd, or Ctrl+C): the backlight back on before going, so the next screen (the
-/// text display, say) is not left dark. Only async-signal-safe calls in here.
+/// Stopped (by systemd, or Ctrl+C): the backlight back on before going, so the panel
+/// is not left dark. Only async-signal-safe calls in here.
 extern "C" fn on_signal(_: libc::c_int) {
     if let Some(path) = BACKLIGHT_POWER.get() {
         // SAFETY: open, write, close and _exit are async-signal-safe; path is a valid C string.

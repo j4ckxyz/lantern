@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Turn a fresh Raspberry Pi OS Lite (64-bit, Trixie) into the Lantern desk.
 #
-#   sudo bash install.sh --latest [--rotate 90] [--no-tailscale] [--lock-ssh] [--yes]
-#   sudo bash install.sh --latest --small-display [--overlay LINE]... [--yes]
+#   sudo bash install.sh --latest [--overlay LINE]... [--no-tailscale] [--lock-ssh] [--yes]
 #   sudo bash install.sh --update [--release TAG] [--check]      (what `sudo lantern update` runs)
 #
 # --latest downloads the newest release from GitHub and checks it against its published checksum
@@ -11,13 +10,8 @@
 # running one, keeps every setting (/etc/lantern and /var/lib/lantern are never touched), and goes
 # back to the old version by itself if the new one does not start. --check only says what is newer.
 #
-# --rotate turns the screen: 90 or 270 is landscape, one for each way up (the default is 90);
-# 0 keeps the panel's native portrait. Run again with the other value if the picture is upside down.
-#
-# --small-display is for a small panel instead of the Touch Display 2, such as a 2.8-inch ILI9341
-# on the SPI pins: no browser, just the conversation as text (lantern-display.service). Give the
-# panel's driver with --overlay, one config.txt line each time. For the 2.8-inch ILI9341 module
-# wired as in docs/small-display.md:
+# Give the panel's driver with --overlay, one config.txt line each time. For the 2.8-inch ILI9341
+# module wired as in docs/small-display.md:
 #   --overlay dtparam=spi=on
 #   --overlay dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=24,dc_pin=25,led_pin=18,rotate=270
 #   --overlay dtoverlay=ads7846,cs=1,penirq=17,penirq_pull=2,xohms=80,pmax=255
@@ -27,22 +21,19 @@
 # ground (pins 37 and 39) then does what touch would, with this line:
 #   --overlay dtoverlay=gpio-key,gpio=26,keycode=582,label=lantern
 # (582 is a key nothing else uses; without keycode= the button would be the power key.)
-# Here --rotate turns the picture in software (default 0); the driver's own rotate= is better
-# where it has one. Settings: /etc/default/lantern-display.
-# Run again, the installer keeps the small display and its --overlay lines unless given new ones;
-# --touch-display goes back to the Touch Display 2.
+# The driver's own rotate= turns the picture: use the other landscape or portrait value if it is
+# upside down. Run again, the installer keeps its --overlay lines unless given new ones.
 #
 # --no-tailscale leaves Tailscale out, for a Hermes on your home network or behind your own https
 # address. Tailscale is still the easy and safe way, so it is installed unless you say otherwise.
 #
 # What it does, in order (each step is safe to run again):
-#   1. installs cage, Chromium, Plymouth, PipeWire, emoji fonts, zram and (unless told not to) Tailscale
-#      (with --small-display: no browser, splash or PipeWire, but ALSA's tools for a USB microphone)
+#   1. installs ALSA's tools (for a USB microphone), zram and (unless told not to) Tailscale
 #   2. makes two accounts: `lantern` (the service, holds the sign-in) and `kiosk` (the screen)
-#   3. installs the release from the bundle into /opt/lantern/releases/<version>
-#   4. sets the boot up for the Touch Display 2 (or the --overlay lines) and a quiet start
-#      (config.txt and cmdline.txt are backed up first; changes sit in a marked block),
-#      and turns the screen and its touch to the chosen way round
+#   3. installs the release from the bundle into /opt/lantern/releases/<version>, and its screen
+#      into /opt/lantern-screen
+#   4. sets the boot up for the panel (the --overlay lines) and a quiet start (config.txt and
+#      cmdline.txt are backed up first; changes sit in a marked block)
 #   5. keeps logs and swap in RAM so the SD card is written as little as possible
 #   6. starts the service and the screen at boot
 #   7. with --lock-ssh, and only once Tailscale SSH works: turns OpenSSH off
@@ -62,10 +53,8 @@ DOWNLOADS="${LANTERN_DOWNLOADS:-https://github.com}"
 LOCK_SSH=0
 ASSUME_YES=0
 BOOT_CONFIG=1
-ROTATE=""
 TAILSCALE=1
-SMALL=0
-SCREEN_GIVEN=0
+SMALL_GIVEN=0
 OVERLAYS=()
 PREFIX=/opt/lantern
 BOOT=/boot/firmware
@@ -85,9 +74,9 @@ while [ $# -gt 0 ]; do
         --release) RELEASE="${2:-}"; shift ;;
         --update) UPDATE=1 ;;
         --check) CHECK=1 ;;
-        --rotate) ROTATE="${2:-}"; shift ;;
-        --small-display) SMALL=1; SCREEN_GIVEN=1 ;;
-        --touch-display) SMALL=0; SCREEN_GIVEN=1 ;;
+        --small-display) SMALL_GIVEN=1 ;;  # from when there were two kinds of screen: this is now the only one
+        --rotate|--touch-display)
+            die "$1 was for the browser screen, which Lantern no longer has. To turn a panel's picture, use its driver's own rotate= with --overlay." ;;
         --overlay) OVERLAYS+=("${2:-}"); shift ;;
         --no-tailscale) TAILSCALE=0 ;;
         --lock-ssh) LOCK_SSH=1 ;;
@@ -98,25 +87,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-# Installed before with the small display: keep it, unless told which screen this time.
-if [ "$SCREEN_GIVEN" = 0 ] && systemctl is-enabled --quiet lantern-display.service 2>/dev/null; then
-    SMALL=1
-fi
-ROTATE_GIVEN=0
-if [ -n "$ROTATE" ]; then
-    ROTATE_GIVEN=1
-elif [ "$SMALL" = 1 ]; then
-    ROTATE=0
-else
-    # The touch screen's way round, as it was set last time; else landscape.
-    if [ -r /etc/lantern/display ]; then
-        ROTATE="$(sed -n 's/^ROTATE=\([0-9]*\)$/\1/p' /etc/lantern/display | head -n1)"
-    fi
-    ROTATE="${ROTATE:-90}"
-fi
-case "$ROTATE" in 0|90|180|270) ;; *) die "--rotate takes 0, 90, 180 or 270" ;; esac
 if [ "${#OVERLAYS[@]}" -gt 0 ]; then
-    [ "$SMALL" = 1 ] || die "--overlay goes with --small-display"
     for line in "${OVERLAYS[@]}"; do
         # One config.txt line each: an overlay or a parameter, nothing that could break the boot file.
         [[ "$line" =~ ^(dtoverlay|dtparam)=[A-Za-z0-9_.,=:-]+$ ]] ||
@@ -193,6 +164,12 @@ preflight() {
     . /etc/os-release
     [ "${VERSION_CODENAME:-}" = trixie ] || warn "This is ${PRETTY_NAME:-an unknown system}; the desk is tested on Raspberry Pi OS Trixie."
     [ -d "$BOOT" ] || BOOT=/boot
+    # A desk that boots into the browser screen has a Touch Display 2, which this version does not
+    # set up: say so before changing anything, rather than leave it with a dark screen.
+    if [ "$SMALL_GIVEN" = 0 ] && [ "${#OVERLAYS[@]}" -eq 0 ] &&
+       systemctl is-enabled --quiet lantern-kiosk.service 2>/dev/null; then
+        die "This desk uses the browser screen, which this version no longer has. Nothing was changed. To move it to a small panel, give the panel's --overlay lines (docs/small-display.md)."
+    fi
     say "Installing the Lantern desk on $(tr -d '\0' </proc/device-tree/model 2>/dev/null || echo 'this machine')"
 }
 
@@ -200,15 +177,8 @@ install_packages() {
     say "Installing system packages"
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    if [ "$SMALL" = 1 ]; then
-        # No browser: the small display is a Python process drawing on the framebuffer.
-        apt-get install -y --no-install-recommends \
-            alsa-utils zram-tools python3-venv python3-pip zstd curl ca-certificates
-    else
-        apt-get install -y --no-install-recommends \
-            cage wlr-randr chromium plymouth pipewire pipewire-pulse wireplumber fonts-noto-color-emoji \
-            zram-tools python3-venv python3-pip zstd curl ca-certificates
-    fi
+    apt-get install -y --no-install-recommends \
+        alsa-utils zram-tools python3-venv python3-pip zstd curl ca-certificates
     if [ "$TAILSCALE" = 1 ] && ! command -v tailscale >/dev/null 2>&1; then
         say "Installing Tailscale (from tailscale.com)"
         curl -fsSL https://tailscale.com/install.sh | sh
@@ -226,10 +196,9 @@ make_accounts() {
     usermod -a -G video,render,input,audio,lantern kiosk
     install -d -m 0700 -o lantern -g lantern /var/lib/lantern
     # settings.toml lives here, for people and agents to edit (docs/configuration.md). The service
-    # writes the screens' changes back into it, so the folder is its own. No secret is ever here.
+    # writes the screen's changes back into it, so the folder is its own. No secret is ever here.
     install -d -m 0755 -o lantern -g lantern /etc/lantern
-    # Looks (themes/NAME.toml, named by the colours setting) and typefaces to drop in: fonts/ for
-    # the touch screen (fontconfig reads it, below) and fonts/NAME/ for the small display's PSF fonts.
+    # Looks (themes/NAME.toml, named by the colours setting) and typefaces to drop in (fonts/).
     install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts
     install -d -m 0755 /etc/fonts/conf.d
     cat >/etc/fonts/conf.d/60-lantern.conf <<'EOF'
@@ -253,21 +222,29 @@ install_release() {
     (cd "$root" && sha256sum --quiet -c SHA256SUMS) || die "The bundle's checksums do not match; it may be damaged."
     check_signature "$root"
     version="$(cat "$root/VERSION")"
-    local target="$PREFIX/releases/$version"
+    local target="$PREFIX/releases/$version" before
+    before="$(readlink -f "$PREFIX/current" 2>/dev/null || true)"
     say "Installing release $version into $target"
     rm -rf "$target"
     install -d "$PREFIX/releases"
     cp -a "$root" "$target"
     python3 -m venv "$target/venv"
     "$target/venv/bin/pip" install --quiet --no-index --find-links "$target/wheels" lantern
-    chmod 0755 "$target/device/kiosk.sh" "$target/device/console.sh"
+    chmod 0755 "$target/device/console.sh"
     ln -sfn "$target" "$PREFIX/current.new"
     mv -T "$PREFIX/current.new" "$PREFIX/current"
     install -m 0755 "$target/device/system/lantern-admin" /usr/local/bin/lantern
     rm -rf "$work"
-    # Keep the two newest releases for rollback.
-    find "$PREFIX/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn |
-        tail -n +3 | cut -d' ' -f2- | xargs -r -d '\n' rm -rf
+    prune_releases "$target" "$before"
+}
+
+# Keep two releases: the new one ($1) and the one it replaces ($2), which a failed update goes back
+# to. When it replaces itself or nothing, the newest of the others stays instead.
+prune_releases() {
+    local spare=1
+    if [ -z "$2" ] || [ "$1" = "$2" ]; then spare=2; fi
+    find "$PREFIX/releases" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2- |
+        { grep -vxF -e "$1" -e "${2:-$1}" || true; } | tail -n +"$spare" | xargs -r -d '\n' rm -rf
 }
 
 # With a release key on the desk ($PREFIX/minisign.pub), a bundle must be signed by it. The first
@@ -294,24 +271,20 @@ configure_boot() {
     [ "$BOOT_CONFIG" = 1 ] || { warn "Leaving config.txt and cmdline.txt alone (--no-boot-config)."; return; }
     local config="$BOOT/config.txt" cmdline="$BOOT/cmdline.txt" stamp
     stamp="$(date +%Y%m%d-%H%M%S)"
-    local screen="the Touch Display 2" panel=("dtoverlay=vc4-kms-dsi-ili9881-5inch")
-    if [ "$SMALL" = 1 ]; then
-        screen="the small display"
-        panel=("${OVERLAYS[@]}")
-        if [ "${#panel[@]}" -eq 0 ]; then
-            # Run again without --overlay: keep the panel's lines from last time.
-            mapfile -t panel < <(sed -n '/^# lantern begin/,/^# lantern end/p' "$config" |
-                grep -E '^(dtoverlay|dtparam)=' | grep -v '^dtoverlay=vc4-kms-' || true)
-        fi
-        [ "${#panel[@]}" -gt 0 ] ||
-            warn "No --overlay given, so the small panel's driver is not set up. See docs/small-display.md."
+    local panel=("${OVERLAYS[@]}")
+    if [ "${#panel[@]}" -eq 0 ]; then
+        # Run again without --overlay: keep the panel's lines from last time.
+        mapfile -t panel < <(sed -n '/^# lantern begin/,/^# lantern end/p' "$config" |
+            grep -E '^(dtoverlay|dtparam)=' | grep -v '^dtoverlay=vc4-kms-' || true)
     fi
+    [ "${#panel[@]}" -gt 0 ] ||
+        warn "No --overlay given, so the panel's driver is not set up. See docs/small-display.md."
     # Lantern's own overlay is not one the Pi's firmware package brings.
     case " ${panel[*]} " in
         *" dtoverlay=lantern-touch"*)
             install -m 0644 "$PREFIX/current/device/overlays/lantern-touch.dtbo" "$BOOT/overlays/lantern-touch.dtbo" ;;
     esac
-    say "Setting up the boot for $screen and a quiet start (backups: *.lantern-$stamp)"
+    say "Setting up the boot for the panel and a quiet start (backups: *.lantern-$stamp)"
     cp "$config" "$config.lantern-$stamp"
     cp "$cmdline" "$cmdline.lantern-$stamp"
     # One marked block in config.txt, replaced on every run.
@@ -327,72 +300,18 @@ configure_boot() {
     local line
     line="$(tr -d '\n' <"$cmdline")"
     line="$(echo "$line" | sed -E 's/(^| )console=tty1( |$)/\1console=tty3\2/')"
-    local tokens=(quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0
-                  plymouth.ignore-serial-consoles fsck.repair=yes)
-    if [ "$SMALL" = 1 ]; then
-        # No Plymouth, so no splash; take away a Touch Display 2 install's splash tokens.
-        tokens=(quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0 fsck.repair=yes)
-        local words kept=() word
-        read -ra words <<<"$line"
-        for word in "${words[@]}"; do
-            case "$word" in splash|plymouth.ignore-serial-consoles) ;; *) kept+=("$word") ;; esac
-        done
-        line="${kept[*]}"
-    fi
+    # No splash; take away the tokens an install with the browser screen left.
+    local tokens=(quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0 fsck.repair=yes)
+    local words kept=() word
+    read -ra words <<<"$line"
+    for word in "${words[@]}"; do
+        case "$word" in splash|plymouth.ignore-serial-consoles) ;; *) kept+=("$word") ;; esac
+    done
+    line="${kept[*]}"
     for token in "${tokens[@]}"; do
         case " $line " in *" $token "*) ;; *) line="$line $token" ;; esac
     done
     echo "$line" >"$cmdline"
-}
-
-configure_small_display() {
-    local settings=/etc/default/lantern-display
-    if [ ! -f "$settings" ]; then
-        say "Writing the small display's settings to $settings"
-        install -m 0644 "$PREFIX/current/device/system/lantern-display.default" "$settings"
-    fi
-    [ "$ROTATE_GIVEN" = 1 ] || return 0
-    say "Turning the small display's picture to $ROTATE degrees"
-    if grep -q '^LANTERN_DISPLAY_ROTATE=' "$settings"; then
-        sed -i "s/^LANTERN_DISPLAY_ROTATE=.*/LANTERN_DISPLAY_ROTATE=$ROTATE/" "$settings"
-    else
-        echo "LANTERN_DISPLAY_ROTATE=$ROTATE" >>"$settings"
-    fi
-    # Once the desk has made settings.toml, its [display] section wins over the line above.
-    local toml=/etc/lantern/settings.toml
-    if [ -f "$toml" ] && grep -Eq '^#? *display_rotate *=' "$toml"; then
-        sed -Ei "s/^#? *display_rotate *=.*/display_rotate = $ROTATE/" "$toml"
-    fi
-}
-
-configure_display() {
-    [ "$SMALL" = 1 ] && { configure_small_display; return; }
-    say "Turning the screen to $ROTATE degrees ($( [ "$ROTATE" = 0 ] || [ "$ROTATE" = 180 ] && echo portrait || echo landscape))"
-    # The kiosk reads this at start and turns the output inside cage (kiosk.sh).
-    printf '%s\n' "# The desk's screen orientation, read by the kiosk at start. 90 and 270 are landscape" \
-        "# (one for each way up), 0 is the panel's native portrait. Set by install.sh --rotate." \
-        "ROTATE=$ROTATE" >/etc/lantern/display
-    # Touch must turn with the picture: libinput reads this matrix for any touchscreen.
-    local matrix
-    case "$ROTATE" in
-        0) matrix="1 0 0 0 1 0" ;;
-        90) matrix="0 -1 1 1 0 0" ;;
-        180) matrix="-1 0 1 0 -1 1" ;;
-        270) matrix="0 1 0 -1 0 1" ;;
-    esac
-    printf '%s\n' "# Turns touch to match the screen (install.sh --rotate $ROTATE)." \
-        "ENV{ID_INPUT_TOUCHSCREEN}==\"1\", ENV{LIBINPUT_CALIBRATION_MATRIX}=\"$matrix\"" \
-        >/etc/udev/rules.d/90-lantern-touch.rules
-    udevadm control --reload 2>/dev/null || true
-    udevadm trigger --subsystem-match=input 2>/dev/null || true
-}
-
-install_splash() {
-    [ "$SMALL" = 1 ] && return 0
-    say "Installing the boot splash"
-    install -d /usr/share/plymouth/themes/lantern
-    install -m 0644 "$PREFIX/current/device/plymouth/lantern/"* /usr/share/plymouth/themes/lantern/
-    plymouth-set-default-theme -R lantern >/dev/null
 }
 
 harden_storage() {
@@ -415,28 +334,60 @@ harden_storage() {
     systemctl restart systemd-journald || warn "The journal did not restart; the RAM-only log setting applies from the next boot."
 }
 
+# The screens Lantern had before this one. Their units go, whichever way this desk was set up.
+OLD_UNITS=(lantern-display.service lantern-kiosk.service)
+
 install_units() {
     say "Starting the service and the screen at boot"
+    install -m 0644 "$PREFIX/current/device/systemd/lantern.service" /etc/systemd/system/
+    # The screen, its unit and what goes with them, into /opt/lantern-screen. The arguments, the
+    # wake word's models and the folder's owner stay as they are.
+    bash "$PREFIX/current/screen/install.sh" --quiet
     local unit
-    for unit in lantern.service lantern-kiosk.service lantern-display.service; do
-        install -m 0644 "$PREFIX/current/device/systemd/$unit" /etc/systemd/system/
+    for unit in "${OLD_UNITS[@]}"; do
+        systemctl disable --now "$unit" >/dev/null 2>&1 || true
+        rm -f "/etc/systemd/system/$unit"
     done
     systemctl daemon-reload
-    # No console login on a screen either way; the desk is reached over SSH.
+    # No console login on the screen; the desk is reached over SSH. The screen draws on the
+    # framebuffer itself, and takes the console off the panel when the two would share one
+    # (console.sh), so there is no graphical session.
     systemctl mask getty@tty1.service >/dev/null 2>&1 || true
-    if [ "$SMALL" = 1 ]; then
-        # No graphical session: the display draws on the framebuffer itself, and takes the console
-        # off the panel when the two would share one (console.sh).
-        systemctl disable --now lantern-kiosk.service >/dev/null 2>&1 || true
-        systemctl set-default multi-user.target >/dev/null
-        systemctl enable lantern.service lantern-display.service >/dev/null
-        systemctl restart lantern.service lantern-display.service
-        return
+    systemctl set-default multi-user.target >/dev/null
+    # Forget earlier failures, or systemd may refuse to start one that has just failed several times.
+    systemctl reset-failed lantern.service lantern-screen.service 2>/dev/null || true
+    systemctl enable lantern.service lantern-screen.service >/dev/null
+    systemctl restart lantern.service lantern-screen.service
+}
+
+# What an update changes outside /opt/lantern, kept in $1 so that a failed one can be undone: the
+# units, which of them start at boot, and the screen's program. The version before may be one that
+# still had the other screens.
+keep_screen() {
+    local keep="$1" unit
+    for unit in lantern.service lantern-screen.service "${OLD_UNITS[@]}"; do
+        [ -f "/etc/systemd/system/$unit" ] || continue
+        cp -p "/etc/systemd/system/$unit" "$keep/$unit"
+        if systemctl is-enabled --quiet "$unit" 2>/dev/null; then echo "$unit" >>"$keep/enabled"; fi
+        if systemctl is-active --quiet "$unit" 2>/dev/null; then echo "$unit" >>"$keep/active"; fi
+    done
+    [ ! -f /opt/lantern-screen/lantern-screen ] || cp -p /opt/lantern-screen/lantern-screen "$keep/lantern-screen"
+}
+
+put_screen_back() {
+    local keep="$1" unit
+    systemctl disable --now lantern-screen.service >/dev/null 2>&1 || true
+    if [ -f "$keep/lantern-screen" ]; then
+        cp -p "$keep/lantern-screen" /opt/lantern-screen/lantern-screen.new
+        mv -f /opt/lantern-screen/lantern-screen.new /opt/lantern-screen/lantern-screen
     fi
-    systemctl disable --now lantern-display.service >/dev/null 2>&1 || true
-    systemctl set-default graphical.target >/dev/null
-    systemctl enable lantern.service lantern-kiosk.service >/dev/null
-    systemctl restart lantern.service
+    for unit in lantern.service lantern-screen.service "${OLD_UNITS[@]}"; do
+        [ ! -f "$keep/$unit" ] || install -m 0644 "$keep/$unit" /etc/systemd/system/
+    done
+    systemctl daemon-reload
+    systemctl reset-failed lantern.service lantern-screen.service 2>/dev/null || true
+    if [ -f "$keep/enabled" ]; then xargs systemctl enable <"$keep/enabled" >/dev/null 2>&1 || true; fi
+    if [ -f "$keep/active" ]; then xargs systemctl restart <"$keep/active" || true; fi
 }
 
 lock_ssh() {
@@ -454,12 +405,14 @@ lock_ssh() {
     fi
 }
 
-# The service (and the small display) running steadily for 15 s within a minute of starting.
+# The units given, running steadily for 15 s within a minute of starting.
 healthy() {
-    local units=(lantern.service) steady=0 _
-    systemctl is-enabled --quiet lantern-display.service 2>/dev/null && units+=(lantern-display.service)
+    local steady=0 unit up _
     for _ in $(seq 60); do
-        if systemctl is-active --quiet "${units[@]}"; then
+        up=1
+        # One at a time: given several, is-active is content with any one of them.
+        for unit in "$@"; do systemctl is-active --quiet "$unit" || up=0; done
+        if [ "$up" = 1 ]; then
             steady=$((steady + 1))
             [ "$steady" -ge 15 ] && return 0
         else
@@ -482,9 +435,20 @@ update() {
         say "Version $version is installed already. Nothing to do."
         return
     fi
+    local keep units=(lantern.service)
+    keep="$(mktemp -d)"
+    keep_screen "$keep"
+    # A desk whose screen was not running before (no panel plugged in, say) is not held to it now.
+    ! grep -qv '^lantern.service$' "$keep/active" 2>/dev/null || units+=(lantern-screen.service)
     install_release
-    install_units
-    if healthy; then
+    # Not in the `if` itself, where a step of it that fails would be passed over.
+    local started=0
+    set +e
+    (set -e; install_units)
+    started=$?
+    set -e
+    if [ "$started" = 0 ] && healthy "${units[@]}"; then
+        rm -rf "$keep"
         say "Done. Version $(installed_version) is running. Your settings are as they were."
         return
     fi
@@ -492,8 +456,9 @@ update() {
     ln -sfn "$before" "$PREFIX/current.new"
     mv -T "$PREFIX/current.new" "$PREFIX/current"
     install -m 0755 "$before/device/system/lantern-admin" /usr/local/bin/lantern
-    install_units
-    die "The update was undone. journalctl -u lantern -b says why the new version stopped."
+    put_screen_back "$keep"
+    rm -rf "$keep"
+    die "The update was undone. journalctl -u lantern -u lantern-screen -b says why the new version stopped."
 }
 
 main() {
@@ -510,8 +475,6 @@ main() {
     make_accounts
     install_release
     configure_boot
-    configure_display
-    install_splash
     harden_storage
     install_units
     lock_ssh
@@ -522,26 +485,17 @@ main() {
     else
         echo "  1. Tailscale is left out: the desk reaches Hermes over your network or its https address."
     fi
-    if [ "$SMALL" = 1 ]; then
-        cat <<'NEXT'
-  2. Reboot: sudo reboot. The small display says what to do next. Give the desk your Hermes
-     address here: lantern setup hermes.<your-tailnet>.ts.net
+    cat <<'NEXT'
+  2. Reboot: sudo reboot. The screen says what to do next. Set the desk up there by touch, or give
+     it your Hermes address here: lantern setup hermes.<your-tailnet>.ts.net
      (or run lantern pair and do it from your phone). Then try: lantern send hello
-  3. With a touch panel: lantern display --calibrate, then press the three targets. Without
-     one, a button on the header, a USB keyboard or a mouse does the same (no setup needed).
-  4. Voice messages (hold the screen, the button or Space, and speak) need a USB microphone and
-     an OpenRouter key: lantern stt-key, then paste the key when asked. Try it with: lantern talk
-  5. Nothing on the panel? lantern display --list shows the framebuffers, touch panel, keys and
-     microphone the desk can see, and docs/small-display.md has the rest.
+  3. With a touch panel: touch it once and press the four rings, which line it up with the picture.
+     Without one, a USB or Bluetooth keyboard, or a button on the header, works the screen.
+  4. Voice messages (hold the button or Space, and speak) need a USB microphone and an OpenRouter
+     key: lantern stt-key, then paste the key when asked. Try it with: lantern talk
+  5. Nothing on the panel? sudo journalctl -u lantern-screen -b says what the screen found, and
+     docs/small-display.md has the rest.
 NEXT
-        return
-    fi
-    cat <<'EOF'
-  2. Reboot: sudo reboot. The desk starts into its setup screen. Type your Hermes address and
-     sign in there, or tap "Use your phone instead" and do it from your phone.
-     Or here: lantern setup hermes.<your-tailnet>.ts.net
-  3. Later, to keep OpenSSH off the network (Tailscale SSH only): sudo bash install.sh --bundle ... --lock-ssh
-EOF
 }
 
 # Tests source this file to try its functions; run, it installs.

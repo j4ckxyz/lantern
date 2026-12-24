@@ -109,9 +109,8 @@ phone), `show_card` is refused with a sentence pointing to `put_widget` (the loc
 `show_notice`. A card is part of a conversation on the desk, not a way to put something on the
 screen unasked.
 
-**`summary` is required**: one or two plain sentences that say what the card says. It is what the
-web screen and the Python text display show until they draw cards, what reading aloud speaks, and
-what Hermes sees of its own card later (section 7).
+**`summary` is required**: one or two plain sentences that say what the card says. It is what a
+screen that does not draw cards shows, what reading aloud speaks, and what Hermes sees of its own card later (section 7).
 
 **Telling Hermes.** The tool's description carries the parts and two short examples, and says
 when a card helps (several items to act on, numbers side by side, a choice) and when it does not
@@ -202,8 +201,6 @@ so no recursion is needed, which Slint does not have.
 - **Too tall for the screen**, a card pages with the reply, as long replies do now. Hermes is
   asked (in the tool description) to keep a card within one screen at the size `desk_status`
   gives.
-- **The web screen (`ui/`) and the Python text display** show the card's `title` and `summary` as
-  a quoted block until they draw cards, so nothing is lost on them.
 
 ## 7. Keeping them
 
@@ -250,8 +247,7 @@ On the device, cards add a few kilobytes per chat on disk and nothing that runs 
 2. **Native screen**: `card.slint`, the flattening in `bind.rs`, focus and presses in `keys.rs`
    and `button.rs`, the countdown's tick, and a `card` scene in `make screen-shots` at 320x240,
    240x320, 1280x720 and 720x1280, dark and light.
-3. **Fallbacks**: the summary block in `ui/` and the Python display.
-4. **A live trial** in a throwaway side chat on the sandboxed Hermes (rule 6): does GPT-6 Luna
+3. **A live trial** in a throwaway side chat on the sandboxed Hermes (rule 6): does GPT-6 Luna
    choose cards when they help, and only then, and keep them within one screen?
 
 ## 11. To decide, and to check

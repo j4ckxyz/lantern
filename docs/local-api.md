@@ -1,18 +1,17 @@
 # The local API
 
-`lantern run` holds the one connection to Hermes. The desk's screen (a web page in Chromium)
-and the `lantern` command talk to it through this API. It is the same protocol over two
-transports:
+`lantern run` holds the one connection to Hermes. The desk's screen (`lantern-screen`, in `screen/`)
+and the `lantern` command talk to it through this API. It is the same protocol over two transports:
 
 | Transport | Where | Who |
 |---|---|---|
-| WebSocket | `ws://127.0.0.1:8765/ws` | The UI, and the small display (`lantern display`). Gated by a per-boot token (below) |
+| WebSocket | `ws://127.0.0.1:8765/ws` | The screen. Gated by a per-boot token (below) |
 | Unix socket | `$LANTERN_HOME/lantern.sock`, mode 0600, one JSON object per line | `lantern status`, `send`, `chat` and scripts |
 
-The small display (`docs/small-display.md`) is one more screen client: it reads the token from the
-kiosk's start URL file and draws what the events describe. From its touch panel it answers
-approvals (`answer`), saves its touch calibration (`settings.set`) and sends what you say
-(`voice.*`, below). Binary frames (spoken audio) are ignored there for now.
+The screen reads the token from the start address the service writes for its account
+(`/run/lantern/start-url`), draws what the events describe, and sends what is done on it as
+operations. A few operations here (`react`, `link.preview`, `chat.compact`) have no control on the
+screen today.
 
 Nothing here carries a password, a Hermes token or the OpenRouter key used for voice. The service
 never listens on a network interface.
@@ -21,16 +20,13 @@ never listens on a network interface.
 
 | Path | What |
 |---|---|
-| `GET /?t=<token>` | The UI. A valid token sets the `lantern_ui` cookie (HttpOnly, SameSite=Strict) that the rest of these paths require |
-| `GET /assets/...` | The built UI's scripts, styles and fonts. No token needed |
 | `GET /ws` | The WebSocket |
 | `GET /media/<id>` | A picture, audio or file the agent sent, fetched from Hermes. Audio honours `Range` |
 | `GET /proxy/image?url=<https url>` | A remote image (a Markdown image, a link card's picture or favicon). Only `http` and `https`; private, loopback, link-local and tailnet addresses are refused; 10 MB and 10 s at most; image types only |
 | `GET /avatar/<profile>` | The profile's avatar, or 404 when it has none |
 
-The token is made fresh at every start and handed to Chromium in its start URL by the kiosk
-unit. `lantern run --dev` uses the fixed token `dev` and also accepts `?t=dev` on every path, so
-a Vite dev server can proxy to it.
+Every path needs the token, as `?t=<token>`; without it the answer is 403. It is made fresh at every
+start. `lantern run --dev` uses the fixed token `dev`.
 
 ## Messages
 
@@ -134,15 +130,15 @@ instead of `data`, each value already filled in, so a screen only draws them:
 `{from?, preset?, accent?, on_accent?, background?, aura?: {idle?, working?, waiting?}, widgets?}` (colours as
 `#rrggbb`; `{}` is the desk's own look). It is the look `colours` names in settings.toml
 (`from: "settings"`), or the colours Hermes chose over it (`from: "hermes"`); whichever was chosen
-last wins, and `theme.reset` takes Hermes's away. The small display uses only its `accent`. `mcp` is the desk's standing with Hermes as an MCP server:
+last wins, and `theme.reset` takes Hermes's away. `mcp` is the desk's standing with Hermes as an MCP server:
 `{state: off|registering|connected|unreachable|error, url, error, calls, tools?}`.
 
 `music` is what is playing on Spotify, `{kind: track|episode, title, by, art}`, or null: nothing is
 playing, `now_playing` is off, the desk is not signed in to Spotify, or no screen shows `lock`. The
 service asks Spotify only while one does. `by` is the artists or the podcast, `art` a
 `/proxy/image` path or null. A screen that shows it follows Spotify's design guidelines: the
-artwork whole and unaltered with 4 px corners, and Spotify's mark beside it. The native screen does,
-and shows `title` and `by` only when there is no artwork to show.
+artwork whole and unaltered with 4 px corners, and Spotify's mark beside it. Lantern's
+shows `title` and `by` only when there is no artwork to show.
 
 `features` says what the connected Hermes can do for the desk. Everything is true until Hermes
 shows otherwise (an older release without commands, compaction, profiles or speech), and a
@@ -215,7 +211,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `settings.set` | `changes` | `settings` | Change settings (keys below), and `colours`, the look. Values that will not do are dropped and the rest kept; when none will do, it is refused with what each takes, in a sentence a screen can show |
 | `settings.describe` | | `sections`, `settings` | Every setting in `settings.toml`, with what it takes and its choices, for a settings screen ([below](#a-settings-screen)) |
 | `settings.reset` | `keys`, or `all: true` | `settings` | Settings back to their defaults: their lines in `settings.toml` are commented out again, so the shipped values apply. `all` is every setting a screen may change except `touch_calibration`, and it also takes Hermes's colours away |
-| `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. The small display says `lock` while it rests or is off |
+| `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. |
 | `widgets.shown` | `draws` (types), `shown` (ids), `cut` (ids) | The types of widget this screen can draw, those its lock screen has room for, and those it had to shorten; sent after `hello` and when it changes. Hermes is told, and a type the screen cannot draw is refused |
 | `widgets.clear` | | Remove every lock-screen widget |
 | `music.check` | | | Look at the Spotify sign-in again (`lantern spotify` sends this after changing it) |
@@ -227,14 +223,14 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `signout` | | | Forget the session and any saved password |
 | `retry` | | | Try to connect now instead of waiting |
 | `status` | | `status` | The `hello` snapshot again |
-| `alive` | | | The UI is responsive. The kiosk watchdog restarts Chromium after 30 s without one |
+| `alive` | | | The screen is responsive. It says so every 10 s |
 | `voice.start` | `interrupt?`, `answer?` | `id` | Begin a voice message. `interrupt: true` says it was begun over a reply. Any reading out stops at once; a reply still being written, or not begun, is stopped only when something has been said, and otherwise goes on in silence. The message is sent once the reply has ended. If only "stop" (or the like) was said, nothing is sent and the message ends as `cancelled`. Otherwise refused while Hermes is answering. Refused while not `ready`, or without an OpenRouter key. `answer` is the id of the open question (a `clarify` prompt, never an `approval`, which is refused): what is said answers it, as one of its choices or, where it has `free_text`, in the words themselves. `interrupt` is then ignored, a live turn is no reason to refuse, and `voice.end` gives an empty `message_id`. A newer one cancels an older one |
 | `voice.audio` | `id`, `pcm` | | Some of the recording: base64 of signed 16-bit little-endian mono PCM at 16 kHz, at most 64 KB of base64 a message and 60 s in all |
 | `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed by the client that recorded it (with the same short note); the answer comes when that is done |
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
 | `voice.check` | | `voice` | Look for the OpenRouter key again (`lantern stt-key` sends this after saving or clearing it). When that changes whether voice is available, every client gets a fresh `hello` |
-| `screen.size` | `cols`, `rows`, `speaks?` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The small display says so when it connects and when its text size changes. `speaks: true` says it reads replies out; with `read_aloud` on, the note then says so, and asks for a reply written to be heard. A client that never says `screen.size` is taken to speak |
-| `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The small display and the native screen say so when they connect |
+| `screen.size` | `cols`, `rows`, `speaks?` | | How much of a reply this client shows at once: `cols` characters by `rows` lines (8 to 200, 2 to 100). The short note on what it sends asks Hermes to fit that. The screen says so when it connects and when its text size changes. `speaks: true` says it reads replies out; with `read_aloud` on, the note then says so, and asks for a reply written to be heard. A client that never says `screen.size` is taken to speak |
+| `capture.able` | | | This client can draw what it shows as a picture, so the service may ask it for one (`capture`). The screen says so when it connects |
 | `capture.done` | `id`, `png?` or `error?` | | The answer to a `capture`: base64 of a PNG of the screen as it is, at most 2 MB, or a sentence saying why not |
 
 ### A settings screen
@@ -272,44 +268,41 @@ Kept in `settings.toml` ([configuration.md](configuration.md)), so they survive 
 People and agents edit that file too: a change there reaches every screen as a `settings` event
 within a few seconds, and a value the service cannot use is left at its default (with a `notice`).
 While the file has a mistake that stops it being read, `settings.set` is refused with an error
-saying so. The file holds a few more settings (speech to text, the small display's panel) that no
+saying so. The file holds a few more settings (speech to text, the panel) that no
 screen can change.
 
 | Key | Values | Default |
 |---|---|---|
 | `text_size` | `compact`, `comfortable`, `large` | `comfortable` |
 | `theme` | `dark`, `light`, `auto` | `dark` |
-| `sounds` | bool: thinking sounds | `false` |
-| `sound_volume`, `speech_volume` | 0 to 1 | `0.4`, `0.8` |
+| `speech_volume` | 0 to 1 | `0.8` |
 | `speech_speed` | 0.7 to 1.6: the pace of replies read aloud, at the same pitch | `1` |
 | `read_aloud` | bool: speak each reply, from its first sentence, as Hermes writes it | `false` |
 | `brightness` | 0.05 to 1 | `0.8` |
 | `dim_after_s`, `off_after_s` | seconds; 0 never | `120`, `600` |
 | `quiet_start`, `quiet_end` | `"HH:MM"` | `"23:00"`, `"07:00"` |
-| `off_during_quiet` | bool: the screen stays off for the whole of quiet hours, even with a prompt waiting; nothing from Hermes lights it, and a touch, key or press lights it for 30 s. The native screen reads it | `false` |
+| `off_during_quiet` | bool: the screen stays off for the whole of quiet hours, even with a prompt waiting; nothing from Hermes lights it, and a touch, key or press lights it for 30 s. | `false` |
 | `touch_keyboard` | `auto`, `always` | `auto` |
 | `default_profile` | a profile name | `default` |
 | `new_chat_after_s` | seconds of quiet before the desk shows a fresh chat, from 0 (never) to 604800 (a week) ([above](#a-new-chat-after-a-quiet-spell)) | `14400` |
-| `short_replies` | bool: messages typed or spoken on the desk ask for short but complete answers (hold or right-click Send for a full one) | `true` |
+| `short_replies` | bool: messages typed or spoken on the desk ask for short but complete answers (`expand`, or `length: full`, asks for a full one) | `true` |
 | `short_reply_words` | int: the word budget in that note; `0` works it out from the screen that sent the message (`screen.size`), else 20 to 400 | `0` |
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
-| `now_playing` | bool: what is playing on Spotify shows on the native screen's lock screen, once `lantern spotify` has signed the desk in | `true` |
+| `now_playing` | bool: what is playing on Spotify shows on the lock screen, once `lantern spotify` has signed the desk in | `true` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |
-| `accent` | `amber`, `green`, `blue`, `white`, or `#rrggbb` that reads on black: the small display's highlight colour when the theme has no accent. The touch screen takes its colours from the theme | `amber` |
-| `font` | A typeface installed on the desk, by its family name (letters, digits, spaces, `.`, `_`, `-`; at most 64), or `""` for Lantern's own. The touch screen uses it | `""` |
+| `accent` | `amber`, `green`, `blue`, `white`, or `#rrggbb` that reads on black: the highlight colour when the theme has no accent | `amber` |
+| `font` | A typeface installed on the desk, by its family name (letters, digits, spaces, `.`, `_`, `-`; at most 64), or `""` for Lantern's own | `""` |
 | `mic` | an ALSA capture device such as `plughw:CARD=Device,DEV=0`, or `""` for the first USB microphone | `""` |
-| `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the small display's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by `lantern display --calibrate` | `null` |
-| `button` | the key that is the small display's one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `display/keys.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
-| `button_approval` | `hold` (on an approval a press of the button moves between Deny and Allow once, beginning on Deny, and a hold answers) or `tap` (a tap allows once and a hold denies). The small display's; the native screen always asks for a hold | `hold` |
-| `button_press` | what a press of the one button does on the native screen: `next`, `ok`, `back`, `menu` or `none` (docs/configuration.md, "The one button's gestures") | `next` |
+| `touch_calibration` | `null`, or six numbers `[a, b, c, d, e, f]` taking a touch panel's raw reading to the screen's pixels: x = a·raw x + b·raw y + c, y = d·raw x + e·raw y + f. Saved by **Line up the stylus** in the screen's menu | `null` |
+| `button` | the key that is the one button: a key that never types (`f13` to `f24`, `pause`, `scrolllock` and others in `config.py`'s `KEY_NAMES`, or a key's number), or `""` for the usual ones (the button on the header, a mouse's left button, a small pad's keys) | `""` |
+| `button_press` | what a press of the one button does: `next`, `ok`, `back`, `menu` or `none` (docs/configuration.md, "The one button's gestures") | `next` |
 | `button_double` | what two quick presses do: `none` (a press acts at once), `ok`, `next`, `back` or `menu` | `none` |
 | `button_hold` | what a long hold does: `talk` (push to talk), `ok`, `next`, `back`, `menu` or `none`. One of the three must be `next` or `menu`, and one `ok` (or this `talk`); `settings.set` and `settings.reset` refuse a change that breaks that. Allow once always takes a whole hold, whatever these are | `talk` |
-| `display_font` | the small display's lettering: a folder of PSF fonts in `/etc/lantern/fonts/`, or `""` for Terminus. The display follows it as it changes | `""` |
 
 ## Voice messages
 
-The small display records while you hold the screen (`lantern talk` does the same from a shell):
+The screen records while you hold it, a key or the button (`lantern talk` does the same from a shell):
 
 ```text
 → {"op": "voice.start", "req": "1"}          ← {"type": "voice", "id": "v1", "state": "listening"}
@@ -350,6 +343,5 @@ resting or dark, while the desk is being set up or a pairing code shows, while s
 typed, and while a voice message is being recorded. The service waits 5 s for the answer. The
 picture goes only to Hermes (as an MCP image, after a sentence saying what it is), is never
 written to disk on the desk, and every picture shows the notice and leaves a line in the service's
-log. Only the small display (`lantern display`) can take one for
-now; with only the touch screen connected, the answer is that no screen here can.
+log.
 

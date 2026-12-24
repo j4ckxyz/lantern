@@ -1,23 +1,22 @@
-# The native screen on a desk
+# The screen on a desk
 
-What puts `lantern-screen` on a desk that already has Lantern with the small display
-(`install.sh --small-display`), **beside** the text display rather than instead of it. Nothing of
-Lantern's own is changed: the text display stays the screen that starts at boot until you choose
-otherwise, and one command switches back.
+What puts `lantern-screen` on a desk. The Lantern bundle carries the program and these files, and
+`device/install.sh` runs `install.sh` here by itself, so an ordinary install or update needs nothing
+from this page. It is for trying a new build on a desk that is already set up.
 
 | File | What it is |
 |---|---|
 | `install.sh` | Installs the program in `/opt/lantern-screen`, its unit, the backlight rule and `lantern-screen-use`. Run as root |
-| `lantern-screen.service` | The unit: the `kiosk` account, as for the text display; one screen at a time; the text display back if it keeps failing |
+| `lantern-screen.service` | The unit: the `kiosk` account, started at boot and again whenever it stops |
 | `99-lantern-backlight.rules` | Lets the `video` group switch the panel's backlight, which the kernel leaves to root |
-| `lantern-screen-use` | Switches between the screens: `native`, `native --boot`, `text`, `status` |
+| `lantern-screen-use` | Starts the screen (`native`), at every boot too (`native --boot`), or says how it is (`status`) |
 | `wake-models.sh` | Puts the wake word's models in `/opt/lantern-screen/wake`: the ones in `wake/`, and the rest downloaded and checked (docs/configuration.md, "The wake word") |
 | `wake/hey_hermes.onnx` | "Hey Hermes", Lantern's own model: it reads openWakeWord's features (`[1, 16, 96]`) and gives a score. Trained on computer-made speech |
 | `speaker.sh` | Replies read aloud on a Bluetooth speaker, and `--undo` (docs/configuration.md, "A Bluetooth speaker") |
 | `try.sh` | Runs the stand-in Hermes, a stand-in OpenRouter and the service on your computer, and tunnels the desk to them |
 | `stand-in-openrouter.py` | The stand-in OpenRouter: it answers every voice message with the same sentence |
 
-## Installing
+## A build of your own
 
 Build for the Pi on your computer (`screen/README.md`), then copy the build and this folder over:
 
@@ -28,27 +27,20 @@ scp -r device pi@desk.local:lantern-screen
 scp target/aarch64-unknown-linux-gnu/release/lantern-screen pi@desk.local:lantern-screen/
 ```
 
-On the desk, one line, as a user who may use sudo:
+On the desk, as a user who may use sudo:
 
 ```sh
-sudo bash ~/lantern-screen/install.sh --owner pi --use-native
+sudo bash ~/lantern-screen/install.sh --owner pi
+sudo lantern-screen-use native --boot   # start it, now and at every boot
+lantern-screen-use status
 ```
 
 `--owner pi` gives `/opt/lantern-screen` to `pi`, who may then copy in new builds and change the
-arguments without root. `--use-native` switches to the native screen straight away, until the
-next reboot. Without it, nothing changes until you switch.
+arguments without root. Without it, the folder stays whoever's it was. The next `lantern update`
+puts the bundle's own build back.
 
-## Switching
-
-```sh
-sudo lantern-screen-use native          # the native screen now; the text display after a reboot
-sudo lantern-screen-use native --boot   # the native screen now and at every boot
-sudo lantern-screen-use text            # the text display now and at every boot
-lantern-screen-use status               # which one runs, and which starts at boot
-```
-
-The two units conflict, so starting one stops the other. If the native screen fails five times
-in a minute, systemd starts the text display instead.
+If the screen stops, systemd starts it again, for as long as it takes; `docs/small-display.md` ("If
+the screen stops") says what to do when it cannot.
 
 ## Arguments and new builds
 

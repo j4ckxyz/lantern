@@ -5,11 +5,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 
 from conftest import until
 from lantern import config, mcp
-from lantern.display import canvas, demo
 
 
 def _text(result) -> str:
@@ -25,8 +23,8 @@ def test_every_setting_is_either_hermess_to_change_or_the_owners():
     every = set(config.ALL_DEFAULTS)
     hermes, owner = set(config.HERMES_SETTINGS), set(config.OWNER_ONLY)
     assert hermes | owner == every and not hermes & owner  # a new setting has to be put in one
-    for key in ("lock_after_s", "hermes_tools", "hermes_screenshots", "button", "button_approval", "mic",
-                "touch_calibration", "stt_model", "display_rotate", "wake_word", "speaker"):
+    for key in ("lock_after_s", "hermes_tools", "hermes_screenshots", "button", "mic",
+                "touch_calibration", "stt_model", "display_fb", "wake_word", "speaker"):
         assert config.hermes_may_not(key), key
     assert config.hermes_may_not("no_such_thing") == "There is no setting called no_such_thing."
     names = {t["name"] for t in mcp.TOOLS}
@@ -46,7 +44,7 @@ def test_hermes_changes_what_it_may_and_puts_it_back(run, short_tmp, desk_ctx):
             assert status["settings"]["text_size"] == {"value": "comfortable", "default": "comfortable",
                                                        "takes": config.allowed("text_size")}
             assert "lantern" in status["looks"] and "lock_after_s" in status["owner_only"]
-            assert "touchscreen" in status["device"] and status["chat"]["profile"] == "default"
+            assert status["device"].startswith("Lantern desk") and status["chat"]["profile"] == "default"
 
             start = len(screen.events)
             done = _value(await fake.mcp_call("change_settings", {"changes": {"text_size": "large", "theme": "light"}}))
@@ -60,7 +58,7 @@ def test_hermes_changes_what_it_may_and_puts_it_back(run, short_tmp, desk_ctx):
 
             # The owner's own: refused with the reason, and nothing in the same call changes.
             for changes, reason in (({"lock_after_s": 0}, "The lock is the owner's"),
-                                    ({"theme": "dark", "button_approval": "tap"}, "approvals"),
+                                    ({"theme": "dark", "button": "f13"}, "approvals"),
                                     ({"hermes_tools": False}, "Which tools Hermes has"),
                                     ({"hermes_screenshots": True}, "see the screen"),
                                     ({"stt_model": "a/b"}, "voice"),
@@ -196,41 +194,13 @@ def test_hermes_locks_the_screen_and_only_a_person_unlocks_it(run, short_tmp, de
             assert _value(await fake.mcp_call("lock_screen", {"screen_off": True}))["screen_off"]
     run(main())
 
-    # On the small display: resting while Hermes's reply carries on, dark if asked, a question for
-    # the person still shows, and only a person's touch or key ends it.
-    from lantern.display.app import Display
-    from lantern.display.outputs import Memory
 
-    display = Display(Memory(320, 240, canvas.RGB565))
-    model, now, wall = demo.scene("reply")
-    display.model = model
-    painter = display.painter
-    painter.paint(model, now, wall)
-    assert painter.mode == "chat"
-    model.apply({"type": "lock"})
-    model.apply({"type": "turn.start", "turn": {"id": "t", "text": "", "status": "", "tools": []}})
-    model.apply({"type": "turn.delta", "text": "Locked. Touch the screen to wake it."})
-    painter.paint(model, model.activity_at, wall)
-    assert painter.mode == "rest"
-    model.apply({"type": "prompt", "prompt": {"id": "p", "kind": "approval", "title": "Run this?", "text": "ls",
-                                              "choices": ["once", "deny"]}})
-    painter.paint(model, model.activity_at, wall)
-    assert painter.mode == "chat"  # a question for the person comes first
-    model.apply({"type": "prompt.close", "id": "p"})
-    model.apply({"type": "lock", "off": True})
-    painter.paint(model, model.activity_at, wall)
-    assert painter.mode == "off"
-    display.act([("wake",)], time.monotonic())
-    painter.paint(model, model.activity_at, wall)
-    assert painter.mode == "chat" and not model.locked
-
-
-def test_hermes_sees_the_small_display_described_as_it_is(run, short_tmp, desk_ctx):
+def test_hermes_sees_the_screen_described_as_it_is(run, short_tmp, desk_ctx):
     async def main():
         async with desk_ctx(short_tmp) as (fake, service, screen):
             await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
             assert (await screen.op("screen.size", cols=30, rows=9))["ok"]
             status = _value(await fake.mcp_call("desk_status", {}))
-            assert status["device"] == "Lantern desk with a small display: 30 characters by 9 lines of text"
+            assert status["device"] == "Lantern desk with a small screen: 30 characters by 9 lines of text"
             assert not any(word in json.dumps(status) for word in ("password", "openrouter", "token", "credentials"))
     run(main())

@@ -1,11 +1,16 @@
 # Plan: Lantern as a desk appliance
 
-Status: **approved** (19 November 2026); milestones 0 and 1 in progress. What has actually been run is in
-`docs/tested.md`.
+Status: **approved** (19 November 2026), and changed a good deal since. What has actually been run is
+in `docs/tested.md`.
 
-Lantern becomes a dedicated, appliance-like desk device for chatting with your own Hermes
-Agent: a Raspberry Pi 4 (2 GB) on the back of a Raspberry Pi Touch Display 2 (5", 720x1280,
-turned to landscape: 1280x720), typed into with a Keychron K8 Pro over Bluetooth or the touchscreen. It boots
+> **The screen changed (24 December 2026).** This plan began with a web page in Chromium on a 5-inch
+> Touch Display 2, and later added a text display in Python for a 2.8-inch SPI panel. Both are gone.
+> The desk is the 2.8-inch panel, and its only screen is `lantern-screen` (`screen/`), designed in
+> [docs/native-ui.md](docs/native-ui.md). The sections that were only about the older screens are cut
+> down to a line; their text is in git's history. Elsewhere, "the UI", "the browser" and the Touch
+> Display 2 are of their time.
+
+Lantern is a dedicated, appliance-like desk device for chatting with your own Hermes Agent. It boots
 straight into a full-screen chat with no visible operating system.
 
 This plan comes from reading the whole repository, the Hermes docs, the Hermes source (`main`
@@ -14,6 +19,13 @@ claims were checked against a live Hermes on a VPS (Hermes 0.22.5, release 2026.
 What was checked live is marked **(live)**.
 
 ## Changes after approval
+
+- **One screen** (24 December 2026). Asked for: keep the native screen and retire the old ones, so that
+  an agent writing a widget is never led to the wrong place. Removed: the web screen (`ui/`), the
+  text display (`src/lantern/display/`), their fonts, units, installer modes, settings and tests. An
+  old setting left in `settings.toml` is passed over, and the bundle now carries the screen, so an
+  ordinary update installs and, if it fails, puts back both together. What the old screens could do
+  and this one cannot yet is listed in `docs/native-ui.md`, section 12.
 
 Asked for on 19 November 2026, after the first build:
 
@@ -79,9 +91,7 @@ Asked for on 19 November 2026, after the first build:
   lock screen, while setting up or pairing, and more than once every 10 s; the screen that draws
   the picture refuses too while resting, dark, half typed or recording. Every picture shows a
   notice and leaves a log line, and none is written to disk. The picture comes from a client that
-  says `capture.able`; only the small display does, as it already holds its frame. The touch
-  screen would need Chromium to draw itself (DevTools, or drawing the page again into a canvas),
-  which is left for later.
+  says `capture.able`.
 
 - **Short answers on the desk, more when asked** (19 November 2026). Each message typed on the
   desk ends with a short note in brackets asking for a few short lines, key point first; the desk
@@ -112,46 +122,30 @@ Asked for on 19 November 2026, after the first build:
   set-up, and never sees a secret (`config.OWNER_ONLY`, each with its reason). Every setting is
   in one list or the other, which a test checks, so a new one has to be placed. A chat Hermes
   asks for waits for the reply it is writing, and every change shows on the screen.
-- **Typefaces from a short list of trusted places** (17 December 2026). Hermes may add a font when
-  asked, never from an address it is given: for the small display, a few bitmap families at a
-  fixed GitHub address with their SHA-256 in the code (Tamzen, Spleen) or on the desk already;
-  for the touch screen and the native screen, any Google Fonts family, from Google's repository,
-  each file checked against its listing's git checksum. Only font files and a licence are written,
-  into a folder of their own, through `links.py`. The small display follows `display_font` while
-  it runs (now a screen setting), and draws any letter a font lacks in Terminus. No dependency:
-  TrueType is not drawn on the small display, which stays bitmap until the native screen.
+- **Typefaces from a trusted place** (17 December 2026). Hermes may add a font when asked, never from
+  an address it is given: any Google Fonts family, from Google's repository, each file checked
+  against its listing's git checksum. Only font files and a licence are written, into a folder of
+  their own, through `links.py`.
 - **A message's menu** (19 November 2026). Hold a message (480 ms) or right-click it: six emoji
   reactions sent to Hermes with `message.react` as the owner (Hermes passes reactions to the agent
   only with `display.message_reactions` on, which Settings can turn on), Longer answer, Reply
-  (a quote in the message), Edit and send again, Read aloud and Copy text.
-- **The web screen on a small panel** (17 December 2026). Apart from `lantern display` (section
-  12), the browser screen now lays out on a small screen too, for a kiosk that runs Chromium on
-  one, such as the 2.8-inch panel at scale 1, where a CSS pixel is about the size of one on the
-  5-inch panel at scale 2. Type keeps its size and the layout gives way: any screen of 480x480 or
-  less gets the `mini` layout (`ui/src/styles/mini.css`). One column; a 40 px header whose avatar
-  carries the state light, with what Hermes is doing and the tool it is running in place of its
-  name and chat title, and the time at the right; sheets as drawers from the right; an approval
-  or question in the message box's place with Stop in the header; the lock screen's clock beside
-  its widgets (stacked at 240x320). Body text is 16/22 px (14 and 18 for compact and large), and
-  the state light is kept small because wide, dark gradients band in 16-bit colour. The
-  installer's `--small-display` mode still runs `lantern display` and no browser; running the
-  kiosk on the SPI panel has not been set up or tried.
+  (a quote in the message), Edit and send again, Read aloud and Copy text. The menu itself went
+  with the web screen; the service still has the operations.
 
 ## 1. Decisions
 
 | Area | Decision | Why |
 |---|---|---|
-| UI stack | Chromium in kiosk mode under `cage` (a Wayland kiosk compositor), with GPU acceleration | Markdown, code highlighting, images, emoji, font shaping, Web Audio and touch scrolling come for free, and the whole UI can be developed in a browser on a Mac. It costs an estimated 300 to 450 MB of RAM and a few seconds of boot, which 2 GB affords (section 4.6) |
+| UI stack | One native program in Rust with Slint, drawing straight to the panel (`docs/native-ui.md`). It replaced Chromium under `cage` | 20 to 40 MB of RAM instead of 300 to 450, and text and pictures drawn for the panel's own pixels |
 | Existing code | Keep the Python service and its Hermes connection, and rebuild the UI as a local web app. Remove the critter, the shared look, every write the device makes into Hermes, the LVGL app, the plugin route and the third-party app SDK | The service already works against your Hermes **(live)**; the rest does not fit a professional single-purpose device |
 | Conversations | Follow Hermes's official clients (Bot Mode): each profile has one **main chat**, its canonical "Bot Chat", shared with your phone and Mac. **New chat** opens an ordinary side session. **Compact** keeps the main chat going with fresh context. After a quiet spell (`new_chat_after_s`, 4 hours) the desk shows a fresh main chat, made by the first message, with the earlier one a key or tap away | The same model as the Hermes apps you showed, so the desk, phone and Mac agree. Hermes Desktop's "long break" offers the same fresh start (its default is to compact after 6 hours); a desk's day breaks into a morning, an afternoon and an evening, so 4 hours |
 | Profiles | All profiles, opening on Hermes's main chat; a sheet lists each profile with its main chat and its other sessions | Matches the app you showed; `profiles.list` returns each profile and its main chat **(live)** |
 | Text size | "Comfortable": about 3.2 mm body text, about 34 characters a line; Compact and Large in Settings | Readable from 60 to 70 cm without making replies tiresome to scroll |
-| OS and boot | Raspberry Pi OS Lite 64-bit (Trixie), cage and Chromium as a systemd unit on tty1, a quiet kernel and a Plymouth splash | No desktop session, about 300 MB lighter than the desktop image, fully under our control |
+| OS and boot | Raspberry Pi OS Lite 64-bit (Trixie), the screen as a systemd unit, a quiet kernel | No desktop session, about 300 MB lighter than the desktop image, fully under our control |
 | SD card | Hardened writable root: logs and temporary files in RAM, no swap file on the card (zram instead), atomic writes, fsck on boot. A read-only overlay is a later option | Most of the robustness for little cost, and updates stay simple |
 | Updates | Bundles built by GitHub Actions and signed with minisign. The device verifies a bundle, installs it beside the current version, switches a symlink and rolls back by itself if the new version fails a health check | Nothing compiles on the Pi; installs are atomic and reversible |
 | Sleep | Dim after 2 minutes and switch off after 10. Wake on a key, a touch (the waking touch is swallowed) or a new message in a main chat. Quiet hours 23:00 to 07:00. All adjustable | Saves the backlight and the panel, with no surprise taps |
-| Thinking sounds | An ambient pad while Hermes works, a completion chime and a low error tone, all synthesised with Web Audio. Off by default | No audio files; lives in the same audio graph as speech, so it can duck under it |
-| Speaker | Not decided: the device plays through PipeWire and works with whatever is plugged in (3.5 mm, USB or Bluetooth) | Defers a purchase; section 4.8 lists what each choice means |
+| Speaker | A Bluetooth speaker through BlueALSA (section 12) | Replies read aloud |
 | Settings | Everything on screen, including Wi-Fi, Bluetooth pairing, the Hermes address and Tailscale sign-in (the login link is shown as a QR code). The UI reaches the system only through a small root helper | No SSH needed in daily life; the UI and the service never run as root |
 | Links | Cards with title and favicon, fetched by the device itself (no third-party preview service). Tapping a card opens a large QR code sheet; nothing navigates away | There is no browser to open them in, and your phone is in your pocket |
 | Keyboard | Automatic: no on-screen keyboard while the Keychron is connected; a built-in touch keyboard otherwise | You can switch the K8 Pro's slot to your Mac and still use the desk |
@@ -196,11 +190,9 @@ Asked for on 19 November 2026, after the first build:
 **Add**
 
 ```
-ui/                 the web UI (Preact, TypeScript, Vite)
-  src/              screens, Markdown and MEDIA parsing, sanitising, audio, keyboard, QR
-  tests/            Vitest unit tests and Playwright screenshot and flow tests
+screen/             the screen (Rust, Slint)
 src/lantern/
-  bridge.py         serves the built UI and a WebSocket for it on 127.0.0.1
+  bridge.py         serves the screen a WebSocket and its pictures on 127.0.0.1
   auth.py           native PKCE sign-in, token refresh, saved password
   conversation.py   profiles, main chats, the open chat, turns, prompts, compaction
   media.py          MEDIA: tags, fetching through Hermes, image and audio proxying
@@ -211,8 +203,8 @@ src/lantern/
   fakehermes.py     the fake dashboard, promoted from tests for development
 helper/             lantern-helper: a small root service for Wi-Fi, Bluetooth, backlight,
                     Tailscale, volume, reboot and updates, with a fixed list of operations
-device/             install.sh, systemd units, the Plymouth theme, config.txt and cmdline
-                    fragments, the Chromium flags, tmpfs and journald drop-ins
+device/             install.sh, the systemd units, the panel's and touch's overlays, tmpfs and
+                    journald drop-ins
 .github/workflows/  tests, bundle builds and (later) the image build
 ```
 
@@ -221,17 +213,8 @@ support only existed for older Pis.
 
 ## 3. Hermes-side setup (one time, done by you)
 
-1. **The platform hint.** Add this to Hermes's `config.yaml`, or ask Hermes to add it. The
-   exact key shape is confirmed in milestone 0:
-
-   ```yaml
-   platform_hints:
-     lantern: >-
-       You are being read on the owner's desk device: a 5-inch landscape touchscreen read from
-       about 60 cm. Prefer short, direct answers. Markdown, code blocks, tables, images and
-       links all render; links appear as cards with a QR code. Keep code lines under 60
-       characters where you can. To send a file, image or audio, use a MEDIA: tag.
-   ```
+1. **The platform hint.** A `platform_hints` entry in Hermes's `config.yaml`, which
+   `prompts/setup-hermes.md` gives.
 
 2. **Remove what the old Lantern left behind**, if anything (checked with you first):
    `plugin-data/lantern/`, `skills/lantern/`, and any `Lantern:` entry in `memories/MEMORY.md`.
@@ -243,9 +226,9 @@ support only existed for older Pis.
 ```
  Raspberry Pi 4                                                      your Hermes
 ┌─────────────────────────────────────────────────────────┐        ┌───────────────────────┐
-│ cage ─ Chromium (kiosk user)                            │        │ hermes dashboard      │
-│   UI: Preact app, Web Audio, on-screen keyboard         │        │  /api/ws   JSON-RPC   │
-│        │ ws://127.0.0.1:8765 (UI bridge, token-gated)   │Tailscale│  /api/sessions, media│
+│ lantern-screen (kiosk user)                             │        │ hermes dashboard      │
+│   draws the panel; touch, keys, microphone, speaker     │        │  /api/ws   JSON-RPC   │
+│        │ ws://127.0.0.1:8765 (token-gated)              │Tailscale│  /api/sessions, media│
 │ lantern run (lantern user)                              │◄──────►│  /api/audio/*         │
 │   Hermes connection, roster, media, links, speech       │ HTTPS  │  /auth/native/*       │
 │        │ Unix socket (fixed operations)                 │  WSS   └───────────────────────┘
@@ -256,7 +239,7 @@ support only existed for older Pis.
 
 Three processes, three accounts:
 
-- **Chromium runs as `kiosk`.** It can reach only `127.0.0.1:8765` and has no credentials.
+- **The screen runs as `kiosk`.** It talks only to `127.0.0.1:8765` and has no credentials.
 - **The service runs as `lantern`.** It owns the connection to Hermes and the credentials, and
   `kiosk` cannot read them.
 - **The helper runs as root.** It does a fixed list of operations, checks every argument and
@@ -332,99 +315,10 @@ opens a sheet with a QR code about 60% of the screen wide, the full address and 
 closes on swipe down, a tap outside it or Esc. Markdown links in running text are tinted, and a
 tap opens the same sheet.
 
-### 4.4 The UI
+### 4.4 The screen
 
-**Stack**
-- **Framework:** Preact and TypeScript, built with Vite.
-- **Markdown:** `markdown-it`, with raw HTML switched off and every result passed through
-  `DOMPurify`.
-- **Code and QR:** `highlight.js` core with a curated set of about 15 languages, and
-  `qrcode-generator`.
-- **Fonts:** Inter and JetBrains Mono, self-hosted as subset woff2.
-- **Budget:** under 250 KB of gzipped JavaScript and CSS, fonts aside.
-
-**Geometry**
-- **Viewport:** Chromium runs at `--force-device-scale-factor=2`, and every CSS pixel is two panel
-  pixels. The panel is natively portrait, but the desk stands **landscape** (changed after
-  approval, 19 November 2026): the kiosk turns the output inside cage with `wlr-randr`, and a udev
-  rule turns touch to match (`install.sh --rotate 90|270|0`). The UI lays out at 640x360 CSS pixels.
-- **Landscape layout:** a 208 px panel on the left takes the place of the top bar, the status line
-  and the tool chips, so the conversation gets the full 360 px of height. The panel shows the
-  avatar, name and chat title (tap for profiles), then by state: the time and date when idle;
-  the status and each tool while Hermes works (with a turning ring on the avatar); what failed
-  and Retry when offline. New chat and the menu sit at its foot. Sheets become a drawer from the
-  panel's side, the QR sheet a dialog with the code beside its text, and setup and sign-in put
-  the explanation beside the form. An approval or a question takes the message box's place, and
-  Stop moves to the panel. Tried and dropped: a 72 px icon rail (lost the chat's title and the
-  activity) and a single column with a slimmer top bar (a third less room for the chat).
-- **Black glass, flush edges** (19 November 2026): the panel sits behind about 15 mm of black
-  glass, so the dark theme is true black and its edges vanish into the glass. Colour lives in a
-  soft light behind the panel that follows Hermes's state: dim navy at rest, a slow blue
-  breathing while it works, amber when it needs you, grey when it is away (`ui/src/styles/aura.css`).
-  The light fades out at least 14 px inside every screen edge. Three directions were tried, each
-  checked inside a to-scale picture of the glass: a glow behind the conversation ("halo"), this
-  state light ("aura"), and pure black with type only ("ink"). Aura was chosen because the state
-  reads from across the desk.
-- **Portrait** (`--rotate 0`) keeps the layout below.
-- **Comfortable text:** body 18/27 px, code 14 px, meta 13 px. Compact is 16 px and Large 21 px.
-- **Chrome:** touch targets at least 48 px (about 8 mm), a 56 px top bar, a composer that grows
-  from 56 px to 5 lines, and 16 px gutters.
-
-**Chat screen** (top to bottom)
-- **Top bar:** the profile avatar and name with a chevron (opens the profile and session
-  sheet), the chat's title (Main chat or the session title), and a menu (New chat, Compact,
-  History, Settings).
-- **Messages:**
-  - Your messages sit in a filled, right-aligned bubble.
-  - Hermes's replies are full-width text with no bubble, so code and tables get the width.
-  - Date dividers come from timestamps.
-  - A "Jump to latest" pill appears when you have scrolled up.
-- **Activity line** under the reply being written: a soft pulse and "Thinking", then a chip for
-  each tool ("Searching the web: weather in Manchester"), with progress where Hermes gives it.
-  Reasoning text is not shown.
-- **Composer:** the message box, then a send button that becomes a stop button while Hermes
-  works. Enter sends, Shift+Enter adds a new line.
-
-**Streaming.**
-- Text deltas are buffered and released at a steady 40 to 80 characters a second, catching up
-  quickly when far behind, so output reads like typing without lagging the model.
-- Only the message being written is re-rendered, at most once per animation frame. A Markdown
-  block that is still open (an unclosed code fence) is drawn as provisional and settles when it
-  closes.
-
-**States.** Each one has a distinct, plain-English presentation:
-
-| State | Shown as |
-|---|---|
-| Starting | The splash with the cached avatar, until the first `ready` |
-| Connecting / reconnecting | A thin bar under the top bar: "Connecting to Hermes" or "Reconnecting in 8 s", with a Retry button. The chat stays readable and the composer keeps your draft |
-| Offline | The bar names the layer that failed, because the helper reports Wi-Fi and Tailscale state: "No Wi-Fi", "Tailscale is signed out" or "Hermes is not answering" |
-| Signed out | A full-screen sign-in (it happens by itself first when a password is saved) |
-| Thinking / tools | The activity line, plus the ambient sound if it is on |
-| Error in a turn | An inline card in the conversation with Hermes's message and Retry |
-| Approval / question | A card pinned above the composer: the exact command, then Allow once or Deny; or the question with its choices or a text box |
-
-**Other screens.**
-- **Profile and session sheet:** profiles with main chat previews and "N more sessions", then
-  that profile's sessions with search.
-- **Settings:** see 4.9.
-- **Media viewer, QR sheet, and a PIN pad for Settings.**
-- **Setup:** Wi-Fi, then Tailscale (QR of the login link), then the Hermes address, then
-  sign-in.
-
-**Keyboard.** The Keychron works everywhere:
-- **Sending and stopping:** Enter sends, Esc stops a turn or closes a sheet.
-- **Chats and screens:** Ctrl+N starts a new chat; Ctrl+O lists the earlier ones; Ctrl+K opens
-  the profile and session sheet; Ctrl+, opens Settings.
-- **Scrolling:** Page Up and Page Down scroll the chat; Ctrl+Up and Ctrl+Down jump between
-  messages.
-
-The touch keyboard is a British QWERTY layout with £ and a symbols layer, takes the lower 40% of
-the screen, and keeps the line being typed visible. The helper reports whether a Bluetooth
-keyboard is connected, so the UI knows when to offer it.
-
-**Copy.** All interface text is British English and never uses an em dash. A CI check rejects
-U+2014 in `ui/` and `docs/`.
+[docs/native-ui.md](docs/native-ui.md): the toolkit, the layouts, touch, the keyboard, the one
+button, sleep, pictures and motion.
 
 ### 4.5 Look
 
@@ -436,60 +330,23 @@ U+2014 in `ui/` and `docs/`.
 - **Themes:** dark by default, with a light theme and "follow the time of day" in Settings.
 - **Looks and typefaces as files:** `colours` names one of the desk's looks or a file in
   `/etc/lantern/themes/` (accent, background, aura), checked as Hermes's colours are; Hermes's
-  colours go over it and the last one chosen wins. `font` and `display_font` take typefaces
-  dropped into `/etc/lantern/fonts/` (any family for the touch screen; PSF console fonts of the
-  small display's own sizes, so its layout never changes). No new dependency.
-- **Colour tokens:** defined once and checked for WCAG AA contrast in the Playwright tests.
+  colours go over it and the last one chosen wins. `font` takes a family dropped into
+  `/etc/lantern/fonts/`. No new dependency.
+- **Colours:** defined once, in `screen/ui/theme.slint`, and set from the service's `theme`.
 
-### 4.6 Memory budget (estimates, to be measured in milestone 0)
+### 4.6 Memory
 
-| | MB |
-|---|---|
-| Kernel, systemd, NetworkManager, BlueZ, Tailscale, PipeWire | about 220 |
-| cage | about 20 |
-| Chromium (browser, GPU and one renderer process) | 300 to 450 |
-| The service (Python, measured at 37 to 41 on a Pi 5) | about 45 |
-| The helper | about 15 |
-| **Total** | **about 600 to 750 of 1,900 usable** |
-
-zram swap (512 MB, compressed) covers spikes such as a large image. A watchdog restarts the
-kiosk if Chromium passes 900 MB.
+[docs/native-ui.md](docs/native-ui.md), section 5, has the screen's; `docs/tested.md` has what was
+measured on the Pi.
 
 ### 4.7 Screen sleep
 
-The UI sees every touch and key, so it keeps the idle timer and asks the helper to set the
-backlight (`/sys/class/backlight/*`). Brightness is set to a level or switched off with
-`bl_power`.
-- **Waking by touch:** the first touch only wakes the screen.
-- **Waking by key:** the key wakes the screen and is also typed.
-- **Waking by message:** a new message in any profile's main chat wakes the screen to a dimmed
-  level, outside quiet hours.
-- **Chromium:** its own screen-saver behaviour is switched off.
+[docs/native-ui.md](docs/native-ui.md), section 9.
 
 ### 4.8 Audio
 
-All sound comes from the browser, through one Web Audio graph, to PipeWire:
-- **Sources:** speech, audio players, the ambient pad and the cues.
-- **Ducking:** speech and players duck the pad.
-- **Volumes:** sound effects and speech each have their own volume.
-- **Quiet hours:** they mute effects.
-
-**Streamed speech.** The service relays `speak-stream` PCM to the browser as binary WebSocket
-frames, and an AudioWorklet plays them gaplessly. Playback can be stopped at once.
-
-**Sound design** (synthesised, no files):
-- **Ambient pad:** two detuned triangle oscillators and a sine sub-octave through a slowly
-  moving low-pass filter. It fades in over 1.5 s once a turn has run longer than 1.2 s, so quick
-  replies stay silent, and fades out over 0.8 s.
-- **Cues:** a quiet filtered tick when a tool starts, a two-note rising chime when a reply
-  completes, and a soft falling tone on error.
-
-**Output choices.** PipeWire picks the device. Settings lists the outputs PipeWire sees and
-remembers the choice.
-- **3.5 mm:** works, with some hiss.
-- **USB:** cleanest.
-- **Bluetooth:** works, but shares the Pi 4's single radio with Wi-Fi and your keyboard, so
-  expect the odd stutter.
+Replies read aloud, on a Bluetooth speaker: section 12. The ambient sounds first planned here were
+never built.
 
 ### 4.9 Settings (all on screen)
 
@@ -510,59 +367,18 @@ stored as a scrypt hash.
 ## 5. The device image and boot
 
 **Base image.** Raspberry Pi OS Lite 64-bit (Trixie), flashed with Raspberry Pi Imager. Imager
-sets your Wi-Fi, a user and your SSH public key. `device/install.sh` then does the rest:
+sets your Wi-Fi, a user and your SSH public key. `device/install.sh` does the rest; its header lists
+the steps, and `docs/small-display.md` the panel's.
 
-1. **Packages:** `cage`, `chromium`, `plymouth`, `pipewire`, `wireplumber`, `tailscale`,
-   `python3-venv`, `fonts-noto-color-emoji` and `zram-tools`.
-2. **Accounts:** the `kiosk` and `lantern` users and the release layout (section 6).
-3. **`config.txt`:**
-   - `dtoverlay=vc4-kms-v3d` and `dtoverlay=vc4-kms-dsi-ili9881-5inch` (the Touch Display 2 5"
-     on a Pi 4; confirmed in milestone 0);
-   - `disable_splash=1`;
-   - `gpu_mem` left at the KMS default.
-4. **`cmdline.txt`:**
-   - `quiet splash loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0`;
-   - `plymouth.ignore-serial-consoles` and `fsck.repair=yes`.
-5. **Plymouth:** the `lantern` theme, a navy screen with a soft progress pulse. It has no
-   product logo; the avatar appears with the first UI frame.
-6. **systemd units:**
-   - `lantern-helper.service`;
-   - `lantern.service` (with `WatchdogSec`);
-   - `lantern-kiosk.service`, which runs `cage -- chromium ...` as `kiosk` on tty1 (`TTYPath`,
-     `PAMName=login`), `After=lantern.service`, with `Restart=always`;
-   - `getty@tty1` masked, and no other consoles. The hardware watchdog is on
-     (`RuntimeWatchdogSec=15`).
-7. **Chromium flags:**
-   - Mode and scale: `--kiosk --app=http://127.0.0.1:8765/ --ozone-platform=wayland
-     --force-device-scale-factor=2`.
-   - Quiet startup: `--noerrdialogs --disable-session-crashed-bubble --no-first-run`.
-   - Behaviour: `--overscroll-history-navigation=0 --autoplay-policy=no-user-gesture-required
-     --disable-features=Translate,MediaRouter`.
-   - Profile and cache: a profile in RAM (`/run/kiosk`), so the browser writes nothing to the
-     card.
-8. **Hardening:**
-   - **RAM instead of card:** journald `Storage=volatile` with a 32 MB cap; `/tmp` and
-     `/var/tmp` on tmpfs; `dphys-swapfile` removed, with zram in its place.
-   - **Fewer writes:** `noatime` on root; `apt-daily` timers off (updates are ours).
-9. **Tailscale and SSH:** `tailscale up --ssh` (you approve it once), OpenSSH disabled, and
-   password logins off everywhere.
-
-**Boot target:** under 20 s from power to a usable chat. Measured with `systemd-analyze` and a
-UI mark the service logs.
-
-**Recovery.**
-- **Crashes:** each unit restarts itself.
-- **Crash loops:** a service that fails five times in two minutes makes the kiosk show a plain
-  "Something went wrong" screen, offering Restart, Roll back to the previous version and
-  Reboot.
-- **Hung renderer:** if the UI stops answering the service's heartbeat for 30 s, the helper
-  restarts the kiosk.
+**Recovery.** `lantern.service` and `lantern-screen.service` each restart themselves, the screen with
+no limit since nothing else draws on the panel. Neither SSH nor Tailscale depends on them. An update
+whose service or screen is not running steadily within a minute is undone.
 
 ## 6. Updates
 
 **What CI builds.** A release tag builds `lantern-<version>-arm64.tar.zst` in GitHub Actions. It
 contains:
-- the built UI;
+- the screen, built for 64-bit ARM (`lantern-screen`), with its unit and installer;
 - a wheel of the service and its pure-Python dependencies;
 - the helper;
 - the device files;
@@ -581,7 +397,7 @@ which `--latest` passes over.
 1. Download the bundle and check the signature and checksums.
 2. Unpack it beside the running version.
 3. Swap the symlink atomically and restart the units.
-4. If the service (and the small display) are not running steadily within a minute, swap back
+4. If the service and the screen are not running steadily within a minute, swap back
    and say so.
 
 **Signing, when wanted:** `minisign -G -W` makes a key pair; the secret goes in the repository's
@@ -606,12 +422,10 @@ without you**; Settings shows "Version 0.3.1 is available".
   - **Plainly:** a Pi 4 has no secure element. Anyone with the SD card has your Hermes
     dashboard password, and the dashboard has full control of Hermes. If the card is lost,
     change the dashboard password, which also signs every device out.
-- **The browser** never sees credentials.
-  - **Bridge token:** the UI bridge listens only on `127.0.0.1` and requires a per-boot token
-    that the kiosk unit passes to Chromium in the start URL.
-  - **Sanitising:** agent output is sanitised (no raw HTML or scripts), and the Content
-    Security Policy allows only `self`.
-  - **No navigation:** link clicks never navigate.
+- **The screen** never sees credentials.
+  - **Token:** the bridge listens only on `127.0.0.1` and requires a per-boot token, which only the
+    screen's account can read.
+  - **Agent output** becomes a closed set of blocks, HTML shown as text, and links open nothing.
 - **No listening ports** besides Tailscale's own. CI checks with `ss -ltnu` in the image tests.
 - **Outbound fetches** for link previews and remote images refuse private, loopback,
   link-local and tailnet addresses (except your Hermes host), cap size and time, and send no
@@ -624,72 +438,7 @@ without you**; Settings shows "Version 0.3.1 is available".
 
 ## 8. Milestones
 
-Each milestone ends with its tests passing and a short demo.
-
-### M0: Prove the risky parts (1 to 2 days, Mac and VPS; the hardware items wait for the Pi)
-
-- **Platform hint:** confirm `platform_hints.lantern` shapes replies in the main chat when the
-  desk sends to it, given that the main chat may be bound to the source of the client that
-  created it. If it does not, keep a short hidden opening note in new chats and decide
-  together what to do for the main chat.
-- **Activity from elsewhere:** confirm what the desk receives when your phone, or a routine,
-  adds to a main chat the desk has open (live events or only `sessions.changed`).
-- **Hermes calls:** ~~check that `session.compress` and `speak-stream` behave as the source says on
-  0.22.5~~ Done: both work (`docs/tested.md`).
-- **On the Pi (later):** the Touch Display 2 overlay, cage and Chromium RAM, scrolling
-  smoothness, and boot time.
-
-### M1: Boot to chat with streamed text (MVP)
-
-- **Service:**
-  - native sign-in with refresh and the saved password; heartbeat; mode detection;
-  - the fixes in 4.1;
-  - profiles and main chats, and New chat;
-  - the UI bridge;
-  - critter, look and plugin code removed.
-- **UI:**
-  - the chat screen with Markdown and code;
-  - streaming at a typing pace, Stop, the activity line and tool chips;
-  - every connection state;
-  - the physical keyboard.
-- **Device:**
-  - `install.sh`, the units, Chromium flags, the Plymouth splash and hardening;
-  - Tailscale SSH.
-- **Exit:**
-  - on a Mac, the full flow against the fake Hermes and against a live Hermes;
-  - on the Pi, power-on to a streamed answer in under 20 s, with idle RAM under 800 MB.
-
-### M2: Every kind of media
-
-- MEDIA tags and Markdown images; the image viewer.
-- Audio players; file cards.
-- Link cards with favicons and the QR sheet.
-- Read aloud: the button, the setting and streamed playback.
-- Approval and question cards.
-- **Exit:** a scripted reply from the fake containing every kind of media renders correctly,
-  and the same set is checked once against a live Hermes.
-
-### M3: The appliance
-
-- The profile and session sheet with search; Compact.
-- All of Settings, with the helper (Wi-Fi, Bluetooth, Tailscale, backlight, volume).
-- The touch keyboard; sleep, dim, wake and quiet hours.
-- The thinking sounds.
-- The Settings PIN.
-- Signed updates and rollback; crash-loop recovery.
-- **Exit:**
-  - a 72-hour soak with network chaos (section 9) and no memory growth beyond 5%;
-  - 20 random power cuts, every one booting cleanly;
-  - an update and a rollback, both done from the screen.
-
-### M4: Polish
-
-- A CI-built image (pi-gen) with an on-screen first-run wizard (Wi-Fi, Tailscale QR, Hermes
-  address, sign-in).
-- An optional read-only overlay root with a data partition.
-- Performance work.
-- Accessibility pass.
-- New README, AGENTS.md, `docs/local-api.md` and screenshots taken on the Pi.
+The milestones were the web screen's, and are done or dropped. `docs/tested.md` says what has run.
 
 ## 9. Test plan
 
@@ -717,26 +466,15 @@ Each milestone ends with its tests passing and a short demo.
   runs one turn in a throwaway session and deletes that session with `session.delete`, as was
   done while writing this plan.
 
-**UI**
-
-- **Vitest:**
-  - Markdown rendering;
-  - the sanitiser, against a set of XSS payloads;
-  - streaming pacing;
-  - link extraction;
-  - keyboard shortcuts.
-- **Playwright** at 640x360 (landscape) and 360x640 (portrait) CSS pixels, scale 2, against the fake:
-  - screenshots of every screen and state, dark and light, at all three text sizes, compared
-    with approved images;
-  - flows: send, stop, approve, new chat, compact, switch profile, QR sheet and settings;
-  - a contrast check of the colour tokens.
+**The screen.** `cargo test` for its rules, and a screenshot tour against the fake Hermes at four sizes
+(`make screen-shots`).
 
 **On the Pi**
 
 - **Measured budgets:**
   - boot to a usable chat under 20 s;
   - idle RAM under 800 MB;
-  - no main-thread task over 50 ms while streaming (Chromium tracing);
+  - no main-thread task over 50 ms while streaming ;
   - smooth scrolling through a 200-message chat.
 - **Soak:** 72 hours with Wi-Fi switched off and on, the Hermes dashboard restarted, the service
   killed and Tailscale bounced.
@@ -748,29 +486,13 @@ Each milestone ends with its tests passing and a short demo.
   - speaker quality;
   - readability at your normal distance.
 
-**CI** runs pytest, pyflakes, Vitest, Playwright, the em dash check and the bundle build on
+**CI** runs pytest, pyflakes, the em dash check, the screen's checks and tour, and the bundle build on
 every push. A tag publishes the signed bundle.
 
 ## 10. Developing on a Mac
 
-```sh
-uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
-.venv/bin/lantern fakehermes --port 9119 &                      # or a live Hermes
-LANTERN_HOME=/tmp/dev .venv/bin/lantern setup http://127.0.0.1:9119 --no-service
-LANTERN_HOME=/tmp/dev .venv/bin/lantern run --dev &             # bridge on 127.0.0.1:8765, fake helper
-cd ui && npm install && npm run dev                              # Vite, proxied to the bridge
-```
-
-- **The browser:** open the Vite address in Chrome with the device toolbar set to 640x360 at
-  DPR 2, or start Chrome with `--app=... --window-size=640,360 --force-device-scale-factor=2`
-  to mimic the kiosk.
-- **Hardware stand-ins:** `--dev` swaps the root helper for a fake one with simulated Wi-Fi,
-  Bluetooth, backlight and updates, so every Settings screen works on the Mac.
-- **Sound:** plays through the Mac's speakers.
-- **Fake Hermes:** sends scripted replies (slow, tools, every kind of media, an approval, an
-  error, a disconnect) on trigger words, so each state can be shown on demand.
-- **On real hardware later:** `make deploy PI=<tailnet name>` copies a development bundle over
-  Tailscale SSH and restarts the units, with no reflash.
+The [README](README.md#developing-on-a-mac-or-any-computer) has the commands. `make deploy PI=<tailnet
+name>` copies a development bundle over Tailscale SSH and installs it.
 
 ## 11. Risks and open questions
 
@@ -780,80 +502,27 @@ cd ui && npm install && npm run dev                              # Vite, proxied
   - mode detection and the drop-and-retry of optional keys;
   - the contract test against two Hermes versions.
 - **Formatting in the main chat** depends on M0's finding about the platform hint.
-- **The Touch Display 2 on a Pi 4** needs the right overlay and a 15-pin cable (both in the
-  box). Touch through Wayland under cage is expected to work but has not been run yet.
 - **Bluetooth** carries the keyboard and possibly a speaker, alongside Wi-Fi, on one radio.
-- **Chromium memory** on 2 GB is estimated, not yet measured; it is the first thing M0 checks
-  on the Pi.
 - **The saved password** is a deliberate trade of security for convenience (section 7).
 
-## 12. The small display
+## 12. The small panel
 
-Asked for on 15 December 2026: Lantern on a small display attached to the Pi (2 GB, Raspberry Pi
-OS Lite 64-bit, headless, reached over SSH and Tailscale), with voice in through a USB microphone,
-text out on the screen, and audio out later. The panel is a **2.8-inch ILI9341 SPI module,
-240x320, sold by Fasizi**, used on its side at 320x240. On 16 December 2026: it is the touch
-version (an XPT2046 resistive layer, with a stylus), the microphone is a RILL USB mini
-microphone, and there is no keyboard. Later the same day: the first desk's wiring, inside its
-case, puts RESET on GPIO 24 and DC on GPIO 25 with `rotate=270`, and on this board touch needs
-three short solder links (T_CLK, T_DIN and T_DO to SCK, SDI and SDO), since a Pi pin takes one
-jumper; without them the panel is display-only. On 17 December 2026: those links may not be
-made, so the display must also work without touch (below, "Without touch"). Setup notes, wiring
-and the driver lines: `docs/small-display.md`.
-
-| Area | Decision | Why |
-|---|---|---|
-| What draws | `lantern display`, a process of its own and one more client of the local API: the screen's WebSocket with this boot's token, as the `kiosk` account, or the Unix socket from a shell. It draws straight into the Linux framebuffer | No browser on 2 GB (Chromium is the largest cost in section 4.6). No protocol change, and the screen still holds no credential |
-| Dependencies | None new. Pixels are packed with the standard library (`array`, slices to turn the picture, `zlib` for PNG previews), and the framebuffer is found and described with `ioctl`s | Rule 8. Pillow, pygame, SDL or LVGL would each be a native dependency for a screen that only shows text |
-| Font | Terminus (SIL OFL 1.1): the bitmap PSF files Debian's console uses, bundled unchanged, 68 KB for regular and bold from 6x12 to 16x32 | Crisp at 320x240, where anti-aliased fonts blur. It covers Latin, Greek, Cyrillic, box drawing and the common symbols |
-| Layout | The largest size that gives at least 28 columns and 8 lines: 10x20 at 320x240 (30 columns, 9 lines on a full page), between a top bar and a dock in 8x16 (below). The text size setting moves it a step (compact: 8x16, 38 by 11). It lays out from 128x64 to 800x480, either way round | Readable at arm's length on a 2.8-inch panel. The dock costs a line a page, and says what a touch does, which a touch screen with no other controls needs |
-| Colour | True black with cards a step lighter, neutral greys and one accent, amber by default, from a new `accent` setting (`amber`, `green`, `blue`, `white`); your own message on a bubble tinted with it. Warnings coral, errors red. `light`: white cards on light grey; `mono`: outlines. The touch screen does not read `accent` yet | Blue and purple read as generic; one warm colour on true black suits the desk, and the cards stay quiet on the panel's black glass |
-| What it shows | The latest exchange (your message in a bubble, two lines at most, then the reply on a card), Markdown laid out for a character grid, a bubble of dots while Hermes thinks and the newest lines while it writes. Long replies turn their own pages, ending between blocks or list items, or at least after a sentence, where they can, with arrows at the card's edge and page dots in the dock. The setup, sign-in and phone-pairing steps on a card, a clock when resting, then off, with quiet hours | A reply on a 2.8-inch screen must be readable without touching it |
-| Touch | The XPT2046 through the kernel's `ads7846` driver, read from `/dev/input` with `struct` (no `evdev` package). A pressure threshold, two steady readings to start a touch and 60 ms up to end one. A three-point affine calibration (`lantern display --calibrate`), saved as the `touch_calibration` setting, takes care of rotation and mirroring. Tap right or left half: next or previous page; any touch pauses paging | Standard library only (rule 8); three points cover every way the layer can be mounted |
-| Approvals | Two buttons in place of the dock, Deny and Allow once, half the width and at least 56 px tall, dimmed until armed, outlined while pressed. A press counts only if released on the same button, and not in the 0.3 s after the buttons appear or the screen wakes (the waking touch does nothing else). A tap beside them turns the question's pages and never records | Rule 4 still holds in the service; a wake tap must never approve anything; a long command must be readable before it is allowed |
-| Drawing cost | Only rows that changed are written, at most 12 frames a second, and only while something moves: a page slides in and a new exchange rises over a quarter of a second (three frames), the working dots change a few rows five times a second, the dot breathes while connecting. When nothing happens, one redraw a minute for the clock. Rounded corners are drawn a row at a time with one blended pixel at each edge. On a laptop: 1.4 to 3 ms a frame at 320x240 and 18 MB resident (still to be measured on the Pi) | Kind to the CPU and the SPI bus; motion says something changed, never decoration |
-| Driver | The kernel's `fbtft` (`dtoverlay=fbtft,spi0-0,ili9341,...`), given to the installer with `--overlay`. `mipi-dbi-spi`, the newer driver, also makes a framebuffer and works the same way | One config.txt line and no compiled code; any panel with a framebuffer driver works |
-| Install | `install.sh --small-display`: no cage, Chromium, Plymouth, PipeWire or emoji fonts; `alsa-utils` for the microphone; `lantern-display.service` instead of the kiosk, booting to `multi-user.target` | The smallest system that does the job. Run again, it keeps the mode and the overlay lines |
-
-**The app layout (decided and built 16 December 2026; not yet run on a Pi).** Asked for: the small
-display should feel like a modern app on this exact panel (320x240, resistive touch, no keyboard
-or speaker, the USB microphone as the only voice input), with no new dependency.
-
-| Area | Decision | Why |
-|---|---|---|
-| Top bar | 20 px: a connection dot (the accent, breathing while connecting, coral when not), the agent's name, a short state word (Ready, Thinking, Writing, Working, Asking, Listening, Transcribing, Offline, Not sent) and the clock | The state at a glance, in a word; the detail goes in the dock |
-| Dock | 22 px along the bottom, saying what a touch does now: "Hold to talk" on a pill that lights the moment a finger lands (before the 250 ms hold counts), what Hermes is doing and for how long, "Let go to send" and a slide-to-cancel track while recording, "Tap to cancel" while transcribing, why voice is off, the page dots. Approval buttons take its place | With hold-anywhere as the only way to talk, the screen has to say so; the lit pill is the feedback a resistive panel otherwise lacks |
-| Voice screens | A microphone drawn from shapes, swelling with the level; the seconds as m:ss; the last four seconds of sound as a waveform, which a light passes over while the words come back. Sliding away tints it towards coral as the track fills; cancelling still happens at 40% of the width, as before | The finger is on the glass and hides part of it: the state must read from any part of the screen |
-| Shapes | Rounded rectangles and discs a row at a time, the edge pixel blended with what is under it; outlines for `mono`; pixel icons (microphone, tick, cross, arrows, picture, sound, file) at whole-number scales | Smooth enough at 320x240 without an imaging library |
-| Not calibrated | A note above the conversation, with the command, until `touch_calibration` is set; the calibration screen has targets and progress dots | First boot on a turned panel: taps land in the wrong place until then |
-| Checked | The tests draw every scene at five sizes, three themes and three text sizes and fail if any text is cut off | Small screens hide overflow easily |
-
-**Without touch (decided and built 17 December 2026; not yet run on a Pi).** Asked for: a UI that
-does not need the touchscreen, since the touch links need soldering. Still no speaker, no audio
-out and no new dependency, and no protocol change.
-
-| Area | Decision | Why |
-|---|---|---|
-| Input | Anything Linux sees as keys, read from `/dev/input` with `struct` like the touch panel (`display/keys.py`): one push button on GPIO 26 and ground (pins 37 and 39, free beside the panel's wiring) made a key by the kernel's `gpio-key` overlay with `keycode=582` (`KEY_VOICECOMMAND`), a USB or Bluetooth keyboard, a numpad, a macro pad, a presenter remote, or a mouse (left button and wheel). A keyboard also types (British or American layout, taken from the Pi's own setting), and is grabbed (`EVIOCGRAB`) so typing never reaches the console; any key that never types can be made the button (`button` setting). Found by capability, every 2 s, so they can be plugged in at any time; never the touch panel, a power button or HDMI's remote control | No soldering and no part beyond a button with leads or a spare keyboard. 582 because nothing else on the Pi reacts to it: the overlay's default keycode is the power key |
-| One button | A press (under 0.4 s) turns the page, going round to the first after the last; a hold records from the moment it went down and sends on release; a press while transcribing cancels. On an approval a press moves between Deny and Allow once, and a hold of one second answers with the one shown, which fills from the left as it is held | Everything with a single control, and a deliberate, visible second before anything is allowed |
-| Keyboard | Space or Enter as the button, and on an approval they answer at once; arrows and Page Up/Down turn pages (on an approval, Left/Right choose and Up/Down page the question); Esc cancels a recording | What a keyboard user would try first |
-| Approvals | Slimmer buttons above the dock; the choice a press would give is filled and the other outlined, Deny at the start of every question; the dock says which keys answer. An answer carries the question shown when its press began, and the display drops it if the question changed (this also now covers touch). The 0.3 s arm and the waking press still count | Rule 4 holds in the service as before; a hold must never answer a question that appeared under it |
-| Nothing plugged in | The conversation only: long replies page themselves, an approval's question goes round its pages, the dock says to answer on another device, and the empty screen says what to plug in to talk | A glanceable screen is still worth having; `lantern chat` covers input |
-| Hints | The dock and the empty screen name the control ("Hold the button to talk", "Hold Space to talk") where there is room. A button wins over a keyboard, and a keyboard over a mouse, when several are plugged in | The screen is the only manual |
-| Not done | Keys are not grabbed from the text console (harmless there, and a console on HDMI keeps working). No wake word or always-on listening (since built for the native screen, off by default: "The wake word", below). Touch over the Pi's second SPI bus (separate pins, so no links) looks possible with a custom overlay but is untried | Simple first; nothing listens unless a key is held |
+The desk's panel is a **2.8-inch ILI9341 SPI module, 240x320, sold by Fasizi**, used on its side at
+320x240, with an XPT2046 resistive touch layer. `docs/small-display.md` has the wiring, the driver
+lines and the installing; `docs/native-ui.md` how the screen uses it.
 
 **Voice in (decided and built 16 December 2026; not yet run on a Pi).**
 
 | Area | Decision | Why |
 |---|---|---|
-| Trigger | Touch push-to-talk: hold the conversation for 250 ms to record, let go to send. A shorter tap turns the page and its audio is thrown away on the display. Slide away to cancel while holding; tap to cancel while transcribing. 60 s at most. Without touch, the same with a button or Space held for 0.4 s ("Without touch", above) | Nothing listens unless the screen or a key is held, or the owner turns the wake word on (below) |
-| Capture | Beside the display (the `kiosk` account is in `audio`), with `arecord` at 16 kHz mono S16_LE, started on touch-down so the first word is not clipped, and stopped on release. The first USB card is found in `/proc/asound`; the `mic` setting or `LANTERN_DISPLAY_MIC` overrides it | No new dependency; the device is only open while the screen is held |
+| Trigger | Push to talk: hold the bar at the bottom for 250 ms to record, let go to send, slide up to cancel. 60 s at most. Without touch, the same with a button or Space held | Nothing listens unless the screen or a key is held, or the owner turns the wake word on (below) |
+| Capture | In the screen (the `kiosk` account is in `audio`), with `arecord` at 16 kHz mono S16_LE, started on touch-down so the first word is not clipped, and stopped on release. The first USB card is found in `/proc/asound`; the `mic` setting overrides it | No new dependency; the device is only open while the screen is held |
 | Hand-off | New operations `voice.start`, `voice.audio`, `voice.end`, `voice.cancel` and `voice.check`, and a `voice` event (`docs/local-api.md`). Audio goes to the service as it is recorded, about 100 ms at a time | Rule 5. The service is the only holder of credentials, so it makes the call |
 | Transcription | OpenRouter's `POST /api/v1/audio/transcriptions`, called by the service itself with a key only it can read. Hermes has no documented endpoint for it, and rule 1 rules out relying on an undocumented one. The transcript goes to Hermes through the same path as a typed message | A small HTTPS call instead of a local model on 2 GB |
 | Model | `openai/whisper-large-v3-turbo`, providers in the order Groq, DeepInfra, with fallbacks on; `language: "en"`. Changeable with `lantern stt-model`, kept in `config.json` so no local API client can change where recordings go | Turbo is Whisper Large v3 with a much smaller decoder, made for speed, and strong on English. OpenRouter serves it through Groq (hardware built for low latency), DeepInfra and Prime Intellect. Smaller models such as NVIDIA's Parakeet TDT 0.6B v3 (Prime Intellect, Together) may be quicker still and are worth trying. Not yet measured: OpenRouter's model list gives no latency for these endpoints, and no key was used in development. The service logs the timings of every message, to measure it on the Pi |
 | Latency | WAV with silence trimmed from both ends; one kept-alive HTTPS connection, opened as recording starts; the language given; a 15 s limit with a plain message | Most of the wait is the provider's; the rest is kept off the path |
 | Security | The key in `openrouter-key`, mode 0600, set with `lantern setup` or `lantern stt-key` (from the terminal or standard input, never an argument). Never sent to a screen, the pairing page or the local API; never logged, nor the audio or the words. Audio in memory only, dropped when the request ends. `data_collection: "deny"`. The OpenRouter address is not a setting | Hermes can reach email; voice must add as little as possible |
-| Lock | There is no lock yet. The lock planned in section 1 is a PIN on Settings only, with chat open, and voice only sends chat, so it gets round nothing. **If a lock that closes chat is ever built, `voice.start` must be refused while it is on**, and `settings.set` from the small display (its calibration) must follow the same rule as other settings | Voice must never be a way past the lock |
+| Lock | There is no lock yet. The lock planned in section 1 is a PIN on Settings only, with chat open, and voice only sends chat, so it gets round nothing. **If a lock that closes chat is ever built, `voice.start` must be refused while it is on**, and `settings.set` from the screen must follow the same rule | Voice must never be a way past the lock |
 
 **The wake word (decided and built 24 December 2026; not yet run on a Pi).** Asked for: talking
 to the desk like an Alexa, since it has no button and a keyboard is a nuisance to keep beside it.
@@ -861,7 +530,7 @@ to the desk like an Alexa, since it has no button and a keyboard is a nuisance t
 | Area | Decision | Why |
 |---|---|---|
 | Trigger | `wake_word` in settings.toml, off by default; "Hey Hermes" is Jack's choice of phrase. Push to talk stays as it was, and records from the same open microphone | An open microphone is the owner's choice, so only the file has it: no screen and nothing Hermes can reach |
-| Where | In the native screen (`screen/src/wake.rs`), on the desk itself. Audio goes to the service only after the phrase | The room is never sent anywhere |
+| Where | In the screen (`screen/src/wake.rs`), on the desk itself. Audio goes to the service only after the phrase | The room is never sent anywhere |
 | Models | openWakeWord's two shared models and its other phrases, downloaded by `screen/device/wake-models.sh` and checked by SHA-256, not shipped: they are CC BY-NC-SA 4.0. "Hey Hermes" is Lantern's own small model on top of them, trained on computer-made voices, British ones first, and shipped in `screen/device/wake/` | Ready made, small and good at this; the licence does not fit the repository's. Nobody publishes a "Hey Hermes" |
 | New dependency | `tract-onnx`, which runs the models. Pure Rust, nothing to install on the desk. The binary grows and the process takes about 30 MB in all | ONNX Runtime would be a C++ library to ship; Python with openWakeWord would be far heavier on 2 GB |
 | Ending | By loudness, against the room and the phrase: 1.3 s of quiet sends, 5 s of nothing drops it, 25 s is the most | No key is let go to end it |
@@ -875,7 +544,7 @@ desk talking back, on a Sony SRS-XB12 over Bluetooth.
 
 | Area | Decision | Why |
 |---|---|---|
-| Playing | The native screen (`screen/src/speech.rs`) plays the service's `speech.*` audio with `aplay`, on the `speaker` setting's device. Empty by default, and only the file has it | The service already streamed it; `alsa-utils` is already there. The desk stays silent until its owner says otherwise |
+| Playing | The screen (`screen/src/speech.rs`) plays the service's `speech.*` audio with `aplay`, on the `speaker` setting's device. Empty by default, and only the file has it | The service already streamed it; `alsa-utils` is already there. The desk stays silent until its owner says otherwise |
 | Bluetooth | BlueALSA (`bluez-alsa-utils`), set up by `screen/device/speaker.sh`: playing only (`a2dp-source`), and a small service that reconnects | PipeWire wants a login session, which the desk has none of, and more memory |
 | What is spoken | Only the answer to something asked at this desk, once, and only while the chat shows. Never the phone's messages, routines or approvals, nor anything on the clock | The room hears it, and Hermes can read email |
 | When | From the first sentence, while Hermes is still writing (`src/lantern/reading.py`). Code, links and brackets are left out or smoothed on the way to the voice, never on the screen | Waiting for the whole reply cost 4 to 5 seconds on the Pi |
@@ -888,9 +557,7 @@ desk talking back, on a Sony SRS-XB12 over Bluetooth.
 | New dependency | `symphonia` (MP3 and WAV, pure Rust), for a Hermes voice that cannot stream | Those voices send one MP3, which `aplay` cannot play |
 
 **Open questions.**
-- Replies written for a 30-column screen: `prompts/setup-hermes.md` now has a `platform_hints`
-  entry for the small display beside the desk's; whether it shapes replies is not yet checked.
+- Whether the `platform_hints` entry in `prompts/setup-hermes.md` shapes replies is not yet checked.
 - Which OpenRouter model and provider answer fastest from the desk's network: to be measured on
   the Pi with `lantern talk` and the service's log.
 - Whether the RILL microphone needs its gain set (`alsamixer`) for speech at arm's length.
-- Nothing here has run on a Pi, on the panel or with a real OpenRouter key yet (`docs/tested.md`).

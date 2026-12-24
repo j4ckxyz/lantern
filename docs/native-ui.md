@@ -1,27 +1,21 @@
-# One native screen
+# The screen
 
-Status: **proposal**, with a working prototype in `screen/` (17 December 2026). The prototype has
-run on a laptop against the stand-in Hermes, and cross-compiles for the Pi; nothing here has run
-on a Pi yet. `docs/tested.md` says what has.
+`lantern-screen` (`screen/`) is Lantern's only screen: one program, in Rust with
+[Slint](https://slint.dev), that lays out for panels from 320x240 to 1280x720 and draws straight to
+the display, with no browser and no desktop. It is one client of the local API
+([local-api.md](local-api.md)); the Python service keeps everything else: the Hermes connection and
+sign-in, voice and speech to text, the lock screen's widgets and themes, the MCP server, settings.
+Security stays in one place.
 
-![The prototype at 1280x720: working, a reply, an approval, a hold under way, woken from sleep, pictures, Markdown, the lock screen, the light theme](images/native/1280x720.png)
+This began as a proposal (17 December 2026) beside two older screens: a web page in Chromium for the
+Touch Display 2, and a text display in Python for the small panel. Both are gone since 24 December
+2026, and in git's history. Where a section below compares with them or says "today", it is the
+reasoning of that time. The framebuffer path (the 2.8-inch panel) is what runs on a desk; the Touch
+Display 2's (DRM) is designed and not built. [tested.md](tested.md) says what has run.
+
+![The screen at 1280x720: working, a reply, an approval, a hold under way, woken from sleep, pictures, Markdown, the lock screen, the light theme](images/native/1280x720.png)
 
 ![The same at 320x240 in 16-bit colour, as the SPI panel shows it](images/native/320x240.png)
-
-Lantern draws its screen twice today:
-
-| | The touch screen | The small display |
-|---|---|---|
-| Panel | Touch Display 2, DSI, 720x1280 turned to 1280x720 | 2.8-inch ILI9341 on SPI, 320x240, 16-bit |
-| Program | `ui/`: Preact in Chromium, under cage | `src/lantern/display/`: Python, a character grid into `/dev/fb1` |
-| Cost | 300 to 450 MB of RAM, seconds of boot (PLAN 4.6) | 17 MB, but Terminus bitmap text only: no pictures, no anti-aliasing |
-
-Every feature is built twice and the two look different. This document proposes one program,
-`lantern-screen`, written in Rust with [Slint](https://slint.dev), that draws every panel from
-320x240 to 1280x720 straight to the display, with no browser. It is one more client of the
-local API (`docs/local-api.md`), so the Python service keeps everything it holds now: the
-Hermes connection and sign-in, voice and speech to text, the lock screen's widgets and themes,
-the MCP server, settings. Security stays in one place.
 
 ## Contents
 
@@ -36,7 +30,7 @@ the MCP server, settings. Security stays in one place.
 9. [Sleep](#9-sleep)
 10. [Looks, colours and settings](#10-looks-colours-and-settings)
 11. [Building for the Pi and releasing](#11-building-for-the-pi-and-releasing)
-12. [Moving over, and what goes](#12-moving-over-and-what-goes)
+12. [What the older screens had](#12-what-the-older-screens-had)
 13. [Testing against a real Hermes](#13-testing-against-a-real-hermes)
 14. [Questions, answered](#14-questions-answered)
 
@@ -114,7 +108,7 @@ lantern-screen (Rust, one process, about 20 MB)                 lantern run (Pyt
 |---|---|---|
 | `main.rs` | Arguments, the platform, the threads | Yes |
 | `link.rs` | The WebSocket to the service, the token from `/run/lantern/start-url`, reconnecting, `req` answers | Yes |
-| `model.rs` | Everything the events say: link state, profiles, the open chat, the turn, the prompt, settings, theme, widgets. Pure Rust, unit tested, and the third and last copy of this logic (`ui/src/protocol/state.ts` and `display/model.py` go) | Yes |
+| `model.rs` | Everything the events say: link state, profiles, the open chat, the turn, the prompt, settings, theme, widgets. Pure Rust, unit tested, | Yes |
 | `markdown.rs` | Hermes's Markdown into a closed set of blocks (section 3) | Yes |
 | `media.rs` | Pictures: fetch, decode, scale once, dither for 16-bit, cache | Yes |
 | `bind.rs` | The model into Slint's properties and models; the UI's callbacks into operations | Yes |
@@ -125,9 +119,9 @@ lantern-screen (Rust, one process, about 20 MB)                 lantern run (Pyt
 | `sleep.rs`, `backlight.rs` | Dim, off, lock and what wakes the screen (section 9); the backlight in sysfs | Yes, tested; the backlight not yet on a panel |
 | `shots.rs` | A scripted tour against a running service, written as PNGs, with the numbers in section 5 | Yes |
 | `input/` | evdev touch (with `touch_calibration`), keyboards (with the gb or us keymap), the GPIO button | Built: `src/touch.rs`, `src/evdev.rs`, `src/button.rs` |
-| `wake.rs` | The wake word, off unless `wake_word` is set (docs/configuration.md): the phrase is found on the desk, then a voice message that ends by itself | Not yet |
-| `voice.rs` | `arecord` while the button or the screen is held, sent as `voice.*` | Not yet |
-| `speech.rs` | Spoken replies (PCM frames) to `aplay` | Not yet |
+| `wake.rs` | The wake word, off unless `wake_word` is set (docs/configuration.md): the phrase is found on the desk, then a voice message that ends by itself | Yes |
+| `voice.rs` | `arecord` while the button or the screen is held, sent as `voice.*` | Yes |
+| `speech.rs` | Spoken replies (PCM frames) to `aplay` | Yes |
 
 Threads: the UI thread owns Slint and the model. The link and media threads never touch Slint;
 they hand results to the UI thread with `slint::invoke_from_event_loop`. Nothing blocks the UI
@@ -135,14 +129,13 @@ thread, so a slow picture or a reconnecting socket never stalls a frame.
 
 ## 3. Talking to the service
 
-No protocol change is needed. The screen is exactly what `lantern display` is today: a screen
-client of `ws://127.0.0.1:8765/ws`.
+The screen is a client of `ws://127.0.0.1:8765/ws`.
 
 - **The token** comes from `/run/lantern/start-url`, which the service writes at every start
   (`LANTERN_URL_FILE` overrides it). The screen runs as the `kiosk` account, which can read it.
   `--url ws://127.0.0.1:8765/ws?t=dev` connects to a development service.
 - **Events in, operations out**, as JSON. Operations that need an answer carry `req`, and the
-  screen waits for the matching `result`. It sends `alive` every 10 s (the watchdog), and
+  screen waits for the matching `result`. It sends `alive` every 10 s, and
   `screen` with `chat` or `lock` as it changes.
 - **Bytes** come over HTTP on the same port with `?t=<token>`: `/media/<id>`, `/avatar/<profile>`
   and `/proxy/image?url=...`. The screen never reaches the network itself (rule 2): remote
@@ -153,14 +146,14 @@ client of `ws://127.0.0.1:8765/ws`.
   (paragraph, heading, list item, quote, code, rule, table, picture). Inline HTML is shown as
   the text it is. Each paragraph's runs are rebuilt as escaped Markdown for Slint's `StyledText`,
   which therefore never sees Hermes's own markup (Slint's parser accepts a few HTML tags; this
-  keeps them out). Links become a QR code to scan with a phone, as now.
+  keeps them out). Links are shown as their text; nothing opens.
 - **Approvals** are answered only with `once` or `deny`, and the service enforces that (rule 4).
   The screen adds its own care, below.
 
 - **Hermes looking at the screen.** The screen says `capture.able` when it connects (not in a
   desktop window, which Slint draws itself), and answers `capture` with a PNG of the frame it
   last sent to the panel, 120 ms after asking so any change in flight is drawn first. It refuses
-  while locked, resting, recording or typed into, as the small display does; the service has
+  while locked, resting, recording or typed into; the service has
   already checked the owner's `hermes_screenshots`.
 
 One addition is worth making later, protocol first (rule 5): `hello` from a screen could say what
@@ -178,7 +171,7 @@ the panel.
 |---|---|---|
 | DRM, page flip | Touch Display 2 (`vc4-kms-v3d`) | Two XRGB8888 dumb buffers, flipped at vsync (60 Hz). The dirty region is copied into the back buffer before the flip. The panel is 720x1280 portrait, so the renderer turns the picture (`set_rendering_rotation`), which costs nothing |
 | DRM, damage | SPI panel on `mipi-dbi-spi` | One RGB565 dumb buffer, then `DRM_IOCTL_MODE_DIRTYFB` with the dirty rectangle. Only that rectangle crosses the SPI bus |
-| fbdev | SPI panel on `fbtft` (what `install.sh --small-display` sets up today; `/dev/fb0` on the desk's kernel 6.18, which has no other framebuffer, so the screen finds it by its driver's name) | `mmap`, and only the dirty rows are written. fbtft's deferred I/O sends the rows whose memory changed, full width. (A `write()` to an fbtft device marks the whole panel dirty, so writes are only the fallback) |
+| fbdev | SPI panel on `fbtft` (the installer's `--overlay` lines; `/dev/fb0` on the desk's kernel 6.18, which has no other framebuffer, so the screen finds it by its driver's name) | `mmap`, and only the dirty rows are written. fbtft's deferred I/O sends the rows whose memory changed, full width. (A `write()` to an fbtft device marks the whole panel dirty, so writes are only the fallback) |
 | Window | A development machine | Slint's winit backend, same `.slint` |
 | PNG | Tests, screenshots, `look_at_screen` | The same renderer into memory, written as PNG; 16-bit output is quantised exactly as the panel would show it |
 
@@ -286,7 +279,7 @@ Motion says what is happening; it is never decoration. What moves:
 |---|---|---|---|
 | The state light: calm, breathing while Hermes works, warm when it needs you, grey when away | Behind the avatar, top left | 60 fps, crossfade between states | A pre-dithered picture, stepped at 12 fps, header strip only |
 | The avatar's ring while working, the thinking dots | Header | 60 fps | 15 fps |
-| A reply being written, at reading pace (the pacer from `ui/src/pacer.ts`) | The last lines of the chat | Each new word | Each new word, its line only |
+| A reply being written, at reading pace  | The last lines of the chat | Each new word | Each new word, its line only |
 | A new message: up 8 px and in | The message | 180 ms | Cut |
 | The approval card rising, the hold-to-allow fill | Bottom of the screen | 220 ms, 60 fps | 120 ms, 30 fps; the fill at 30 fps (a 160x36 region) |
 | Chat to lock screen and back | Whole screen | 300 ms crossfade | Cut |
@@ -299,7 +292,7 @@ timer at the rate the panel affords rather than Slint's every-frame tick, so on 
 one small strip a few times a second.
 
 On 16-bit colour, wide dark gradients band. The state light stays small and bright near its
-centre, as in `mini.css`, and on SPI it is drawn as a picture dithered once per colour instead of
+centre and on SPI it is drawn as a picture dithered once per colour instead of
 a live gradient.
 
 ## 8. One layout for every size, and input
@@ -309,14 +302,14 @@ type scale:
 
 | Class | Logical size | Scale | Layout |
 |---|---|---|---|
-| `mini` | 480 or less on both sides: 320x240, 240x320, 480x320 | 1 | One column. A 40 px header: the avatar with its state light, Hermes's name or what it is doing, the time. Drawers from the right. PR #3's `mini.css` is the reference |
-| `wide` | Landscape, wider than 480: 1280x720 at scale 2 is 640x360 | 2 on the Touch Display 2 | The panel beside the chat (`Presence.tsx`): avatar, clock or tools, actions |
+| `mini` | 480 or less on both sides: 320x240, 240x320, 480x320 | 1 | One column. A 40 px header: the avatar with its state light, Hermes's name or what it is doing, the time. Drawers from the right. |
+| `wide` | Landscape, wider than 480: 1280x720 at scale 2 is 640x360 | 2 on the Touch Display 2 | The panel beside the chat: avatar, clock or tools, actions |
 | `tall` | Portrait, taller than 480 | 2 | A top bar over the chat |
 
 The `.slint` components are shared; a `Layout` global carries the class and sizes, and the
 few places that differ (header or panel, drawer or sheet) switch on it.
 
-**Touch.** evdev, as the Python display reads it now: the Touch Display 2's capacitive panel, or
+**Touch.** evdev: the Touch Display 2's capacitive panel, or
 the ILI9341's resistive layer through `ads7846` with the saved `touch_calibration`. Touches
 become Slint pointer events, so scrolling and buttons work as they do on a desktop. Built
 (`src/touch.rs`): a press needs enough pressure and two readings that agree, and ends 60 ms after
@@ -336,7 +329,7 @@ picture while anything is being typed. **Stop** in the header ends a reply being
 **Longer answer** is in the menu; the sides of a picture step to the next; lists have a cross.
 
 **Keyboard.** evdev with the gb or us keymap (from `/etc/default/keyboard` or `display_keymap`),
-grabbed so keys never reach the console, as in PR #5. The Logitech K380 is a Bluetooth HID
+grabbed so keys never reach the console. The Logitech K380 is a Bluetooth HID
 device, so it is one more `/dev/input/event*`, found again when it reconnects. The keys, as the
 prototype has them (`screen/src/keys.rs`):
 
@@ -416,17 +409,11 @@ The same rule holds for the other inputs:
   or Space answers the one in focus as it is let go (only if it went down on this card once it
   was listening), and Esc denies.
 
-PR #5 made the small display's button **tap = allow once** by default (`button_approval =
-"tap"`). That does not meet the rule above, so the native screen has only the hold behaviour,
-and the stack's default is `hold` now (PR #14); `tap` stays for the Python display alone. The
-small display keeps its own tap and hold for now and does not read the three gesture settings.
-
 ## 9. Sleep
 
 The screen sleeps on its own, with the settings the service already has (`brightness`,
-`dim_after_s`, `off_after_s`, `lock_after_s`, `quiet_start`, `quiet_end`; PR #6 moves them into
-`[sleep]` in `settings.toml`). Today the web screen and the Python display only draw a dark
-screen; the native screen switches the backlight off.
+`dim_after_s`, `off_after_s`, `lock_after_s`, `quiet_start`, `quiet_end`), and switches the
+backlight off.
 
 | When | The screen | The backlight |
 |---|---|---|
@@ -447,12 +434,11 @@ screen; the native screen switches the backlight off.
   (or a dark veil for dim) and stops drawing. The `--backlight` option, and `display_backlight`
   in `[display]`, choose a device when there are several; `none` turns this off. A udev rule
   (`SUBSYSTEM=="backlight"`, giving the `video` group write access to `bl_power` and
-  `brightness`) lets the `kiosk` account switch it without root: `screen/device/` installs it
-  for now, and it moves to `device/system/` with step 1.
+  `brightness`) lets the `kiosk` account switch it without root: `screen/device/` installs it.
 - **On the desk's ILI9341** (fbtft, kernel 6.18), as found on the Pi: the overlay's `led_pin`
   makes `/sys/class/backlight/fb_ili9341`, with `max_brightness` 0, so it is on or off and
   nothing between; dim is the veil. `bl_power` is root's until the rule above. `FBIOBLANK` fails
-  with `EINVAL`, so the Python display's "off" has only ever drawn black, with the backlight on.
+  with `EINVAL`.
 
 **Waking.** Any touch, key or button press wakes the screen, and **the waking input does
 nothing else**: while the screen is dim or off, a layer over everything takes the first touch,
@@ -465,7 +451,7 @@ Hermes wakes it when it needs you: a prompt (an approval or a question) at any t
 scheduled off period, and a new message (`attention`) outside quiet hours.
 
 **A schedule.** Quiet hours already exist (`quiet_start`, `quiet_end`): in them the screen goes
-straight from on to off and messages do not wake it. The native screen adds one setting,
+straight from on to off and messages do not wake it. One more setting does more,
 `off_during_quiet` in `[sleep]` (in `settings.toml`, `hello.settings` and `docs/configuration.md`
 since this PR):
 
@@ -478,8 +464,7 @@ off_during_quiet = true   # off overnight: nothing from Hermes lights it, and a 
 
 With `off_during_quiet`, the screen stays off for the whole quiet period, even with a prompt
 waiting (the card is there in the morning; Hermes's own approval timeout still applies), and a
-touch, key or press lights it for 30 seconds at a time. An older service that does not send the
-key reads as false. The web screen and the Python display keep quiet hours as before.
+touch, key or press lights it for 30 seconds at a time.
 
 ## 10. Looks, colours and settings
 
@@ -490,32 +475,28 @@ the result:
 
 | The screen needs | It comes from | Notes |
 |---|---|---|
-| Colours | `hello.theme` and `theme` events: `{from, preset, accent, on_accent, background, aura: {idle, working, waiting}}` | Already checked for contrast and black edges by `theme.py`. The screen fills in its surfaces and text from these, as `ui/src/app.tsx` does: accent everywhere, background and aura in the dark theme only |
-| Dark, light or auto, text size, sleep, lock, quiet hours, the button | `hello.settings` and `settings` events | The same keys the web screen and the display read today, plus `off_during_quiet` (section 9) |
-| Typeface | the `font` setting | The screen loads the family's files from `/etc/lantern/fonts/<Family>/` (at most 12 `.ttf` or `.otf` files of 8 MB each, the folder's name being the family's; or a family the system has) into its font collection when `font` changes, with no restart (Chromium needs `fc-cache` and a restart). A family Hermes downloads (`install_font`, PR #18) lands there too. Its own fonts, Inter and JetBrains Mono (OFL), are built in |
-| Which panel, rotation, which touch device, keyboards, keymap | `[display]` in `settings.toml`: `display_fb`, `display_rotate`, `display_touch`, `display_keys`, `display_keymap`, `display_theme` | File only, read once at start, exactly as `lantern display` reads them now. This is the only part of the file the screen reads |
+| Colours | `hello.theme` and `theme` events: `{from, preset, accent, on_accent, background, aura: {idle, working, waiting}}` | Already checked for contrast and black edges by `theme.py`. The screen fills in its surfaces and text from these: accent everywhere, background and aura in the dark theme only |
+| Dark, light or auto, text size, sleep, lock, quiet hours, the button | `hello.settings` and `settings` events | `off_during_quiet` is in section 9 |
+| Typeface | the `font` setting | The screen loads the family's files from `/etc/lantern/fonts/<Family>/` (at most 12 `.ttf` or `.otf` files of 8 MB each, the folder's name being the family's; or a family the system has) into its font collection when `font` changes, with no restart. A family Hermes downloads (`install_font`) lands there too. Its own fonts, Inter and JetBrains Mono (OFL), are built in |
+| Which panel, touch device, keyboards, keymap, backlight | `[display]` in `settings.toml`: `display_fb`, `display_touch`, `display_keys`, `display_keymap`, `display_backlight` | File only, read once at start. This is the only part of the file the screen reads |
 
-So a look file written by hand or by Hermes changes the native screen within the same two
-seconds it changes the web screen, with nothing new in the config work. `display_font` stays the
-Python display's alone (PSF fonts are for the character grid). The `accent` setting colours the
-native screen too, when the look has no accent of its own: amber, green, blue, white or a hex
-colour, with the words on it chosen light or dark by its brightness. What the native screen
-would add to the schema, through the config work rather than here: `motion` (`auto`, `full`,
-`light`, `off`) and `screen_fps`. `off_during_quiet` (section 9) and `display_backlight` are in
-the schema already, from this PR.
+So a look file written by hand or by Hermes changes the screen within two seconds. The `accent`
+setting colours it when the look has no accent of its own: amber, green, blue, white or a hex colour,
+with the words on it chosen light or dark by its brightness. Possible later: `motion` (`auto`, `full`,
+`light`, `off`) and `screen_fps`.
 
 ### What Hermes changes, as it changes it
 
-Everything Hermes can do to the desk through its tools (PR #17's `lock_screen`,
-`change_settings`, `restore_defaults`, `new_chat`, `open_chat`, PR #18's fonts, and the widgets
+Everything Hermes can do to the desk through its tools (`lock_screen`,
+`change_settings`, `restore_defaults`, `new_chat`, `open_chat`, fonts, and the widgets
 and looks before them) reaches the screen as the events it already reads, and shows at once:
 
-| Hermes | The native screen |
+| Hermes | The screen |
 |---|---|
 | `lock_screen` | A `lock` event: the lock screen at once, closing the menu, a picture or the chats list and dropping a recording. With `screen_off`, the backlight goes off too, and stays off through Hermes's own events until a person touches the desk or Hermes asks something |
 | `change_settings`, `restore_defaults` | A `settings` event: text size, theme, accent, font, sleep and the rest apply where they are, and an open menu shows the new values |
 | `set_theme`, `reset_theme` | A `theme` event: colours, the aura and widget colours |
-| `set_widgets`, `put_widget`, `update_widget_data`, `remove_widget` | A `widgets` event: the lock screen's cards, each in its own colours when it has a `style` (an accent for its number and title, a darker card), as the web lock screen draws them |
+| `set_widgets`, `put_widget`, `update_widget_data`, `remove_widget` | A `widgets` event: the lock screen's cards, each in its own colours when it has a `style` (an accent for its number and title, a darker card) |
 | `new_chat`, `open_chat` | The chat events every screen gets |
 | `install_font` with `use` | A `settings` event naming the new family, whose files are in `/etc/lantern/fonts/` by then |
 
@@ -564,43 +545,30 @@ closes it.
   setting's system fonts, is opened at run time if present and skipped if not. The repository is public, so GitHub's free
   `ubuntu-24.04-arm` runners are the fallback if zig ever gets in the way (a native build there
   links against glibc 2.39, which Bookworm lacks).
-- **CI** (`.github/workflows/screen.yml`, in this PR): `cargo fmt --check`, `clippy`,
+- **CI** (`.github/workflows/screen.yml`): `cargo fmt --check`, `clippy`,
   `cargo test` (the model, Markdown, the button's and sleep's rules, the light, the scaler), the
-  screenshot tour against the stand-in Hermes (its PNGs kept as an artifact), then the release
-  build for aarch64, also kept as an artifact. The screenshots are not compared with saved ones
+  screenshot tour against the stand-in Hermes (its PNGs kept as an artifact).
+  `ci.yml` makes the release build for aarch64 and the bundle. The screenshots are not compared with saved ones
   yet; that comes once the design settles.
 - **Release**: `device/build-bundle.sh` takes the aarch64 binary into the bundle as
-  `bin/lantern-screen`; the bundle is signed with minisign as now, so the device's update and
+  `screen/lantern-screen`, with its unit and installer; the bundle is signed with minisign as now, so the device's update and
   rollback (PLAN section 6) cover the screen too.
 - **On the device**: `lantern-screen.service`, as the `kiosk` account in `video`, `render`,
-  `input` and `audio`, after `lantern.service`; `Restart=always`, and a systemd watchdog in place
-  of the kiosk's `alive` watchdog. It replaces `lantern-kiosk.service` and
-  `lantern-display.service`.
+  `input` and `audio`, after `lantern.service`; `Restart=always` with no limit, since
+  nothing else draws on the panel. `docs/small-display.md` ("If the screen stops") says what happens
+  then.
 
-## 12. Moving over, and what goes
+## 12. What the older screens had
 
-| Step | What | Done when |
-|---|---|---|
-| 0 | This proposal and the prototype in `screen/` (this PR). Nothing on the device changes | Jack agrees the direction and the licence |
-| 1 | **The small display first**, the Pi on the desk now: fbdev presenter, evdev touch, keys and the button, voice, setup, sign-in and pairing screens, the fresh chat and earlier chats (PR #7). `install.sh --screen native` next to `--small-display` | Runs on the ILI9341 on fbtft and mipi-dbi, measured; `docs/tested.md` says so |
-| 2 | **The Touch Display 2**: the wide layout, sheets (settings, chats, profiles), the message menu, slash command palette, link cards and QR, audio player and spoken replies, an on-screen keyboard (the largest new piece), code highlighting | Everything in the README's feature table works on the native screen |
-| 3 | **Native by default** for both panels, the old two kept one release as `--screen web` and `--screen text` | One release with no regressions reported |
-| 4 | **Remove the duplicates** (below) | `make test` and CI no longer build or test them |
+The older screens could do some things this one does not do yet. Each would be new work here, not a
+file to bring back:
 
-What step 4 removes:
-
-- `ui/` entirely: the Preact app, its mock, Vitest and Playwright tests, `package.json`.
-- `src/lantern/display/` except `talk.py`, `mic.py` and `link.py` (`lantern talk` stays a
-  command), and `src/lantern/fonts/` (Terminus).
-- `device/kiosk.sh`, `device/console.sh` if nothing else needs it, cage, Chromium and the emoji
-  fonts from `install.sh`; `lantern-kiosk.service` and `lantern-display.service`.
-- In `bridge.py`, serving the built UI (`/`, `/assets/...` and the cookie); `/ws`, `/media`,
-  `/proxy/image` and `/avatar` stay.
-- `docs/small-display.md` and the UI parts of the README become `docs/screen.md`; AGENTS.md's
-  layout table and rules 3 and 8 are updated.
-
-The service, the local API, `settings.toml`, looks, widgets, voice and the MCP server do not
-change.
+- QR codes for links and files, link cards, and a player for audio the agent sends;
+- reacting to a message, quoting it, editing and sending it again, and copying it;
+- a list of Hermes's commands as you type `/` (typing the whole command works), search in the chat
+  list, and a switcher for bots (`lantern bot` does it);
+- the pairing QR code on the panel (`lantern pair` prints the address and code over SSH);
+- the Touch Display 2 and other DSI or HDMI panels through DRM (section 4).
 
 ## 13. Testing against a real Hermes
 
@@ -654,8 +622,7 @@ Jack's answers, December 2026:
 
 1. **GPLv3 for `screen/`**: yes. `screen/` is GPL-3.0-only and the rest of Lantern stays MIT
    (section 1). The Slint layer stays thin, so a change of toolkit stays possible.
-2. **The button on approvals**: hold, everywhere. The stack's `button_approval` already defaults
-   to `hold` (PR #14). The native screen has only that behaviour; `tap` is not offered there.
+2. **The button on approvals**: hold, everywhere. There is no other setting.
 3. **SPI driver**: stay on fbtft for now. mipi-dbi-spi is a separate experiment, later.
 4. **The test Hermes**: yes, a separate, sandboxed Hermes for live tests, never the real one,
    which has email. Until it exists, the tests on the desk use the stand-ins through

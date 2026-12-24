@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-only
-# Replies read aloud on a Bluetooth speaker, for a desk with the native screen. Run as root:
+# Replies read aloud on a Bluetooth speaker. Run as root:
 #
 #   sudo bash speaker.sh ADDRESS     the speaker, already paired (bluetoothctl devices Paired)
 #   sudo bash speaker.sh --undo      as it was before

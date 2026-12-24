@@ -18,7 +18,7 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// From `ws://127.0.0.1:8765/ws?t=...` or the kiosk's start URL `http://127.0.0.1:8765/?t=...`.
+    /// From `ws://127.0.0.1:8765/ws?t=...` or this boot's start URL `http://127.0.0.1:8765/?t=...`.
     pub fn parse(url: &str) -> Option<Endpoint> {
         let rest = url.trim().split_once("://")?.1;
         let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -80,7 +80,7 @@ pub fn run(endpoint: impl Fn() -> Option<Endpoint>, ops: Receiver<Value>, delive
                                 if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                             Err(_) => break 'open,
                         }
-                        // The kiosk watchdog's heartbeat, every 10 s.
+                        // A heartbeat, every 10 s.
                         if alive.elapsed() > Duration::from_secs(10) {
                             alive = Instant::now();
                             if socket.send(tungstenite::Message::text(json!({"op": "alive"}).to_string())).is_err() {

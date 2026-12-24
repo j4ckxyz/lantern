@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Replies read aloud: the service turns a reply into sound (`speech.*`, docs/local-api.md) and
 //! this plays it with `aplay`, on the device the `speaker` setting names (a Bluetooth speaker
-//! through BlueALSA, say). Without that setting the native screen is silent.
+//! through BlueALSA, say). Without that setting the screen is silent.
 //!
 //! Anyone in the room hears it, so only an answer to something asked at this desk is read out
 //! ([`Asked`]), and never from the clock (bind.rs).

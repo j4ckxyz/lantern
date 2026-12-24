@@ -1,5 +1,5 @@
 /*
- * lantern-touch: the small display's touch layer (an XPT2046, which Linux drives as an ADS7846)
+ * lantern-touch: the small panel's touch layer (an XPT2046, which Linux drives as an ADS7846)
  * on the Pi's second SPI bus, SPI1, with a wire for each of its five pins. The display keeps SPI0
  * to itself, so nothing has to be joined or soldered (docs/small-display.md).
  *

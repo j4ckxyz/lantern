@@ -25,14 +25,11 @@ def test_every_setting_is_described_and_checked():
         assert section in config.SECTIONS and about and not about.endswith("."), key
         assert config.allowed(key), key
         assert config.check_setting(key, default) == default, key  # every default is a valid value
-    # The display's start-up variables come from the file; display_font is a screen setting too,
-    # because the display follows it while it runs.
-    assert set(config.DISPLAY_ENV) - {"display_font"} <= set(config.FILE_DEFAULTS)
-    assert "display_font" in config.SETTINGS_DEFAULTS
+    assert not set(config.RETIRED) & set(config.ALL_DEFAULTS)
 
 
 def test_typed_values_are_read_and_refusals_say_why():
-    assert config.parse_setting("sounds", "on") is True
+    assert config.parse_setting("now_playing", "on") is True
     assert config.parse_setting("read_aloud", "False") is False
     assert config.parse_setting("dim_after_s", "300") == 300
     assert config.parse_setting("brightness", "0.5") == 0.5
@@ -42,17 +39,17 @@ def test_typed_values_are_read_and_refusals_say_why():
     assert config.parse_setting("default_profile", "  coder ") == "coder"
     assert config.parse_setting("stt_providers", "groq, deepinfra") == ["groq", "deepinfra"]
     assert config.parse_setting("stt_providers", '["groq"]') == ["groq"]
-    assert config.parse_setting("display_rotate", "270") == 270
     assert config.parse_setting("button", "F13") == "f13"
     assert config.parse_setting("theme", '"light"') == "light"  # TOML's own form works too
     assert config.parse_setting("off_during_quiet", "yes") is True
     assert config.parse_setting("display_backlight", "fb_ili9341") == "fb_ili9341"
     assert config.parse_setting("display_backlight", "none") == "none"
-    for key, text, says in [("theme", "purple", '"dark", "light" or "auto"'), ("sounds", "maybe", "true or false"),
+    for key, text, says in [("theme", "purple", '"dark", "light" or "auto"'), ("read_aloud", "maybe", "true or false"),
                             ("brightness", "3", "from 0.05 to 1"), ("dim_after_s", "-1", "seconds"),
                             ("quiet_start", "7am", "HH:MM"), ("mic", "hw:0; rm -rf /", "ALSA"),
                             ("touch_calibration", "1,2,3", "six numbers"), ("nope", "1", "no setting called nope"),
-                            ("display_rotate", "45", "0, 90, 180 or 270"), ("button", "a", "never types"),
+                            ("display_rotate", "90", "no longer has"), ("button", "a", "never types"),
+                            ("button", "30", "never types"),
                             ("stt_model", "a b", "OpenRouter model"), ("stt_providers", "groq;x", "providers"),
                             ("display_backlight", "/sys/class/backlight/../../etc", "/sys/class/backlight"),
                             ("display_backlight", "a b", "/sys/class/backlight")]:
@@ -156,7 +153,7 @@ def test_the_button_s_gestures_can_never_leave_it_stuck(tmp_path, monkeypatch):
         assert path.read_text() == text
     config.write_settings({"button_press": "next", "button_double": None, "button_hold": None})
     assert config.read_settings_file(path) == ({"button_press": "next"}, [])
-    labels = {r["key"]: r for r in config.describe({}, [], [], {})["settings"]}
+    labels = {r["key"]: r for r in config.describe({}, [], [], [])["settings"]}
     assert labels["button_hold"]["shown"] == "Talk" and labels["button_hold"]["hermes"]
     assert [c["label"] for c in labels["button_double"]["choices"]] == ["Nothing", "OK", "Next", "Back", "The menu"]
 
@@ -169,7 +166,7 @@ def test_what_a_desk_set_before_is_carried_over_once(tmp_path, monkeypatch):
     assert config.load_settings()["theme"] == "light"  # before there is a file: settings.json
     path = config.ensure_settings_file()
     assert path == tmp_path / "settings.toml"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o644  # no secrets: the small display's account reads it
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644  # no secrets: the screen's account reads it
     assert config.read_settings_file(path) == ({"theme": "light", "dim_after_s": 300, "stt_model": "openai/whisper-1"}, [])
     assert not (tmp_path / "settings.json").exists() and (tmp_path / "settings.json.old").exists()
     assert config.load_settings()["dim_after_s"] == 300
@@ -179,18 +176,33 @@ def test_what_a_desk_set_before_is_carried_over_once(tmp_path, monkeypatch):
     assert config.read_settings_file(config.ensure_settings_file()) == ({}, [])
 
 
-def test_the_small_display_s_settings_come_from_the_file_first(tmp_path, monkeypatch):
+def test_what_the_small_display_was_set_to_is_carried_over(tmp_path):
     defaults = tmp_path / "lantern-display"
-    defaults.write_text("# comment\nLANTERN_DISPLAY_FB=fb_ili9341\nLANTERN_DISPLAY_ROTATE=0\nLANTERN_DISPLAY_THEME=\n"
+    defaults.write_text("# comment\nLANTERN_DISPLAY_FB=fb_ili9341\nLANTERN_DISPLAY_ROTATE=90\nLANTERN_DISPLAY_THEME=\n"
                         "LANTERN_DISPLAY_TOUCH=off\nLANTERN_DISPLAY_MIC=plughw:CARD=Device,DEV=0\n"
                         "LANTERN_DISPLAY_KEYMAP=uk\n")
-    assert config.read_display_defaults(defaults) == {"display_fb": "fb_ili9341", "display_rotate": 0,
-                                                      "display_touch": "off", "mic": "plughw:CARD=Device,DEV=0"}
-    monkeypatch.setenv("LANTERN_CONFIG", str(tmp_path))
-    config.write_settings({"display_rotate": 90, "display_keymap": "gb"})
-    environ = {"LANTERN_DISPLAY_ROTATE": "0", "LANTERN_DISPLAY_FB": "fb_ili9341"}
-    assert config.apply_display_settings(environ) == {"LANTERN_DISPLAY_ROTATE": "90", "LANTERN_DISPLAY_KEYMAP": "gb"}
-    assert environ == {"LANTERN_DISPLAY_ROTATE": "90", "LANTERN_DISPLAY_FB": "fb_ili9341", "LANTERN_DISPLAY_KEYMAP": "gb"}
+    assert config.read_display_defaults(defaults) == {"display_fb": "fb_ili9341", "display_touch": "off",
+                                                      "mic": "plughw:CARD=Device,DEV=0"}
+
+
+def test_a_file_from_before_the_old_screens_went_is_read_and_kept(tmp_path, monkeypatch, capsys):
+    """An update keeps settings.toml: what only the old screens read is passed over without a word,
+    everything else is used, and the lines stay for the version before, if the desk goes back to it."""
+    monkeypatch.setenv("LANTERN_HOME", str(tmp_path))
+    path = tmp_path / "settings.toml"
+    old = ('schema = 1\n[screen]\ntheme = "light"\n[sound]\nsounds = true\nsound_volume = 0.2\n[keys]\n'
+           'button_approval = "tap"\nbutton = "f13"\n[display]\ndisplay_rotate = 90\ndisplay_theme = "mono"\n'
+           'display_font = "vga"\ndisplay_keymap = "gb"\ntouch_calibration = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]\n')
+    path.write_text(old)
+    kept = {"theme": "light", "button": "f13", "display_keymap": "gb", "touch_calibration": [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]}
+    assert config.read_settings_file(path) == (kept, [])
+    assert config.migrate_settings_file() == [] and path.read_text() == old
+    assert cli.main(["config", "check"]) == 0
+    capsys.readouterr()
+    config.write_settings({"theme": "dark"})
+    assert path.read_text() == old.replace('theme = "light"', 'theme = "dark"', 1)
+    assert cli.main(["config", "set", "sounds=on"]) == 1
+    assert "no longer has" in capsys.readouterr().err
 
 
 def test_the_desk_s_own_file_is_in_etc_lantern_once_it_may_be(tmp_path, monkeypatch):
@@ -221,8 +233,8 @@ def test_lantern_config(tmp_path, monkeypatch, capsys):
     assert config.read_settings_file(path)[0]["theme"] == "light"  # nothing half-applied
 
     assert cli.main(["config", "set", "accent", "green"]) == 0  # KEY VALUE works for one
-    assert cli.main(["config", "set", "display_rotate=90"]) == 0
-    assert "sudo systemctl restart lantern-display" in capsys.readouterr().out
+    assert cli.main(["config", "set", "display_keys=off"]) == 0
+    assert "sudo systemctl restart lantern-screen" in capsys.readouterr().out
     assert cli.main(["config", "get", "dim_after_s"]) == 0
     assert capsys.readouterr().out.strip() == "300"
     assert cli.main(["config", "unset", "dim_after_s"]) == 0

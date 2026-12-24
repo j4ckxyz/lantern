@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Everything the service's events say (docs/local-api.md), as plain Rust.
 //!
-//! This is the one copy of the screen's state logic: the same rules as `ui/src/protocol/state.ts`
-//! and `src/lantern/display/model.py`, which go once the native screen replaces them.
+//! This is the one copy of the screen's state logic.
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -456,7 +455,7 @@ impl Model {
         written.chain(said).collect::<Vec<_>>().join("\n")
     }
 
-    /// The header's two lines (ui/src/components/Presence.tsx, MiniBar): while Hermes works, what
+    /// The header's two lines: while Hermes works, what
     /// it is doing and the tool it is running; otherwise its name and, with side chats, the chat.
     pub fn header_lines(&self) -> (String, String) {
         let name = self.name();
@@ -531,7 +530,7 @@ fn from<T: for<'de> Deserialize<'de> + Default>(v: Value) -> T {
     serde_json::from_value(v).unwrap_or_default()
 }
 
-/// A streamed reply written out at a reading pace (ui/src/pacer.ts): 40 to 80 characters a
+/// A streamed reply written out at a reading pace: 40 to 80 characters a
 /// second, catching up quickly when the model is far ahead.
 #[derive(Debug, Default, Clone)]
 pub struct Pacer {

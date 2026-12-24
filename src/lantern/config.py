@@ -16,7 +16,7 @@ service runs as the ``lantern`` system user on the device, else ``~/.config/lant
 
 The settings are a plain, commented file a person or an agent can edit, ``settings.toml``, in
 ``$LANTERN_CONFIG``, else ``/etc/lantern`` on the device, else the directory above. The service
-picks up a change within a few seconds, and writes the screens' own changes back into it line by
+picks up a change within a few seconds, and writes the screen's own changes back into it line by
 line, keeping everything else as it was. ``SETTINGS_INFO`` says what each setting does, and
 docs/configuration.md is the reference. No secret is ever in it.
 """
@@ -39,7 +39,7 @@ log = logging.getLogger("lantern.config")
 SYSTEM_HOME = Path("/var/lib/lantern")
 SYSTEM_CONFIG = Path("/etc/lantern")
 SETTINGS_FILE = "settings.toml"
-DISPLAY_DEFAULTS_FILE = Path("/etc/default/lantern-display")  # read once, into settings.toml
+DISPLAY_DEFAULTS_FILE = Path("/etc/default/lantern-display")  # from before settings.toml: read once, into it
 
 DEFAULTS: Dict[str, Any] = {
     "url": "",   # https://hermes.your-tailnet.ts.net (the Hermes dashboard)
@@ -55,8 +55,6 @@ DEFAULTS: Dict[str, Any] = {
 SETTINGS_DEFAULTS: Dict[str, Any] = {
     "text_size": "comfortable",
     "theme": "dark",
-    "sounds": False,
-    "sound_volume": 0.4,
     "speech_volume": 0.8,
     "speech_speed": 1.0,
     "read_aloud": False,
@@ -66,7 +64,7 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "quiet_start": "23:00",
     "quiet_end": "07:00",
     # Off for the whole of quiet hours: nothing from Hermes lights the screen, and a touch, key or
-    # press lights it for 30 seconds. The native screen reads it; the others keep quiet hours as before.
+    # press lights it for 30 seconds.
     "off_during_quiet": False,
     "touch_keyboard": "auto",
     "default_profile": "default",
@@ -76,10 +74,10 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # Off by default: the desk is one conversation with your agent, like talking to an assistant.
     # On, it shows profiles, side chats, New chat and compaction.
     "conversations": False,
-    "accent": "amber",  # the small display's and the native screen's highlight colour, when the look has none
-    "font": "",  # the touch screen's typeface; empty: Lantern's own
+    "accent": "amber",  # the highlight colour, when the look has none
+    "font": "",  # the screen's typeface; empty: Lantern's own
     "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
-    "touch_calibration": None,  # six numbers from `lantern display --calibrate`
+    "touch_calibration": None,  # six numbers, from calibrating on the screen
     # The desk offers itself to Hermes as an MCP server, so Hermes can set lock-screen widgets and
     # the desk's colours. Turning it off removes the desk from Hermes's MCP servers.
     "hermes_tools": True,
@@ -90,24 +88,18 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "short_reply_words": 0,
     # The lock screen (clock and widgets) after this long without use; 0 never.
     "lock_after_s": 120,
-    # What is playing on Spotify, on the native screen's lock screen, once `lantern spotify` has
+    # What is playing on Spotify, on the lock screen, once `lantern spotify` has
     # signed the desk in. Until then this does nothing.
     "now_playing": True,
-    # The small display without touch: the key that is the one button ("" for the usual ones: the
-    # button on the header, a mouse's left button, a small pad's keys), and what it does on an
-    # approval ("tap": a tap allows once and a hold denies; "hold": a tap moves between the two and
-    # a hold answers with the one shown).
+    # Without touch: the key that is the one button ("" for the usual ones: the button on the
+    # header, a mouse's left button, a small pad's keys).
     "button": "",
-    "button_approval": "hold",
-    # What the button's three gestures do on the native screen: a press, two presses, a long hold.
+    # What the button's three gestures do: a press, two presses, a long hold.
     # Allow once always takes a whole hold, whatever they are (docs/configuration.md, "The one
     # button's gestures").
     "button_press": "next",
     "button_double": "none",
     "button_hold": "talk",
-    # The small display's lettering: a folder in fonts/ ("" for Terminus, built in). A screen
-    # setting, unlike the other display_ ones, because the display follows it while it runs.
-    "display_font": "",
 }
 
 def home() -> Path:
@@ -169,17 +161,15 @@ _CHOICES = {
     "text_size": ("compact", "comfortable", "large"),
     "theme": ("dark", "light", "auto"),
     "touch_keyboard": ("auto", "always"),
-    "button_approval": ("tap", "hold"),
     "button_press": ("next", "ok", "back", "menu", "none"),
     "button_double": ("none", "ok", "next", "back", "menu"),
     "button_hold": ("talk", "ok", "next", "back", "menu", "none"),
-    "display_theme": ("", "dark", "light", "mono"),
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
 }
-_BOOLS = ("now_playing", "sounds", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
+_BOOLS = ("now_playing", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
           "off_during_quiet")
-_UNIT = {"sound_volume": (0.0, 1.0), "speech_volume": (0.0, 1.0), "speech_speed": (0.7, 1.6), "brightness": (0.05, 1.0),
+_UNIT = {"speech_volume": (0.0, 1.0), "speech_speed": (0.7, 1.6), "brightness": (0.05, 1.0),
          "wake_sensitivity": (0.05, 0.95)}
 _SECONDS = ("dim_after_s", "off_after_s", "lock_after_s")
 _TIMES = ("quiet_start", "quiet_end")
@@ -195,12 +185,11 @@ _FB_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_/.-]{0,63})$")
 # A backlight in /sys/class/backlight, by name or path; "none" for none. Never "..".
 _BACKLIGHT_RE = re.compile(r"^(|none|[A-Za-z0-9_/][A-Za-z0-9_/.:-]{0,79})$")
 _TOUCH_RE = re.compile(r"^(|[A-Za-z0-9_/][A-Za-z0-9_ /.:()-]{0,79})$")
-ACCENTS = ("amber", "green", "blue", "white")  # the small display's own highlight colours
+ACCENTS = ("amber", "green", "blue", "white")  # the highlight colours that have a name
 ACCENT_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 # A look's name: a file in themes/ (without .toml), or one of the desk's own (theme.PRESETS).
 LOOK_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-# A typeface by its family name, as fontconfig knows it: never quotes, brackets or semicolons,
-# since the screen puts it in its CSS.
+# A typeface by its family name: never quotes, brackets or semicolons.
 FONT_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9 ._-]{0,63})$")
 FONT_DIR_RE = re.compile(r"^(|[A-Za-z0-9][A-Za-z0-9._-]{0,63})$")  # a folder in fonts/
 THEMES_DIR = "themes"
@@ -208,24 +197,22 @@ FONTS_DIR = "fonts"
 
 # Settings only settings.toml (and `lantern config`) can change: no screen can, through the local
 # API, so none can move voice recordings to another model or provider, or turn the panel off. The
-# small display reads the display_* ones as it starts; they win over /etc/default/lantern-display.
+# screen reads the display_* ones as it starts.
 FILE_DEFAULTS: Dict[str, Any] = {
     "stt_model": DEFAULTS["stt_model"],
     "stt_providers": list(DEFAULTS["stt_providers"]),
     "stt_language": DEFAULTS["stt_language"],
-    # The native screen listens for this phrase, on the desk itself, while it is set. An open
+    # The screen listens for this phrase, on the desk itself, while it is set. An open
     # microphone is the owner's to turn on, so only the file can.
     "wake_word": "",
-    # What the native screen says aloud, anyone in the room hears: it is silent until this is set.
+    # What the screen says aloud, anyone in the room hears: it is silent until this is set.
     "speaker": "",
     "wake_sensitivity": 0.5,
     "display_fb": "",
-    "display_rotate": 0,
-    "display_theme": "",
     "display_touch": "",
     "display_keys": "",
     "display_keymap": "",
-    # The native screen switches this off when it sleeps (bl_power): "" for the panel's own.
+    # The screen switches this off when it sleeps (bl_power): "" for the panel's own.
     "display_backlight": "",
     # The desk's look: one of its own, or a file in themes/. Hermes's colours go over it.
     "colours": "lantern",
@@ -235,13 +222,18 @@ FILE_DEFAULTS: Dict[str, Any] = {
 }
 ALL_DEFAULTS: Dict[str, Any] = {**SETTINGS_DEFAULTS, **FILE_DEFAULTS}
 
+# Settings of the screens Lantern had before the one in screen/. A settings.toml that still sets one
+# is fine: it is passed over without a word, and left in the file for the older version to read if
+# the desk ever goes back to it.
+RETIRED = ("sounds", "sound_volume", "button_approval", "display_rotate", "display_theme", "display_font")
+
 # What Hermes may change through the desk's tools (deskhost.py): how the desk looks, sounds and
 # rests, and how it shows chats. Everything else is the owner's alone, for the reason given, which
 # is what Hermes is told if it tries (docs/configuration.md, "What Hermes may change").
-HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "sounds", "sound_volume", "speech_volume",
+HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "speech_volume",
                    "speech_speed", "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
                    "off_during_quiet", "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
-                   "short_reply_words", "display_font", "button_press", "button_double", "button_hold")
+                   "short_reply_words", "button_press", "button_double", "button_hold")
 _HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
 OWNER_ONLY: Dict[str, str] = {
     "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
@@ -249,14 +241,13 @@ OWNER_ONLY: Dict[str, str] = {
     "hermes_tools": "Which tools Hermes has is the owner's to decide.",
     "hermes_screenshots": "Whether Hermes may see the screen is the owner's to decide, in settings.toml only.",
     "button": "It decides how approvals are answered, which is the owner's alone.",
-    "button_approval": "It decides how approvals are answered, which is the owner's alone.",
     "stt_model": "Where voice messages are sent is the owner's to decide.",
     "stt_providers": "Where voice messages are sent is the owner's to decide.",
     "stt_language": "Where voice messages are sent is the owner's to decide.",
     "wake_word": "When the microphone is open is the owner's to decide, in settings.toml only.",
     "wake_sensitivity": "When the microphone is open is the owner's to decide, in settings.toml only.",
-    "mic": _HARDWARE, "speaker": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE, "display_rotate": _HARDWARE,
-    "display_theme": _HARDWARE, "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
+    "mic": _HARDWARE, "speaker": _HARDWARE, "touch_calibration": _HARDWARE, "display_fb": _HARDWARE,
+    "display_touch": _HARDWARE, "display_keys": _HARDWARE, "display_keymap": _HARDWARE,
     "display_backlight": _HARDWARE,
 }
 
@@ -268,11 +259,12 @@ def hermes_may_not(key: str) -> str:
     if key not in ALL_DEFAULTS:
         return f"There is no setting called {key}."
     return OWNER_ONLY.get(key, "It is the owner's to change.")
-# Each display_* setting, and the variable in /etc/default/lantern-display it stands for.
-DISPLAY_ENV = {"display_fb": "LANTERN_DISPLAY_FB", "display_rotate": "LANTERN_DISPLAY_ROTATE",
-               "display_theme": "LANTERN_DISPLAY_THEME", "display_touch": "LANTERN_DISPLAY_TOUCH",
+
+
+# The variables /etc/default/lantern-display set, before settings.toml, and the setting each became.
+DISPLAY_ENV = {"display_fb": "LANTERN_DISPLAY_FB", "display_touch": "LANTERN_DISPLAY_TOUCH",
                "display_keys": "LANTERN_DISPLAY_KEYS", "display_keymap": "LANTERN_DISPLAY_KEYMAP",
-               "display_font": "LANTERN_DISPLAY_FONT"}
+               "mic": "LANTERN_DISPLAY_MIC"}
 
 # The file's sections, in order, and what each is for. A setting may be written in any section (or
 # none): they are there for reading.
@@ -280,10 +272,10 @@ SECTIONS: Dict[str, str] = {
     "screen": "How the desk looks",
     "chats": "Who the desk talks to, and its chats",
     "sleep": "Resting, switching off and quiet hours",
-    "sound": "Sounds, and replies read aloud",
+    "sound": "Replies read aloud",
     "voice": "Voice messages, turned into text through OpenRouter. The key is never here: lantern stt-key",
     "keys": "A button or a keyboard, for a screen without touch",
-    "display": "The small display's panel. Read as it starts: sudo systemctl restart lantern-display",
+    "display": "The panel. Read as the screen starts: sudo systemctl restart lantern-screen",
     "hermes": "What the desk offers Hermes",
 }
 
@@ -295,44 +287,40 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "colours": ("screen", "The desk's look: lantern, ember, forest, ocean, rose, mono, or the name of a file "
                           "in themes/ beside this one. Hermes may put its own colours over it until it, or "
                           "this, changes again"),
-    "accent": ("screen", "The highlight colour on the small display and the native screen, when the look does not set one"),
-    "font": ("screen", "The touch screen's typeface: a font family installed on the desk, or one in fonts/ "
+    "accent": ("screen", "The highlight colour, when the look does not set one"),
+    "font": ("screen", "The screen's typeface: a font family installed on the desk, or one in fonts/ "
                        "beside this file. Empty: Lantern's own"),
-    "brightness": ("screen", "The backlight. Not used yet"),
-    "touch_keyboard": ("screen", "When the native screen offers a keyboard of its own to a touch"),
+    "brightness": ("screen", "How bright the backlight is, on a panel whose backlight has levels"),
+    "touch_keyboard": ("screen", "When the screen offers a keyboard of its own to a touch"),
     "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
     "new_chat_after_s": ("chats", "Seconds with nothing new in the open chat before the desk shows a fresh one "
                                   "(the first message makes it, and the earlier chat is a key or tap away). "
                                   "14400 is 4 hours. 0: never"),
-    "conversations": ("chats", "On, the touch screen also shows the other bots, side chats, New chat and "
-                               "compaction. Off, the desk is one conversation with the default bot"),
+    "conversations": ("chats", "On, the screen also names the open chat and lists side chats. Off, the desk is one conversation with the default bot"),
     "short_replies": ("chats", "Ask Hermes for short but complete answers to what is sent from the desk. The "
                                "chat itself, shared with the phone and computer, is not changed"),
-    "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen that "
-                                   "sent the message shows at once (about 55 on the 2.8 inch panel)"),
-    "now_playing": ("sleep", "Show what is playing on Spotify on the native screen's lock screen, where anyone in "
+    "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen "
+                                   "shows at once (about 55 on the 2.8 inch panel)"),
+    "now_playing": ("sleep", "Show what is playing on Spotify on the lock screen, where anyone in "
                              "the room can see it. Needs lantern spotify once"),
-    "dim_after_s": ("sleep", "Seconds with nothing new before the small display rests on its lock screen (the "
+    "dim_after_s": ("sleep", "Seconds with nothing new before the screen rests on its lock screen (the "
                              "clock and widgets), if lock_after_s is not sooner. 0: never"),
-    "off_after_s": ("sleep", "Seconds with nothing new before the small display switches off. 0: never"),
+    "off_after_s": ("sleep", "Seconds with nothing new before the screen switches off. 0: never"),
     "lock_after_s": ("sleep", "Seconds without use before the screen shows its lock screen (the clock and "
-                              "widgets); the small display rests at this or dim_after_s, whichever is sooner. "
-                              "0: never"),
-    "quiet_start": ("sleep", "When quiet hours begin: the small display goes off at dim_after_s, and a "
+                              "widgets): at this or dim_after_s, whichever is sooner. 0: never"),
+    "quiet_start": ("sleep", "When quiet hours begin: the screen goes off at dim_after_s, and a "
                              "message in a chat it is not showing does not wake it"),
     "quiet_end": ("sleep", "When quiet hours end. They may run past midnight"),
     "off_during_quiet": ("sleep", "Keep the screen off for the whole of quiet hours, even with a question "
                                   "waiting: nothing from Hermes lights it, and a touch, key or press lights it "
-                                  "for 30 seconds. Read by the native screen only, so far"),
-    "read_aloud": ("sound", "Speak each reply as Hermes writes it. On the native screen, only answers to what was "
-                            "asked at the desk, and only with speaker set"),
-    "speaker": ("sound", "The native screen's speaker for replies read aloud, as an ALSA device "
+                                  "for 30 seconds"),
+    "read_aloud": ("sound", "Speak each reply as Hermes writes it: only answers to what was asked at "
+                            "the desk, and only with speaker set"),
+    "speaker": ("sound", "The speaker for replies read aloud, as an ALSA device "
                          "(screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks"),
     "speech_volume": ("sound", "How loud replies are read aloud"),
-    "speech_speed": ("sound", "How fast replies are read aloud on the native screen: 1 is the voice's own pace, and its "
+    "speech_speed": ("sound", "How fast replies are read aloud: 1 is the voice's own pace, and its "
                               "pitch stays the same"),
-    "sounds": ("sound", "Thinking sounds while Hermes works. Not used yet"),
-    "sound_volume": ("sound", "Their volume. Not used yet"),
     "mic": ("voice", "The microphone, as an ALSA device (arecord -L lists them). Empty: the first USB "
                      "microphone"),
     "stt_model": ("voice", "The OpenRouter speech-to-text model"),
@@ -340,37 +328,28 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "stt_language": ("voice", "The language you speak. Empty: detected, which is a little slower"),
     "wake_word": ("voice", "Say this to talk, with nothing to press: hey_hermes, hey_jarvis, alexa, hey_mycroft, "
                            "or the name of a model file in /opt/lantern-screen/wake. The microphone stays open, and the "
-                           "phrase is recognised on the desk itself. Read by the native screen only. Empty: off"),
+                           "phrase is recognised on the desk itself. Empty: off"),
     "wake_sensitivity": ("voice", "How readily the wake word is heard. Higher hears it more easily, and "
                                   "mistakes other things for it more often"),
     "button": ("keys", "The key that is the one button, everywhere: a key that never types. Empty: the "
                        "usual ones (the button on the header, a mouse's left button, a small pad's keys)"),
-    "button_approval": ("keys", "What the button does on an approval. hold: a press moves between Deny and "
-                                "Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a "
-                                "hold denies. The small display's; the native screen always asks for a hold"),
-    "button_press": ("keys", "The native screen: what a press of the button does. ok chooses, next moves on, "
+    "button_press": ("keys", "What a press of the button does. ok chooses, next moves on, "
                              "back goes back, menu opens the menu, none does nothing"),
     "button_double": ("keys", "What two quick presses do, as for a press. none: a press acts at once, not "
                               "waiting for a second"),
     "button_hold": ("keys", "What a long hold does, as for a press, or talk: push to talk. One gesture must move "
                             "on and one must choose; Allow once always takes a whole hold"),
-    "touch_calibration": ("display", "Six numbers lining the touch panel up with the picture, from lantern "
-                                     "display --calibrate. [] or not set: not calibrated"),
+    "touch_calibration": ("display", "Six numbers lining the touch panel up with the picture, from Line up "
+                                     "the stylus in the screen's menu. [] or not set: not calibrated"),
     "display_fb": ("display", "Which framebuffer is the panel: a driver's name such as fb_ili9341, or a "
                               "device such as /dev/fb1. Empty: found by itself"),
-    "display_rotate": ("display", "Turns the picture clockwise. Prefer the panel driver's own rotate=, which "
-                                  "turns touch with it"),
-    "display_theme": ("display", "The small display's colours, over theme. mono: for a one-colour panel. "
-                                 "Empty: theme"),
     "display_touch": ("display", "The touch panel: a device such as /dev/input/event0, its name, or off. "
                                  "Empty: found by itself"),
     "display_keys": ("display", "off: read no keyboards, mice or buttons. Empty: every one plugged in"),
     "display_keymap": ("display", "The keyboard's layout for typing. Empty: the Pi's own, else us"),
-    "display_backlight": ("display", "The backlight the native screen switches off as it sleeps: a name in "
+    "display_backlight": ("display", "The backlight the screen switches off as it sleeps: a name in "
                                      "/sys/class/backlight, or none to draw a black screen instead. Empty: the "
                                      "panel's own, found by itself"),
-    "display_font": ("display", "The small display's lettering: a folder in fonts/ beside this file holding "
-                                "PSF console fonts. Empty: Terminus, built in"),
     "hermes_tools": ("hermes", "Offer the desk to Hermes as an MCP server, so Hermes can set the lock "
                                "screen's widgets and the desk's colours"),
     "hermes_screenshots": ("hermes", "Let Hermes see a picture of the screen when it asks (look_at_screen). "
@@ -379,13 +358,25 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
 }
 
 
-def button_ok(name: str) -> bool:
-    """Whether the ``button`` setting can be ``name``: empty, or a key that never types (a name
-    from ``lantern.display.keys.KEY_NAMES``, or a key's number)."""
-    from .display.keys import button_code  # standard library only, like this module
+# Names the ``button`` setting takes, besides a key's number (Linux's own, linux/input-event-codes.h).
+KEY_NAMES: Dict[str, int] = {
+    "voice": 0x246, "ok": 0x160, "select": 0x161, "pause": 119, "scrolllock": 70, "insert": 110, "menu": 139,
+    "playpause": 164, "nextsong": 163, "previoussong": 165, "mute": 113, "home": 102, "end": 107,
+    "printscreen": 99, "compose": 127,
+    **{f"f{n}": code for n, code in zip(range(1, 11), range(59, 69))}, "f11": 87, "f12": 88,
+    **{f"f{n}": code for n, code in zip(range(13, 25), range(183, 195))},
+}
+# The keys that type, or change what is typed: letters, digits and punctuation, Space, Enter,
+# Backspace, Tab, Esc, Shift, Ctrl, Alt, Super and Caps Lock.
+_TYPING = (set(range(1, 59)) - {55}) | {86, 96, 97, 100, 125, 126}
 
+
+def button_ok(name: str) -> bool:
+    """Whether the ``button`` setting can be ``name``: empty, or a key that never types (one of
+    :data:`KEY_NAMES`, or a key's number)."""
     name = name.strip().lower()
-    return not name or button_code(name) is not None
+    code = int(name) if name.isascii() and name.isdigit() else KEY_NAMES.get(name, 0)
+    return not name or (0 < code < 0x300 and code not in _TYPING)
 
 
 GESTURES = ("button_press", "button_double", "button_hold")
@@ -447,11 +438,9 @@ def allowed(key: str) -> str:
         "stt_language": 'a language code such as "en", or ""',
         "wake_word": 'a phrase\'s model, such as "hey_hermes", or ""',
         "display_fb": 'a framebuffer\'s driver name or device, or ""',
-        "display_rotate": "0, 90, 180 or 270",
         "display_touch": 'a device, a device\'s name, "off", or ""',
         "colours": 'a look: "lantern", "ember", "forest", "ocean", "rose", "mono", or a file\'s name in themes/',
         "font": 'a font family\'s name, such as "Atkinson Hyperlegible", or ""',
-        "display_font": 'the name of a folder in fonts/, or ""',
         "display_backlight": 'a name in /sys/class/backlight, "none", or ""',
     }.get(key, "")
 
@@ -461,6 +450,8 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
 
     With ``clamp``, a number past either end of its range is brought within it rather than
     refused, as the screen's sliders expect."""
+    if key in RETIRED:
+        raise ValueError(f"{key} was for a screen Lantern no longer has. lantern config lists the settings.")
     if key not in ALL_DEFAULTS:
         raise ValueError(f"There is no setting called {key}. lantern config lists them.")
     bad = ValueError(f"{key} takes {allowed(key)}.")
@@ -509,10 +500,6 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
                 and all(isinstance(v, str) and _PROVIDER_RE.match(v) for v in value)):
             raise bad
         return list(value)
-    if key == "display_rotate":
-        if not _number(value) or int(value) != value or int(value) not in (0, 90, 180, 270):
-            raise bad
-        return int(value)
     if not isinstance(value, str):
         raise bad
     if key == "button":
@@ -534,14 +521,14 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
     pattern = {"mic": _MIC_RE, "speaker": _MIC_RE, "stt_model": _MODEL_RE, "stt_language": _LANGUAGE_RE, "display_fb": _FB_RE,
                "wake_word": _WAKE_RE,
                "display_touch": _TOUCH_RE, "colours": LOOK_RE, "font": FONT_RE,
-               "display_font": FONT_DIR_RE, "display_backlight": _BACKLIGHT_RE}.get(key)
+               "display_backlight": _BACKLIGHT_RE}.get(key)
     if pattern is None or not pattern.match(value) or (key == "display_backlight" and ".." in value):
         raise bad
     return value
 
 
 def parse_setting(key: str, text: str) -> Any:
-    """A value as typed on a command line (``sounds=on``, ``dim_after_s=300``, ``mic=``,
+    """A value as typed on a command line (``read_aloud=on``, ``dim_after_s=300``, ``mic=``,
     ``stt_providers=groq,deepinfra``), checked. TOML's own forms work too (``"text"``, ``[1, 2]``)."""
     text = text.strip()
     value: Any = text
@@ -553,7 +540,7 @@ def parse_setting(key: str, text: str) -> Any:
         if key in _BOOLS:
             value = (True if lowered in ("true", "on", "yes", "1") else False if lowered in ("false", "off", "no", "0")
                      else text)
-        elif key in _UNIT or key in _SECONDS or key in ("display_rotate", "new_chat_after_s", "short_reply_words"):
+        elif key in _UNIT or key in _SECONDS or key in ("new_chat_after_s", "short_reply_words"):
             with contextlib.suppress(ValueError):
                 value = float(text)
                 if value.is_integer():
@@ -594,13 +581,12 @@ LABELS: Dict[str, str] = {
     "short_reply_words": "Words in a short answer", "now_playing": "Spotify when locked", "dim_after_s": "Rest after", "off_after_s": "Off after",
     "lock_after_s": "Lock after", "quiet_start": "Quiet from", "quiet_end": "Quiet until",
     "off_during_quiet": "Off all through quiet hours", "read_aloud": "Read replies aloud",
-    "speech_volume": "Reading volume", "speech_speed": "Reading speed", "sounds": "Thinking sounds", "sound_volume": "Sounds volume",
-    "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",
-    "stt_language": "Language you speak", "button": "The one button", "button_approval": "Button on approvals",
+    "speech_volume": "Reading volume", "speech_speed": "Reading speed", "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",
+    "stt_language": "Language you speak", "button": "The one button",
     "button_press": "Button: a press", "button_double": "Button: two presses", "button_hold": "Button: a hold",
-    "touch_calibration": "Touch calibration", "display_fb": "Panel", "display_rotate": "Turn the picture",
-    "display_theme": "Small display's colours", "display_touch": "Touch panel", "display_keys": "Keyboards",
-    "display_keymap": "Keyboard layout", "display_backlight": "Backlight", "display_font": "Small display's lettering",
+    "touch_calibration": "Touch calibration", "display_fb": "Panel",
+    "display_touch": "Touch panel", "display_keys": "Keyboards",
+    "display_keymap": "Keyboard layout", "display_backlight": "Backlight",
     "hermes_tools": "Hermes's desk tools", "hermes_screenshots": "Hermes may see the screen",
 }
 _STEP_SECONDS = (0, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200)
@@ -608,16 +594,14 @@ _STEP_NEW_CHAT = (0, 1800, 3600, 7200, 14400, 28800, 43200, 86400, WEEK_S)
 _STEP_WORDS = (0, 20, 30, 40, 55, 80, 120, 200, 400)
 _CHOICE_LABELS: Dict[str, Dict[Any, str]] = {
     "theme": {"auto": "Auto (light by day)"},
-    "button_approval": {"hold": "Hold to answer", "tap": "A tap allows once"},
     **{key: {"ok": "OK", "next": "Next", "back": "Back", "menu": "The menu", "talk": "Talk", "none": "Nothing"}
        for key in ("button_press", "button_double", "button_hold")},
     "touch_keyboard": {"auto": "When no keyboard is plugged in", "always": "Always"},
-    "display_theme": {"": "As the theme"},
     "display_keys": {"": "Every one plugged in", "off": "None"},
     "display_keymap": {"": "The Pi's own", "gb": "British (gb)", "us": "American (us)"},
 }
 _EMPTY: Dict[str, str] = {
-    "font": "Lantern's own", "display_font": "Terminus, built in", "mic": "The first USB microphone",
+    "font": "Lantern's own", "mic": "The first USB microphone",
     "button": "The usual ones", "stt_language": "Found by itself", "display_fb": "Found by itself",
     "display_touch": "Found by itself", "display_backlight": "The panel's own",
 }
@@ -645,8 +629,6 @@ def say_value(key: str, value: Any) -> str:
         return f"{round(float(value or 0) * 100)}%"
     if key == "short_reply_words":
         return "As the screen fits" if not value else f"{int(value)} words"
-    if key == "display_rotate":
-        return "Not turned" if not value else f"{int(value)} degrees"
     if key == "touch_calibration":
         return "Calibrated" if value else "Not calibrated"
     if isinstance(value, list):
@@ -661,8 +643,7 @@ def say_value(key: str, value: Any) -> str:
     return str(value)
 
 
-def describe(values: Dict[str, Any], looks: List[str], profiles: List[str],
-             fonts: Dict[str, List[str]]) -> Dict[str, Any]:
+def describe(values: Dict[str, Any], looks: List[str], profiles: List[str], fonts: List[str]) -> Dict[str, Any]:
     """Every setting, for a settings screen (docs/local-api.md, "A settings screen"): what it is,
     what it takes, its value and default, and the choices to pick from. ``values`` are the
     settings now (``colours`` as the look's name); the rest are what only the desk knows."""
@@ -677,8 +658,7 @@ def describe(values: Dict[str, Any], looks: List[str], profiles: List[str],
         elif key in _BOOLS:
             kind, options = "bool", [True, False]
         elif key in _CHOICES:
-            # The safe way of answering approvals first.
-            kind, options = "choice", ["hold", "tap"] if key == "button_approval" else list(_CHOICES[key])
+            kind, options = "choice", list(_CHOICES[key])
         elif key in _SECONDS:
             kind, options = "number", list(_STEP_SECONDS)
         elif key == "new_chat_after_s":
@@ -698,9 +678,7 @@ def describe(values: Dict[str, Any], looks: List[str], profiles: List[str],
         elif key == "accent":
             kind, options, free = "text", list(ACCENTS), True
         elif key == "font":
-            kind, options, free = "text", [""] + list(fonts.get("touch_screen") or []), True
-        elif key == "display_font":
-            kind, options = "choice", [""] + list(fonts.get("small_display") or [])
+            kind, options, free = "text", [""] + list(fonts), True
         elif key == "button":
             kind, options, free = "text", ["", "f13", "f14", "f15", "pause", "scrolllock", "insert"], True
         else:  # mic and anything else typed
@@ -867,6 +845,8 @@ def parse_settings_strict(text: str, name: str = SETTINGS_FILE) -> Tuple[Dict[st
             problems.append(f"{where} looks like a key or a token. Everyone on the desk can read this file: take "
                             "it out, and give a key with lantern stt-key (the sign-in with lantern signin).")
             continue
+        if key in RETIRED:
+            continue
         if key not in ALL_DEFAULTS:
             if newer:
                 problems.append(f"{where} is from a newer Lantern (this file's layout is {schema}; this version "
@@ -1022,7 +1002,7 @@ def _legacy_values(base: Optional[Path]) -> Dict[str, Any]:
 
 
 def read_display_defaults(path: Path) -> Dict[str, Any]:
-    """The display_* settings (and the microphone) /etc/default/lantern-display sets."""
+    """The settings /etc/default/lantern-display sets, on a desk from before settings.toml."""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -1033,7 +1013,7 @@ def read_display_defaults(path: Path) -> Dict[str, Any]:
         if sep and not name.startswith("#"):
             env[name.strip()] = value.strip().strip("\"'")
     values: Dict[str, Any] = {}
-    for key, variable in list(DISPLAY_ENV.items()) + [("mic", "LANTERN_DISPLAY_MIC")]:
+    for key, variable in DISPLAY_ENV.items():
         if env.get(variable):
             with contextlib.suppress(ValueError):
                 values[key] = parse_setting(key, env[variable])
@@ -1090,7 +1070,7 @@ def write_settings(changes: Dict[str, Any], base: Optional[Path] = None) -> Path
 
 
 def load_settings(base: Optional[Path] = None) -> Dict[str, Any]:
-    """The screens' settings: the defaults, and over them settings.toml (or, before there is one,
+    """The screen's settings: the defaults, and over them settings.toml (or, before there is one,
     settings.json)."""
     settings = dict(SETTINGS_DEFAULTS)
     path = settings_path(base)
@@ -1110,19 +1090,6 @@ def screen_base() -> Optional[Path]:
     if not os.environ.get("LANTERN_CONFIG") and not os.environ.get("LANTERN_HOME"):
         return SYSTEM_HOME
     return None
-
-
-def apply_display_settings(environ: Any = os.environ, base: Optional[Path] = None) -> Dict[str, str]:
-    """Put settings.toml's display_* settings into the variables the small display reads, over what
-    /etc/default/lantern-display gave it. Returns the ones it set."""
-    if base is None:
-        base = screen_base()
-    values, _ = read_settings_file(settings_path(base))
-    out = {DISPLAY_ENV[k]: str(v) for k, v in values.items() if k in DISPLAY_ENV}
-    if values.get("display_font"):  # a folder's name, in fonts/ beside the file
-        out["LANTERN_DISPLAY_FONT"] = str(fonts_dir(base) / str(values["display_font"]))
-    environ.update(out)
-    return out
 
 
 def write_private(path: Path, text: str) -> None:

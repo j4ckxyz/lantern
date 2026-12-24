@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The small display's touch layer on a wire of its own for each pin (the Pi's second SPI bus), with
+# The panel's touch layer on a wire of its own for each pin (the Pi's second SPI bus), with
 # no soldering: loads the lantern-touch overlay, checks the kernel took it, and only then keeps it
 # for every boot. The wiring is in docs/small-display.md.
 #

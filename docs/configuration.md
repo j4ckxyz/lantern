@@ -9,10 +9,10 @@ should read [The settings file](#the-settings-file) and then
 
 | To change | Do this |
 |---|---|
-| Anything in [every setting](#every-setting): text size, theme, sleep, quiet hours, the bot, the button, voice, the small display's panel | Edit `/etc/lantern/settings.toml`, or `lantern config set KEY=VALUE` |
+| Anything in [every setting](#every-setting): text size, theme, sleep, quiet hours, the bot, the button, voice, the panel | Edit `/etc/lantern/settings.toml`, or `lantern config set KEY=VALUE` |
 | Which bot (Hermes profile) the desk talks to | `lantern bot NAME` (`lantern bot` lists them; `lantern setup` asks when there is more than one) |
 | The desk's colours | `lantern config set colours=ocean`, or [a look of your own](#looks-colours-and-typefaces) in `/etc/lantern/themes/` |
-| The typeface | `font` (touch screen) and `display_font` (small display), with the fonts in `/etc/lantern/fonts/` |
+| The typeface | `font`, with the fonts in `/etc/lantern/fonts/` |
 | How long before the desk starts a new chat by itself | `lantern config set new_chat_after_s=14400` (seconds; 0 never) |
 | How long Hermes's answers to the desk are | `lantern config set short_reply_words=40` ([short answers](#short-answers); 0 fits the screen) |
 | Which chat is open: an earlier one, or a new one | `lantern chats`, then `lantern chats open N` or `lantern chats new` |
@@ -20,10 +20,10 @@ should read [The settings file](#the-settings-file) and then
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
 | What is playing on Spotify, on the lock screen | `lantern spotify` once ([more](#spotify-on-the-lock-screen)); off with `lantern config set now_playing=false` |
-| Lining the small display's touch up with its picture | **Line up the stylus** in the native screen's menu, or `lantern display --calibrate` for the text display |
+| Lining touch up with the picture | **Line up the stylus** in the screen's menu |
 | Whether Hermes may see the screen | `hermes_screenshots = true` in the file ([off unless you turn it on](#letting-hermes-see-the-screen)) |
 | What Hermes may change for you, and what it never can | [What Hermes may change](#what-hermes-may-change) |
-| Which screen, the boot overlays, Tailscale, SSH | the installer's [options](#install-options) |
+| The panel's driver lines, Tailscale, SSH | the installer's [options](#install-options) |
 
 To see how things stand: `lantern status` (the connection and the open chat), `lantern config`
 (every setting and its value), `lantern config check` (anything wrong in the file) and
@@ -57,17 +57,20 @@ text_size = "large"
 How it behaves:
 
 - **A change applies within a few seconds**, with no restart: the service looks at the file every
-  two seconds and sends what changed to every screen. The `[display]` settings are the exception:
-  the small display reads them as it starts (`sudo systemctl restart lantern-display`).
+  two seconds and sends what changed to the screen. The `[display]` settings are the exception:
+  the screen reads them as it starts (`sudo systemctl restart lantern-screen`).
 - **A line still commented out means the default**, which a later version of Lantern may improve.
   Uncomment a line to choose; comment it out again (or `lantern config unset KEY`) to go back.
 - **The sections are for reading.** A setting may be under any of them, or none.
-- **The screens write into it too.** When someone changes a setting on the touch screen, that line
+- **The screen writes into it too.** When someone changes a setting in its menu, that line
   is changed in place, and every other line (your comments included) is kept.
 - **A value the desk cannot use** is left out, and its default used. The screen shows a short
   notice, and `lantern config check` says which line and what it takes.
 - **A file that is not valid TOML** (a missing quote, say) changes nothing until it is fixed, and
-  the screens cannot change settings until then either. `lantern config check` says where.
+  the screen cannot change settings until then either. `lantern config check` says where.
+- **A setting from an older version** that no longer does anything (`sounds`, `sound_volume`,
+  `button_approval`, `display_rotate`, `display_theme` and `display_font`, from the screens Lantern
+  had before) is passed over and left in the file. Delete the line if you like.
 - **Deleting the file** puts every setting back to its default, in a fresh file.
 
 The first time this version starts, it carries over what the desk had before: `settings.json`
@@ -180,12 +183,11 @@ on with the old chat first, the desk follows it back there.
 
 Nothing is lost. The earlier chat is a step away:
 
-| Screen | Back to the earlier chat | Every earlier chat |
+| With | Back to the earlier chat | Every earlier chat |
 |---|---|---|
-| Touch screen | **Earlier chat** on the empty chat | Menu, then **Earlier chats** (or **Conversations**, with side chats on) |
-| Small display, keyboard | `Ctrl`+`O`, or `←` on the empty chat | `Ctrl`+`O`, then `↑` `↓` and `Enter` |
-| Small display, one button | A tap on the empty chat | |
-| Native screen, one button | The gesture set to `back`, or the menu's **Back to the earlier chat** | The menu's **Earlier chats** |
+| Touch | **Back to the earlier chat**, in the menu | The menu's **Earlier chats** |
+| Keyboard | `←` on the empty chat | `Ctrl`+`O`, then `↑` `↓` and `Enter` |
+| One button | The gesture set to `back`, or the menu's **Back to the earlier chat** | The menu's **Earlier chats** |
 | Command line, over SSH | `lantern chats open 1` | `lantern chats` lists them, newest first; `*` marks the open one |
 
 ```sh
@@ -206,8 +208,8 @@ change every chat. So, with `short_replies` on, each message typed or spoken on 
 short note at its end, which the desk hides again when it shows the message. The phone and
 computer see it in the shared chat, and answer as usual.
 
-The small display tells the service how much of a reply it shows at once (30 characters by 9 lines
-on the 2.8 inch panel, more in portrait), and the note gives Hermes a budget in words to fit:
+The screen tells the service how much of a reply it shows at once (about 30 characters by 9 lines
+on the 2.8 inch panel), and the note gives Hermes a budget in words to fit:
 
 ```text
 (Sent from my Lantern desk. Its screen shows 30 characters by 9 lines. Answer in at most 55 words,
@@ -215,20 +217,18 @@ in plain sentences, with the answer itself first. Be complete but brief. I can a
 ```
 
 That is about a screenful and a quarter. `short_reply_words` sets a budget of your own (20 to 400
-words) for every screen; `0` works it out from the screen, and then the touch screen, which shows
-more and does not say its size, asks for "a few short lines" instead. Models keep to a number far better than to "brief", but
-not always: a longer answer still turns its own pages.
+words); `0` works it out from the screen. Models keep to a number far better than to "brief", but
+not always: scroll for the rest of a longer one.
 
-For the whole answer: **Ctrl+L** on the small display (the longer version of the newest reply,
-with no budget), or **Longer answer** in a reply's menu on the touch screen. Hold Send (or
-`Ctrl`+`Enter`) on the touch screen to ask for a full answer to begin with. Typing or saying "tell
+For the whole answer: **Ctrl+L**, or **Longer answer** in the menu (the longer version of the newest
+reply, with no budget). Typing or saying "tell
 me more" carries the note too, so it brings the next part, in the same budget.
 
 ## Looks, colours and typefaces
 
 A **look** is the desk's colours: the accent (buttons, links, the light while Hermes works), the
-background (the touch screen's dark theme) and the aura (the soft light behind the touch screen's
-panel: idle, working, waiting). The desk has six of its own, `lantern` (its usual amber),
+background (of the dark theme) and the aura (the soft light behind Hermes's picture: idle, working,
+waiting). The desk has six of its own, `lantern` (its usual amber),
 `ember`, `forest`, `ocean`, `rose` and `mono`; `colours` chooses one:
 
 ```sh
@@ -280,59 +280,38 @@ not fit. The lock screen can be read by anyone in the room.
 
 **Hermes can choose colours too**, through the desk's tools (`hermes_tools`). They go over the
 look, and the last one chosen wins: Hermes's colours (its widgets' too) stay until you choose or
-edit a look, and **Reset colours** in Settings (or Hermes's own `reset_theme`) puts the look back.
+edit a look, and Hermes's own `reset_theme` puts the look back.
 
-**On the small display and the native screen** the look gives the highlight colour. With no look
-(`lantern`), `accent` does: `amber`, `green`, `blue`, `white`, or any `#rrggbb` that reads on
-black. On the light
-theme the colour is darkened until it reads there too. To see one before choosing it:
-`lantern display --demo reply --png look.png --accent "#5cc8ff"` (and `--theme light`).
+**The highlight colour.** With no look (`lantern`), `accent` gives it: `amber`, `green`, `blue`,
+`white`, or any `#rrggbb` that reads on black. On the light theme the colour is darkened until it
+reads there too.
 
-**Typefaces.** Put font files in `/etc/lantern/fonts/` (the installer tells fontconfig about the
-folder; `fc-list : family` lists what is there), then name the family:
+**Typefaces.** Put a family's files (`.ttf` or `.otf`) in a folder of its name in
+`/etc/lantern/fonts/`, then name the family:
 
 ```sh
-sudo cp AtkinsonHyperlegible-*.ttf /etc/lantern/fonts/
+sudo mkdir "/etc/lantern/fonts/Atkinson Hyperlegible"
+sudo cp AtkinsonHyperlegible-*.ttf "/etc/lantern/fonts/Atkinson Hyperlegible/"
 lantern config set font="Atkinson Hyperlegible"
 ```
 
-The touch screen switches within a few seconds, with its own font for any letter the new one
-lacks; `""` is its own again. A font file added while the screen is running is seen once it
-restarts: `sudo fc-cache && sudo systemctl restart lantern-kiosk`. The small display draws with PSF console fonts, in a folder of their own:
+The screen switches within a few seconds, with its own font for any letter the new one lacks; `""`
+is its own again.
 
-```sh
-sudo mkdir /etc/lantern/fonts/vga
-sudo cp /usr/share/consolefonts/Uni2-VGA16.psf.gz /usr/share/consolefonts/Uni2-VGA32x16.psf.gz /etc/lantern/fonts/vga/
-lantern config set display_font=vga
-```
-
-Each font whose letters are one of the display's sizes (6x12, 8x16, 10x20, 12x24 or 16x32 pixels)
-takes that size's place, and a file with "bold" in its name is the bold one; Terminus, built in,
-draws the sizes the folder lacks, and any letter a font lacks, so nothing is ever cut off or
-missing. The display switches within a few seconds. `lantern display --demo reply --png x.png
---font /etc/lantern/fonts/vga` shows it first.
-
-**Typefaces from Hermes.** Ask Hermes for a different font and it can add one (its `install_font`
-tool), from these places only, never an address it is given:
-
-| For | What Hermes can add | From |
-|---|---|---|
-| The small display | `tamzen` (slim; 6x12, 8x16, 10x20), `spleen` (rounded; 6x12, 8x16, 12x24, 16x32) | a fixed address on GitHub each, checked against its SHA-256 in `src/lantern/fontstore.py` |
-| The small display | `terminus-heavy` (Terminus in bold throughout), `vga`, `fixed` | the desk itself: Terminus, and Raspberry Pi OS's console fonts |
-| The touch screen (and the native screen to come) | any Google Fonts family, by name | Google's own repository of them, each file checked against the checksum its listing gives |
-
-Each goes into a folder of its own in `/etc/lantern/fonts/` (with a `.lantern-font` note) as font
-files and their licence, nothing else, written whole or not at all; a folder you made is never
-touched. Then Hermes sets `display_font` or `font` to it, which "put it back" or
-`restore_defaults` undoes. The touch screen sees a new family once it restarts.
+**Typefaces from Hermes.** Ask Hermes for a different font and it can add any Google Fonts family by
+name (its `install_font` tool), never from an address it is given. It comes from Google's own
+repository of them, and each file is checked against the checksum its listing gives. It goes into a
+folder of its own in `/etc/lantern/fonts/` (with a `.lantern-font` note) as font files and their
+licence, nothing else, written whole or not at all; a folder you made is never touched. Then Hermes
+sets `font` to it, which "put it back" or `restore_defaults` undoes.
 
 Plugins are not built yet; [plugins.md](plugins.md) is a proposal for them.
 
 ## Every setting
 
-The ones marked "file only" are not settings any screen can change: no screen can move your voice
+The ones marked "file only" are not settings the screen can change: it cannot move your voice
 recordings to another model or provider, or switch the panel off. [local-api.md](local-api.md#settings)
-lists the others as the screens see them.
+lists the others as the screen sees them.
 
 ### `[screen]`
 
@@ -343,10 +322,10 @@ How the desk looks.
 | `text_size` | "compact", "comfortable" or "large" | `"comfortable"` | How big the text is |
 | `theme` | "dark", "light" or "auto" | `"dark"` | Colours. auto is light from 07:00 to 19:00 |
 | `colours` (file only) | a look: "lantern", "ember", "forest", "ocean", "rose", "mono", or a file's name in themes/ | `"lantern"` | The desk's look: lantern, ember, forest, ocean, rose, mono, or the name of a file in themes/ beside this one. Hermes may put its own colours over it until it, or this, changes again |
-| `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The highlight colour on the small display and the native screen, when the look does not set one |
-| `font` | a font family's name, such as "Atkinson Hyperlegible", or "" | `""` | The touch screen's typeface: a font family installed on the desk, or one in fonts/ beside this file. Empty: Lantern's own |
-| `brightness` | a number from 0.05 to 1 | `0.8` | The backlight. Not used yet |
-| `touch_keyboard` | "auto" or "always" | `"auto"` | When the native screen offers a keyboard of its own to a touch |
+| `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The highlight colour, when the look does not set one |
+| `font` | a font family's name, such as "Atkinson Hyperlegible", or "" | `""` | The screen's typeface: a font family installed on the desk, or one in fonts/ beside this file. Empty: Lantern's own |
+| `brightness` | a number from 0.05 to 1 | `0.8` | How bright the backlight is, on a panel whose backlight has levels |
+| `touch_keyboard` | "auto" or "always" | `"auto"` | When the screen offers a keyboard of its own to a touch |
 
 ### `[chats]`
 
@@ -356,9 +335,9 @@ Who the desk talks to, and its chats.
 |---|---|---|---|
 | `default_profile` | a bot's name (lantern bot lists them) | `"default"` | The bot (a Hermes profile) the desk talks to |
 | `new_chat_after_s` | seconds, from 0 (never) to 604800 (a week) | `14400` | Seconds with nothing new in the open chat before the desk shows a fresh one (the first message makes it, and the earlier chat is a key or tap away). 14400 is 4 hours. 0: never ([more](#new-chats-and-earlier-ones)) |
-| `conversations` | true or false | `false` | On, the touch screen also shows the other bots, side chats, New chat and compaction. Off, the desk is one conversation with the default bot |
+| `conversations` | true or false | `false` | On, the screen also names the open chat and lists side chats. Off, the desk is one conversation with the default bot |
 | `short_replies` | true or false | `true` | Ask Hermes for short but complete answers to what is sent from the desk. The chat itself, shared with the phone and computer, is not changed |
-| `short_reply_words` | 0 (from the screen), or 20 to 400 | `0` | The most words a short answer should have. 0: as many as the screen that sent the message shows at once (about 55 on the 2.8 inch panel) ([more](#short-answers)) |
+| `short_reply_words` | 0 (from the screen), or 20 to 400 | `0` | The most words a short answer should have. 0: as many as the screen shows at once (about 55 on the 2.8 inch panel) ([more](#short-answers)) |
 
 ### `[sleep]`
 
@@ -366,17 +345,17 @@ Resting, switching off and quiet hours.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `now_playing` | true or false | `true` | Show what is playing on Spotify on the native screen's lock screen, where anyone in the room can see it. Needs lantern spotify once ([more](#spotify-on-the-lock-screen)) |
-| `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the small display rests on its lock screen (the clock and widgets), if lock_after_s is not sooner. 0: never |
-| `off_after_s` | seconds, from 0 to 86400 | `600` | Seconds with nothing new before the small display switches off. 0: never |
-| `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the screen shows its lock screen (the clock and widgets); the small display rests at this or dim_after_s, whichever is sooner. 0: never |
-| `quiet_start` | a time, "HH:MM" | `"23:00"` | When quiet hours begin: the small display goes off at dim_after_s, and a message in a chat it is not showing does not wake it |
+| `now_playing` | true or false | `true` | Show what is playing on Spotify on the lock screen, where anyone in the room can see it. Needs lantern spotify once ([more](#spotify-on-the-lock-screen)) |
+| `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the screen rests on its lock screen (the clock and widgets), if lock_after_s is not sooner. 0: never |
+| `off_after_s` | seconds, from 0 to 86400 | `600` | Seconds with nothing new before the screen switches off. 0: never |
+| `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the screen shows its lock screen (the clock and widgets): at this or dim_after_s, whichever is sooner. 0: never |
+| `quiet_start` | a time, "HH:MM" | `"23:00"` | When quiet hours begin: the screen goes off at dim_after_s, and a message in a chat it is not showing does not wake it |
 | `quiet_end` | a time, "HH:MM" | `"07:00"` | When quiet hours end. They may run past midnight |
-| `off_during_quiet` | true or false | `false` | Keep the screen off for the whole of quiet hours, even with a question waiting: nothing from Hermes lights it, and a touch, key or press lights it for 30 seconds. Read by the native screen only, so far |
+| `off_during_quiet` | true or false | `false` | Keep the screen off for the whole of quiet hours, even with a question waiting: nothing from Hermes lights it, and a touch, key or press lights it for 30 seconds |
 
 #### Spotify on the lock screen
 
-The native screen's lock screen can show what you are playing on Spotify: the artwork alone, as
+The lock screen can show what you are playing on Spotify: the artwork alone, as
 large as fits, with a small clock and Spotify's mark. It takes the place of Hermes's widgets, which
 come back when the music stops. With no artwork, or if it won't load, the title and the artist show
 in a card above the widgets instead. The desk asks Spotify itself, about every ten seconds and only while the lock
@@ -401,16 +380,14 @@ app does for both (its redirect address is `http://127.0.0.1:43827/spotify/callb
 
 ### `[sound]`
 
-Sounds, and replies read aloud.
+Replies read aloud.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `read_aloud` | true or false | `false` | Speak each reply as Hermes writes it. On the native screen, only answers to what was asked at the desk, and only with speaker set |
-| `speaker` (file only) | an ALSA device such as "bluealsa", or "" | `""` | The native screen's speaker for replies read aloud, as an ALSA device (screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks |
+| `read_aloud` | true or false | `false` | Speak each reply as Hermes writes it: only answers to what was asked at the desk, and only with speaker set |
+| `speaker` (file only) | an ALSA device such as "bluealsa", or "" | `""` | The speaker for replies read aloud, as an ALSA device (screen/device/speaker.sh sets up a Bluetooth one). Empty: it never speaks |
 | `speech_volume` | a number from 0 to 1 | `0.8` | How loud replies are read aloud |
-| `speech_speed` | a number from 0.7 to 1.6 | `1.0` | How fast replies are read aloud on the native screen: 1 is the voice's own pace, and its pitch stays the same |
-| `sounds` | true or false | `false` | Thinking sounds while Hermes works. Not used yet |
-| `sound_volume` | a number from 0 to 1 | `0.4` | Their volume. Not used yet |
+| `speech_speed` | a number from 0.7 to 1.6 | `1.0` | How fast replies are read aloud: 1 is the voice's own pace, and its pitch stays the same |
 
 **A better voice.** The voice is Hermes's own setting; ask Hermes for another, or change `tts` in its
 config.yaml. With Kokoro (`hexgrad/kokoro-82m`), its makers grade `af_heart` best and `af_bella` next, both
@@ -419,12 +396,12 @@ American; `bf_emma` is the best of the British ones. It sounds flat on very shor
 
 #### A Bluetooth speaker
 
-With the native screen, a desk can read Hermes's answers out on a Bluetooth speaker. Pair it once
+The desk can read Hermes's answers out on a Bluetooth speaker. Pair it once
 (`bluetoothctl`, then `scan on`, `pair`, `trust`), then, with its address:
 
 ```sh
-sudo bash ~/lantern-screen/speaker.sh 00:11:22:33:44:55
-sudo bash ~/lantern-screen/speaker.sh --undo     # as it was before
+sudo bash /opt/lantern/current/screen/speaker.sh 00:11:22:33:44:55
+sudo bash /opt/lantern/current/screen/speaker.sh --undo     # as it was before
 ```
 
 It installs BlueALSA, keeps the desk connected to the speaker, and sets `speaker` and
@@ -458,20 +435,20 @@ Voice messages, turned into text through OpenRouter. The key is never here: lant
 | `stt_model` (file only) | an OpenRouter model, such as "openai/whisper-large-v3-turbo" | `"openai/whisper-large-v3-turbo"` | The OpenRouter speech-to-text model |
 | `stt_providers` (file only) | a list of OpenRouter providers, such as ["groq", "deepinfra"], or [] | `["groq", "deepinfra"]` | OpenRouter providers to ask first, in order; then any other |
 | `stt_language` (file only) | a language code such as "en", or "" | `"en"` | The language you speak. Empty: detected, which is a little slower |
-| `wake_word` (file only) | a phrase's model, such as "hey_hermes", or "" | `""` | Say this to talk, with nothing to press: hey_hermes, hey_jarvis, alexa, hey_mycroft, or the name of a model file in /opt/lantern-screen/wake. The microphone stays open, and the phrase is recognised on the desk itself. Read by the native screen only. Empty: off |
+| `wake_word` (file only) | a phrase's model, such as "hey_hermes", or "" | `""` | Say this to talk, with nothing to press: hey_hermes, hey_jarvis, alexa, hey_mycroft, or the name of a model file in /opt/lantern-screen/wake. The microphone stays open, and the phrase is recognised on the desk itself. Empty: off |
 | `wake_sensitivity` (file only) | a number from 0.05 to 0.95 | `0.5` | How readily the wake word is heard. Higher hears it more easily, and mistakes other things for it more often |
 
 #### The wake word
 
 With `wake_word = "hey_hermes"`, say "Hey Hermes" and carry on talking, with nothing to press. The
 message goes when you stop. It works from the chat, the clock and a dark screen, and opens the
-clock as any key does. It needs the native screen, voice messages set up (`lantern stt-key`) and
-the models. "Hey Hermes" is Lantern's own (`screen/device/wake/`), but the two it builds on and the
+clock as any key does. It needs voice messages set up (`lantern stt-key`) and the
+models. "Hey Hermes" is Lantern's own (`screen/device/wake/`), but the two it builds on and the
 other phrases are not part of Lantern, because their licence (CC BY-NC-SA 4.0) is for
-non-commercial use only. Put them all in place once, as whoever owns `/opt/lantern-screen`:
+non-commercial use only. Put them all in place once:
 
 ```sh
-bash ~/lantern-screen/wake-models.sh
+sudo bash /opt/lantern/current/screen/wake-models.sh
 sudo lantern config set wake_word=hey_hermes     # wake_word= turns it off again
 ```
 
@@ -501,14 +478,13 @@ A button or a keyboard, for a screen without touch.
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
 | `button` | a key that never types: "f13" to "f24", "f1" to "f12", "pause", "scrolllock", "insert", "menu", "home", "end", "printscreen", "compose", "playpause", "mute", "ok", "select", "voice", a key's number, or "" | `""` | The key that is the one button, everywhere: a key that never types. Empty: the usual ones (the button on the header, a mouse's left button, a small pad's keys) |
-| `button_approval` | "tap" or "hold" | `"hold"` | What the button does on an approval. hold: a press moves between Deny and Allow once, beginning on Deny, and a hold answers. tap: a tap allows once and a hold denies. The small display's; the native screen always asks for a hold |
-| `button_press` | "next", "ok", "back", "menu" or "none" | `"next"` | The native screen: what a press of the button does. ok chooses, next moves on, back goes back, menu opens the menu, none does nothing |
+| `button_press` | "next", "ok", "back", "menu" or "none" | `"next"` | What a press of the button does. ok chooses, next moves on, back goes back, menu opens the menu, none does nothing |
 | `button_double` | "none", "ok", "next", "back" or "menu" | `"none"` | What two quick presses do, as for a press. none: a press acts at once, not waiting for a second |
 | `button_hold` | "talk", "ok", "next", "back", "menu" or "none" | `"talk"` | What a long hold does, as for a press, or talk: push to talk. One gesture must move on and one must choose; Allow once always takes a whole hold |
 
 #### The one button's gestures
 
-On the native screen (`docs/native-ui.md`) the one button has three gestures: a press, two
+The one button ([native-ui.md](native-ui.md)) has three gestures: a press, two
 quick presses (the second within 0.3 s of letting go of the first), and a hold (0.4 s). Each does
 one of five things, and what that means depends on where you are:
 
@@ -549,24 +525,20 @@ Hermes), and a file edited by hand that breaks it gives the three their defaults
 
 Space and Enter, with nothing typed, keep a tap (the picture just sent) and a hold (push to
 talk), whatever the button does. A one-key USB pad usually shows up as a whole keyboard: set it to
-send a key that never types, such as F13, and put that in `button`. The small display
-(`lantern display`) keeps its own tap and hold for now, with `button_approval`.
+send a key that never types, such as F13, and put that in `button`.
 
 ### `[display]`
 
-The small display's panel. Read as it starts: sudo systemctl restart lantern-display.
+The panel. Read as the screen starts: sudo systemctl restart lantern-screen.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `touch_calibration` | six numbers, or [] | `not set` | Six numbers lining the touch panel up with the picture, from lantern display --calibrate. [] or not set: not calibrated |
+| `touch_calibration` | six numbers, or [] | `not set` | Six numbers lining the touch panel up with the picture, from Line up the stylus in the screen's menu. [] or not set: not calibrated |
 | `display_fb` (file only) | a framebuffer's driver name or device, or "" | `""` | Which framebuffer is the panel: a driver's name such as fb_ili9341, or a device such as /dev/fb1. Empty: found by itself |
-| `display_rotate` (file only) | 0, 90, 180 or 270 | `0` | Turns the picture clockwise. Prefer the panel driver's own rotate=, which turns touch with it |
-| `display_theme` (file only) | "", "dark", "light" or "mono" | `""` | The small display's colours, over theme. mono: for a one-colour panel. Empty: theme |
 | `display_touch` (file only) | a device, a device's name, "off", or "" | `""` | The touch panel: a device such as /dev/input/event0, its name, or off. Empty: found by itself |
 | `display_keys` (file only) | "" or "off" | `""` | off: read no keyboards, mice or buttons. Empty: every one plugged in |
 | `display_keymap` (file only) | "", "gb" or "us" | `""` | The keyboard's layout for typing. Empty: the Pi's own, else us |
-| `display_backlight` (file only) | a name in /sys/class/backlight, "none", or "" | `""` | The backlight the native screen switches off as it sleeps: a name in /sys/class/backlight, or none to draw a black screen instead. Empty: the panel's own, found by itself |
-| `display_font` | the name of a folder in fonts/, or "" | `""` | The small display's lettering: a folder in fonts/ beside this file holding PSF console fonts. Empty: Terminus, built in |
+| `display_backlight` (file only) | a name in /sys/class/backlight, "none", or "" | `""` | The backlight the screen switches off as it sleeps: a name in /sys/class/backlight, or none to draw a black screen instead. Empty: the panel's own, found by itself |
 
 ### `[hermes]`
 
@@ -597,8 +569,7 @@ that is up to Hermes: its MCP client keeps the picture in its image cache
 (`~/.hermes/cache/images/` on the Hermes machine, cleared after a day), and the model sees it
 through its vision tool, which sends it to whichever vision model Hermes is set up with. Anything
 on the screen at that moment is in it, so leave this off if the desk shows things you would not
-paste into a chat with Hermes. The native screen (`screen/`) and the small display can take a
-picture of themselves; with the touch screen in a browser, Hermes is told that no screen here can.
+paste into a chat with Hermes.
 
 ## What Hermes may change
 
@@ -619,10 +590,10 @@ Each change shows on the screen for a few seconds ("Hermes changed text size, th
 the service's log. `desk_status` tells Hermes each setting it may change, what it takes, its
 value now and its default.
 
-The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`, `sounds`,
-`sound_volume`, `speech_volume`, `speech_speed`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
+The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`,
+`speech_volume`, `speech_speed`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
 `quiet_start`, `quiet_end`, `off_during_quiet`, `touch_keyboard`, `default_profile`, `new_chat_after_s`,
-`conversations`, `short_replies`, `short_reply_words`, `display_font`, and what the button's
+`conversations`, `short_replies`, `short_reply_words`, and what the button's
 gestures do (`button_press`, `button_double`, `button_hold`). It can also add a
 typeface from a few trusted places (`list_fonts`, `install_font`; [typefaces](#looks-colours-and-typefaces)).
 
@@ -631,10 +602,10 @@ few things out of its reach. The service enforces these, whatever a tool is sent
 told the reason when it tries:
 
 - **The lock.** Hermes can lock the desk but never unlock it, and never change `lock_after_s`.
-  (Hermes can make the small display rest sooner with `dim_after_s`, never later than
+  (Hermes can make the desk rest sooner with `dim_after_s`, never later than
   `lock_after_s`.) The lock is a clock and widgets, not a password: see [the lock](#secrets).
-- **Approvals.** No tool answers one, and `button` and `button_approval`, which decide how they
-  are answered, are yours. Hermes may change what the button's gestures do, but Allow once takes a
+- **Approvals.** No tool answers one, and `button`, the key that answers them, is
+  yours. Hermes may change what the button's gestures do, but Allow once takes a
   whole hold of the button whatever they are, and a change that would leave the button stuck is
   refused. Approvals from the desk are "once" or "deny" in any case.
 - **Its own reach.** `hermes_tools` and `hermes_screenshots` are yours; the second only in this
@@ -642,7 +613,7 @@ told the reason when it tries:
 - **The wake word.** `wake_word` and `wake_sensitivity` decide when the microphone is open.
 - **What is playing.** `now_playing` decides whether the room can see it.
 - **Voice.** `stt_model`, `stt_providers` and `stt_language` decide where your voice goes.
-- **The hardware.** `mic`, `speaker`, `touch_calibration` and every `display_*` setting but `display_font`.
+- **The hardware.** `mic`, `speaker`, `touch_calibration` and every `display_*` setting.
 - **The speech model.** Which company turns replies into speech, and what it costs, is yours: Hermes
   can only choose among that model's voices.
 - **Secrets.** The sign-in, the OpenRouter key and the Spotify sign-in never cross to Hermes: no tool reads them and
@@ -665,7 +636,7 @@ Hermes. It is not for editing by hand:
 The sign-in, the OpenRouter key and the Spotify sign-in are the only secrets, and each has one way in:
 
 - **The Hermes password** is typed by the person: `lantern setup` and `lantern signin` ask for it
-  without showing it, or the screen's sign-in form, or `lantern pair` from a phone. With
+  without showing it, or the screen's sign-in, or `lantern pair` from a phone. With
   `--forget-password` it is not kept. It is kept, if at all, only in `credentials.json` (0600).
 - **The OpenRouter key** goes in through `lantern stt-key`, which reads it from the terminal or
   standard input, never the command line, so it stays out of the shell's history and `ps`.
@@ -676,7 +647,7 @@ The sign-in, the OpenRouter key and the Spotify sign-in are the only secrets, an
 None is ever in `settings.toml` or `config.json`, never crosses the local API to a screen, and
 is never logged. `lantern config` cannot read or change any of them.
 
-**The lock.** The lock screen (`lock_after_s`, and on the small display its resting screen) is a
+**The lock.** The lock screen (`lock_after_s`) is a
 clock and widgets, not a password. Everything on this page needs a shell on the desk as its admin, so what protects it is
 SSH: keep SSH to your own keys, and consider `install.sh --lock-ssh`, which leaves only
 Tailscale SSH.
@@ -685,8 +656,8 @@ Tailscale SSH.
 
 On the desk, `lantern` is a small wrapper (`/usr/local/bin/lantern`) that runs each command as
 the service's own account, `lantern`, through `sudo`. So it works for the admin account you set
-up in Raspberry Pi Imager, over SSH, and for nobody else. `lantern display` and `lantern talk`
-run as the screen's account, `kiosk`, instead, which can draw and record but cannot read the
+up in Raspberry Pi Imager, over SSH, and for nobody else. `lantern talk` runs as
+the screen's account, `kiosk`, instead, which can draw and record but cannot read the
 sign-in or the OpenRouter key.
 
 On a development machine there is no wrapper: `.venv/bin/lantern`, with `LANTERN_HOME` pointing
@@ -696,10 +667,9 @@ at the directory below.
 
 | File | What | Changed by |
 |---|---|---|
-| `/etc/lantern/settings.toml` | [Every setting](#every-setting). Mode 0644 | you, an agent, `lantern config`, `lantern bot`, `lantern stt-model`, the screens |
-| `/etc/lantern/display` | The touch screen's orientation, for the kiosk | `install.sh --rotate` |
+| `/etc/lantern/settings.toml` | [Every setting](#every-setting). Mode 0644 | you, an agent, `lantern config`, `lantern bot`, `lantern stt-model`, the screen |
 | `/etc/lantern/themes/` | [Looks](#looks-colours-and-typefaces), one `NAME.toml` each | you, an agent |
-| `/etc/lantern/fonts/` | Typefaces for the touch screen, and folders of PSF fonts for the small display | you, an agent |
+| `/etc/lantern/fonts/` | [Typefaces](#looks-colours-and-typefaces), a folder for each family | you, an agent, Hermes |
 | `config.json` | The Hermes address and the desk's name | `lantern setup` |
 | `credentials.json` | The signed-in session and, if you chose to keep it, the password. Mode 0600 | `lantern setup`, `lantern signin`, `lantern signout`, the screen's sign-in |
 | `openrouter-key` | The key for voice messages. Mode 0600; only the service reads it | `lantern stt-key` |
@@ -708,7 +678,7 @@ at the directory below.
 | `theme.json`, `widgets.json` | The colours (over the look) and lock-screen widgets Hermes chose through its tools | Hermes, the screen's Reset, choosing or editing a look |
 | `lantern.sock` | The local socket the `lantern` command talks to. Mode 0600 | the service |
 
-All but the first four are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
+All but the first three are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
 `$LANTERN_HOME` when that is set, else `~/.config/lantern`. Every file is written whole and then
 swapped in, so a power cut never leaves half a file.
 
@@ -719,9 +689,7 @@ change them. The header of `device/install.sh` describes each.
 
 | Option | What |
 |---|---|
-| `--small-display` / `--touch-display` | Which screen: a small SPI panel (`lantern display`) or the Touch Display 2 (Chromium). Kept on later runs |
-| `--overlay LINE` | With `--small-display`: a `config.txt` line for the panel's driver, once per line |
-| `--rotate 0\|90\|180\|270` | Which way round the screen is |
+| `--overlay LINE` | A `config.txt` line for the panel's driver, once per line ([small-display.md](small-display.md)). Kept on later runs unless given new ones |
 | `--no-tailscale` | Leave Tailscale out, for a Hermes on the home network or behind your own https address |
 | `--lock-ssh` | Turn OpenSSH off once Tailscale SSH works |
 | `--yes` | Do not ask before each step |
@@ -736,12 +704,10 @@ installer.
 | `LANTERN_HOME` | The directory for the desk's state, instead of the usual one |
 | `LANTERN_CONFIG` | The directory for `settings.toml`, instead of `/etc/lantern` (or `LANTERN_HOME`) |
 | `LANTERN_PASSWORD` | The password for `lantern signin`, instead of asking (scripts and tests only) |
-| `LANTERN_URL_FILE` | Where the service writes this boot's screen address, and the screens read it |
-| `LANTERN_UI_DIR` | A built UI to serve instead of the packaged one |
+| `LANTERN_URL_FILE` | Where the service writes this boot's screen address, and the screen reads it |
 | `LANTERN_PAIR_PORT` | The port for setting up from a phone (default 8766) |
 | `LANTERN_OPENROUTER_URL` | A stand-in for OpenRouter, for tests. Only the service's own environment can set it, so no client can send the key elsewhere |
 | `LANTERN_SPOTIFY_ACCOUNTS_URL`, `LANTERN_SPOTIFY_API_URL` | Stand-ins for Spotify, for tests, with the same limit |
-| `LANTERN_DISPLAY_*` | The small display's settings in `/etc/default/lantern-display`; the `[display]` settings win over them |
 
 ## Setting the desk up for someone
 
@@ -758,14 +724,14 @@ command printed, and ask rather than guess.
    - How big should the text be, and dark, light or following the time of day?
    - Which colours: one of the desk's looks, or their own (write it in `/etc/lantern/themes/`)?
      A typeface they prefer?
-   - (Small display) Which highlight colour? How long before it rests on the clock, and before
-     it switches off? When are their quiet hours? Is there a key they want as the one button?
-   - (Touch screen) Should replies be read aloud, and how loud? Do they want the other bots and
-     side chats on the screen, or one conversation?
+   - Which highlight colour? How long before it rests on the clock, and before it switches off?
+     When are their quiet hours? Is there a key they want as the one button?
+   - Is there a speaker, and should replies be read aloud on it, and how loud?
 3. **Change it** with `lantern bot` and `lantern config set` (several keys at once), or by editing
    `/etc/lantern/settings.toml` with `sudoedit`, keeping its comments. Show what changed.
 4. **Check** with `lantern config check` that nothing is wrong, and with `lantern config` that
-   every value is what they asked for. Restart the small display if you changed `[display]`.
+   every value is what they asked for. Restart the screen (`sudo systemctl
+   restart lantern-screen`) if you changed `[display]`.
 
 Never:
 
