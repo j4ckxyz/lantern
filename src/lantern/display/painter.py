@@ -42,6 +42,34 @@ from .model import Model, quiet_hours
 from .text import GAP, Line, markdown, plain, shorten
 
 Rgb = Colour
+
+# A widget image is a tiny pixel grid Hermes pushes (image widget data): cols, rows, a palette of
+# colours and one hex digit per pixel. It never names a file or an address, and the screen only
+# fills cells from the palette, so nothing Hermes sends can make the screen fetch or decode.
+IMAGE_MAX_CELLS = 1024
+
+
+def widget_image(data: Dict[str, Any], inner: int, lay: Any) -> Optional[Dict[str, Any]]:
+    """Checked bitmap for an image widget, with the pixel scale that fits its card."""
+    cols, rows = data.get("cols"), data.get("rows")
+    colours, cells = data.get("colours"), data.get("cells")
+    if not (isinstance(cols, int) and isinstance(rows, int) and 1 <= cols <= 64 and 1 <= rows <= 64
+            and cols * rows <= IMAGE_MAX_CELLS and isinstance(cells, str) and len(cells) == cols * rows
+            and isinstance(colours, list) and 1 <= len(colours) <= 16):
+        return None
+    palette: List[Rgb] = []
+    for colour in colours:
+        if not isinstance(colour, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+            return None
+        palette.append((int(colour[1:3], 16), int(colour[3:5], 16), int(colour[5:7], 16)))
+    if not re.fullmatch(r"[0-9a-f]+", cells) or any(int(ch, 16) >= len(palette) for ch in cells):
+        return None
+    if cols > inner:
+        return None
+    # Two lines of text at most for the art itself, and never more than three pixels a cell.
+    scale = max(1, min(3, (2 * lay.font.height) // rows, inner // cols))
+    return {"cols": cols, "rows": rows, "scale": scale, "height": rows * scale,
+            "colours": palette, "cells": cells}
 Rect = Tuple[int, int, int, int]
 Entry = Tuple[str, Line]  # the box a line sits in ("card", "user", "warning", "danger" or ""), and the line
 _UNSET = object()
@@ -1391,8 +1419,15 @@ class Painter:
 
     def _lines_height(self, lines: Sequence[Tuple[str, Any, Font, Rgb]]) -> int:
         gap = max(1, self.lay.gap // 2)
-        return sum(font.height if kind != "bar" else max(4, font.height // 3) for kind, _, font, _ in lines) \
-            + gap * max(0, len(lines) - 1)
+        heights = []
+        for kind, value, font, _ in lines:
+            if kind == "bar":
+                heights.append(max(4, font.height // 3))
+            elif kind == "image":
+                heights.append(int(value["height"]))
+            else:
+                heights.append(font.height)
+        return sum(heights) + gap * max(0, len(lines) - 1)
 
     def _widget_fill(self, w: Dict[str, Any]) -> Rgb:
         """A card's colour: the widget's own background where its words still read on it."""
@@ -1469,6 +1504,14 @@ class Painter:
                         lay.font, t.text3 if dim else accent))
             if data.get("caption"):
                 line(str(data["caption"]), lay.small, t.text3)
+        elif kind == "image":
+            image = widget_image(data, inner, lay)
+            if image is not None:
+                out.append(("image", image, lay.small, t.text3))
+            caption = str(data.get("caption") or "")
+            if caption:
+                for row in plain(caption, cols, has, most=2):
+                    out.append(("text", row.text, lay.small, t.text2 if dim else t.text))
         if w.get("error") or w.get("stale"):
             line("Could not update" if w.get("error") else "Out of date", lay.small, t.text3)
         if not out:
@@ -1484,7 +1527,10 @@ class Painter:
         inner = w - 2 * lay.pad
         cy = y + lay.pad
         for kind, value, font, colour in lines:
-            if kind == "bar":
+            if kind == "image":
+                self._draw_widget_image(x + lay.pad, cy, value)
+                cy += int(value["height"])
+            elif kind == "bar":
                 bar = max(4, font.height // 3)
                 if t.mono:  # one colour: an outlined track, so the filled part shows
                     c.outline(x + lay.pad, cy, inner, bar, bar / 2, t.edge, fill)
@@ -1498,6 +1544,21 @@ class Painter:
                 self.shown.append(value)
                 cy += font.height
             cy += max(1, lay.gap // 2)
+
+    def _draw_widget_image(self, x: int, y: int, image: Dict[str, Any]) -> None:
+        """Fill the cells of a widget image as runs of one colour per row."""
+        scale, cols, rows = int(image["scale"]), int(image["cols"]), int(image["rows"])
+        cells, palette, c = str(image["cells"]), image["colours"], self.canvas
+        for r in range(rows):
+            col = 0
+            base = r * cols
+            while col < cols:
+                colour = palette[int(cells[base + col], 16)]
+                end = col + 1
+                while end < cols and cells[base + end] == cells[base + col]:
+                    end += 1
+                c.rect(x + col * scale, y + r * scale, (end - col) * scale, scale, colour)
+                col = end
 
     # -- drawing cards and lines ---------------------------------------------------------------------
 

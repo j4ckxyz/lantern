@@ -253,7 +253,7 @@ Hermes's: a file it cannot use leaves the desk's own look, and `lantern config c
 Edits show within a few seconds. A file named like one of the desk's own looks replaces it.
 
 **Widgets of their own colour.** A look can give lock-screen widgets colours of their own, by a
-widget's id or by its type (`clock`, `weather`, `stat`, `text`, `list`, `progress`): an `accent`
+widget's id or by its type (`clock`, `weather`, `stat`, `text`, `list`, `progress`, `image`): an `accent`
 for its title and big number, and a `background` for its card, which must stay dark enough for
 its words to read (in the light theme it becomes a hint of that colour).
 
