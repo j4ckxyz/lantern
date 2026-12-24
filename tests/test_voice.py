@@ -619,6 +619,51 @@ def test_talking_over_a_reply_stops_it_and_asks_the_next_thing(run, short_tmp, d
     run(main())
 
 
+def test_a_reply_that_never_comes_can_be_talked_over(run, short_tmp, desk_ctx, openrouter, monkeypatch):
+    monkeypatch.setattr("lantern.conversation.STOPPING_S", 0.5)
+
+    async def main():
+        with_key(short_tmp)
+        async with desk_ctx(short_tmp) as (fake, service, screen):
+            await screen.wait("link", where=lambda e: e["state"] == "ready")
+            await screen.op("send", text="stuck")
+            await screen.wait("turn.start")
+            # Nothing said after all: Hermes goes on with it.
+            voice_id = await send_voice(screen, interrupt=True)
+            await screen.op("voice.cancel", id=voice_id)
+            assert service.conversation.turn
+            # The next question ends it, though Hermes never says that it has.
+            start = len(screen.events)
+            voice_id = await send_voice(screen, interrupt=True)
+            assert service.conversation.turn  # not before the words are in
+            assert (await screen.op("voice.end", id=voice_id))["ok"]
+            assert (await screen.wait("turn.end", after=start))["outcome"] == "cancelled"
+            await screen.wait("turn.end", after=start, where=lambda e: e["outcome"] == "success")
+            # What still comes of a stopped turn is not taken for the next one.
+            chat = service.conversation
+            await screen.op("send", text="stuck once more")
+            await screen.wait("turn.start", after=len(screen.events) - 1)
+            await screen.op("stop")
+            await screen.wait("turn.end", after=len(screen.events) - 1)
+            shown = len(chat.view["messages"])
+            await chat.on_event("message.delta", chat.sid, {"text": "late"})
+            await chat.on_event("message.complete", chat.sid, {"text": "late", "status": "interrupted"})
+            assert not chat.turn and len(chat.view["messages"]) == shown
+            await chat.on_event("message.start", chat.sid, {})
+            await chat.on_event("message.complete", chat.sid, {"text": "new"})
+            assert chat.view["messages"][-1]["text"] == "new"
+
+            await screen.op("send", text="stuck again")
+            await screen.wait("turn.start", after=len(screen.events) - 1)
+            start = len(screen.events)
+            openrouter.text = "Stop!"
+            voice_id = await send_voice(screen, interrupt=True)
+            assert (await screen.op("voice.end", id=voice_id))["ok"]
+            await screen.wait("turn.end", after=start)
+            assert screen.of("voice")[-1]["state"] == "cancelled" and not service.conversation.turn
+    run(main())
+
+
 def test_cancelling_while_listening_sends_nothing(run, short_tmp, desk_ctx, openrouter):
     async def main():
         with_key(short_tmp)

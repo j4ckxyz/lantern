@@ -133,6 +133,7 @@ export interface Settings {
   sounds: boolean
   sound_volume: number
   speech_volume: number
+  speech_speed: number
   read_aloud: boolean
   brightness: number
   now_playing: boolean
@@ -228,6 +229,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sounds: false,
   sound_volume: 0.4,
   speech_volume: 0.8,
+  speech_speed: 1,
   read_aloud: false,
   brightness: 0.8,
   now_playing: true,

@@ -221,7 +221,7 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `retry` | | | Try to connect now instead of waiting |
 | `status` | | `status` | The `hello` snapshot again |
 | `alive` | | | The UI is responsive. The kiosk watchdog restarts Chromium after 30 s without one |
-| `voice.start` | `interrupt?`, `answer?` | `id` | Begin a voice message. `interrupt: true` says it was begun over a reply being read out: the speaking stops, a reply still being written is stopped too, and the message is sent once it has. If only "stop" (or the like) was said, nothing is sent and the message ends as `cancelled`. Otherwise refused while Hermes is answering. Refused while not `ready`, or without an OpenRouter key. `answer` is the id of the open question (a `clarify` prompt, never an `approval`, which is refused): what is said answers it, as one of its choices or, where it has `free_text`, in the words themselves. `interrupt` is then ignored, a live turn is no reason to refuse, and `voice.end` gives an empty `message_id`. A newer one cancels an older one |
+| `voice.start` | `interrupt?`, `answer?` | `id` | Begin a voice message. `interrupt: true` says it was begun over a reply. Any reading out stops at once; a reply still being written, or not begun, is stopped only when something has been said, and otherwise goes on in silence. The message is sent once the reply has ended. If only "stop" (or the like) was said, nothing is sent and the message ends as `cancelled`. Otherwise refused while Hermes is answering. Refused while not `ready`, or without an OpenRouter key. `answer` is the id of the open question (a `clarify` prompt, never an `approval`, which is refused): what is said answers it, as one of its choices or, where it has `free_text`, in the words themselves. `interrupt` is then ignored, a live turn is no reason to refuse, and `voice.end` gives an empty `message_id`. A newer one cancels an older one |
 | `voice.audio` | `id`, `pcm` | | Some of the recording: base64 of signed 16-bit little-endian mono PCM at 16 kHz, at most 64 KB of base64 a message and 60 s in all |
 | `voice.end` | `id` | `text`, `message_id` | The recording is finished. The service turns it into text and sends that in the open chat, exactly as if it had been typed by the client that recorded it (with the same short note); the answer comes when that is done |
 | `voice.cancel` | `id` | | Throw the recording away. Nothing is sent |
@@ -274,6 +274,7 @@ screen can change.
 | `theme` | `dark`, `light`, `auto` | `dark` |
 | `sounds` | bool: thinking sounds | `false` |
 | `sound_volume`, `speech_volume` | 0 to 1 | `0.4`, `0.8` |
+| `speech_speed` | 0.7 to 1.6: the pace of replies read aloud, at the same pitch | `1` |
 | `read_aloud` | bool: speak each reply, from its first sentence, as Hermes writes it | `false` |
 | `brightness` | 0.05 to 1 | `0.8` |
 | `dim_after_s`, `off_after_s` | seconds; 0 never | `120`, `600` |

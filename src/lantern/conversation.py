@@ -32,6 +32,13 @@ COMMAND_COOL_DOWN_S = 180
 # A fresh chat shown this soon after a reply ends (Hermes asked for it in that reply): a change to
 # the main chat reaching the desk up to this long after it is that reply's, not someone carrying on.
 FRESH_SETTLE_S = 2.0
+# A reply that was stopped and has not ended this long after is over as far as the desk goes: Hermes
+# may be waiting on a model that says nothing.
+STOPPING_S = 6.0
+# What Hermes sends about the turn going on. None of it says which turn.
+_TURN_EVENTS = {"message.delta", "message.interim", "message.complete", "reasoning.delta", "thinking.delta",
+                "reasoning.available", "tool.generating", "tool.start", "tool.progress", "tool.complete",
+                "status.update", "error"}
 
 # The desk's style, carried by the desk's own messages (never by the chat itself, which the phone
 # and computer share): short but complete answers on a small screen, or the full answer when asked.
@@ -140,6 +147,7 @@ class Conversation:
         self.prompt: Optional[Dict[str, Any]] = None
         self._loaded = 0       # how many stored messages of the open chat are on screen
         self._own_turn = False
+        self._given_up = False  # a stopped turn never ended: what still comes of it is not shown
         self._quiet_until = 0.0
         self._used = 0.0  # when someone last opened or used the open chat, for the quiet spell
         self._mains: Dict[str, float] = {}  # profile -> last_active of its main chat, for "attention"
@@ -296,7 +304,7 @@ class Conversation:
         """After connecting: the profiles, then the chat that was open (or the default main chat)."""
         self.hermes = hermes
         self.media.base = hermes.base
-        self.sid, self.turn, self.prompt = "", None, None
+        self.sid, self.turn, self.prompt, self._given_up = "", None, None, False
         await self.refresh_profiles(announce=False)
         names = [p["name"] for p in self.profiles]
         profile = self.view.get("profile")
@@ -391,7 +399,7 @@ class Conversation:
             await self.hermes.leave(self.view["profile"], self.sid)
         if self.turn:
             self.on_writing(f"a{self.turn['id']}", "", "stopped")
-        self.sid, self.turn, self._own_turn = "", None, False
+        self.sid, self.turn, self._own_turn, self._given_up = "", None, False, False
         if self.prompt:
             self.emit({"type": "prompt.close", "id": self.prompt["id"]})
             self.prompt = None
@@ -492,7 +500,9 @@ class Conversation:
         self.view["messages"].append(message)
         self.emit({"type": "message", "message": message})
         try:
-            await self.hermes.submit(self.view["profile"], self.sid, text)
+            result = await self.hermes.submit(self.view["profile"], self.sid, text)
+            if isinstance(result, dict) and result.get("status") in ("redirected", "steered"):
+                self._given_up = False  # the turn still going takes it up, with no message.start
         except Exception as exc:
             self._own_turn = False
             message["error"] = str(exc) or "Not sent."
@@ -615,7 +625,17 @@ class Conversation:
 
     async def stop(self) -> None:
         if self.hermes is not None and self.sid:
+            if self.turn:
+                asyncio.get_running_loop().call_later(STOPPING_S, self._give_up, self.turn)
             await self.hermes.interrupt(self.view["profile"], self.sid)
+
+    def _give_up(self, turn: Dict[str, Any]) -> None:
+        if self.turn is not turn:
+            return  # it ended, as it should
+        log.info("Hermes did not end the stopped reply; no longer waiting for it")
+        self.turn, self._own_turn, self._given_up = None, False, True
+        self.on_writing(f"a{turn['id']}", "", "stopped")
+        self.emit({"type": "turn.end", "outcome": "cancelled"})
 
     async def answer(self, prompt_id: str, choice: Optional[str], text: Optional[str]) -> None:
         prompt = self.prompt
@@ -696,7 +716,10 @@ class Conversation:
         if sid and sid != self.sid:
             return  # another chat on the same connection
         turn = self.turn
+        if self._given_up and kind in _TURN_EVENTS:
+            return  # of the turn that was stopped; the next one begins with message.start
         if kind == "message.start":
+            self._given_up = False
             self._begin(str(payload.get("turn_id") or ""))
         elif kind == "message.delta":
             text = payload.get("text")
