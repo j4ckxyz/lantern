@@ -485,6 +485,8 @@ impl Renderer {
         if a <= 0.0 || !x.is_finite() || !y.is_finite() {
             return;
         }
+        // Far off any canvas is far enough, and leaves room for every sum below.
+        let (x, y) = (x.clamp(-OFF, OFF), y.clamp(-OFF, OFF));
         let (xi, yi) = (x.round() as i32, y.round() as i32);
         let mut c = Canvas { px: out, w: self.w as i32, h: self.h as i32 };
         match &l.what {
@@ -494,6 +496,7 @@ impl Renderer {
             }
             What::Rect { w, h, colour, radius } => {
                 let ink = self.colour(ink(colour));
+                let (w, h) = (&(*w).min(OFF as i32), &(*h).min(OFF as i32));
                 let r = (*radius).clamp(0, (*w).min(*h).max(0) / 2);
                 for yy in yi.max(0)..(yi + h).min(c.h) {
                     // Rounded corners: how far in this row starts.
@@ -517,7 +520,13 @@ impl Renderer {
                     let at = if s.fps > 0.0 { (t * s.fps) as usize % n } else { 0 };
                     let k = (*scale).clamp(1, 8) as i32;
                     let (sw, sh) = (s.w * k, s.h * k);
-                    let (ox, oy) = (xi + (scroll.x * t).round() as i32, yi + (scroll.y * t).round() as i32);
+                    // A tiled one comes round again each time it has moved its own size.
+                    let moved = |tiled: bool, by: f32, size: i32| {
+                        let by = by * t;
+                        (if tiled { by.rem_euclid(size.max(1) as f32) } else { by.clamp(-OFF, OFF) }).round() as i32
+                    };
+                    let (across, down) = (matches!(tile.as_str(), "x" | "both"), matches!(tile.as_str(), "y" | "both"));
+                    let (ox, oy) = (xi + moved(across, scroll.x, sw), yi + moved(down, scroll.y, sh));
                     let span = |tiled: bool, o: i32, size: i32, limit: i32| -> Vec<i32> {
                         if tiled {
                             (0..=limit / size + 1).map(|i| o.rem_euclid(size) - size + i * size).collect()
@@ -525,8 +534,8 @@ impl Renderer {
                             vec![o]
                         }
                     };
-                    for sy in span(matches!(tile.as_str(), "y" | "both"), oy, sh, c.h) {
-                        for sx in span(matches!(tile.as_str(), "x" | "both"), ox, sw, c.w) {
+                    for sy in span(down, oy, sh, c.h) {
+                        for sx in span(across, ox, sw, c.w) {
                             self.stamp(&mut c, s, at, sx, sy, k, *flip, a);
                         }
                     }
@@ -970,6 +979,9 @@ fn restyle(bytes: &[u8], w: u32, h: u32, cover: bool, look: &Look, art: &[Rgb; 3
     }
     Ok(Bitmap { w: bw, h: bh, rgba })
 }
+
+/// Canvas pixels off to one side that nothing on it can be seen from.
+const OFF: f32 = 100_000.0;
 
 fn luminance(c: Rgb) -> f32 {
     let [r, g, b] = c.map(|v| {
