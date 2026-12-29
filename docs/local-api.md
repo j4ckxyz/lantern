@@ -115,13 +115,16 @@ out):
 `voice.available` says whether the service can turn speech into text (it has an OpenRouter key);
 when it cannot, `error` says what to do, in a sentence.
 
-`widgets` are the lock screen's, set by Hermes through the desk's MCP tools (`src/lantern/widgets.py`
-has the format): `{id, type: clock|weather|stat|text|list|progress|image|system|custom, title, size: small|wide,
+`widgets` are the lock screen's, in the order to show them: first the owner's, from files in `widgets/`
+beside `settings.toml` ([widgets.md](widgets.md)), then those Hermes set through the desk's MCP tools
+(`src/lantern/widgets.py` has the format). The id of one from a file starts with `file-`, which Hermes may not
+use; Hermes is never told of them. A file that cannot be used is a `text` widget saying what is wrong with it.
+A fetched widget's `from` is the site's name only: the whole address never reaches a screen. Each is `{id, type: clock|weather|stat|text|list|progress|image|system|custom, title, size: small|wide,
 zone?, latitude?, longitude?, units?, data, updated, from?, error?, stale?, style?: {accent?,
 background?}}`. `style` is the widget's own colours, already worked out by the service: the look's
 for its type, then for its id, then those Hermes gave it; each checked to read (the background
-stays dark). A `custom` widget is one Hermes laid out itself (`src/lantern/parts.py`): it carries `parts`
-instead of `data`, each value already filled in, so a screen only draws them:
+stays dark). A `custom` widget is one laid out from parts by Hermes or a file (`src/lantern/parts.py`): it carries `parts`
+instead of `data`, each value already filled in, so a screen only draws them (a chart over days, and a change today, are worked out by the service):
 `text {text, tone, size?, icon?}`, `stat {value, unit?, caption?, trend?, tone, icon?}`,
 `progress {value: 0 to 1, label?, note?, tone}`, `chart {kind: line|bars, points: [0 to 1], caption?, tone}`,
 `list {items: [{text, detail?, meta?}], empty}`, `pixels {cols, rows, colours, cells}`, `divider`, and
@@ -176,7 +179,7 @@ shows otherwise (an older release without commands, compaction, profiles or spee
 | `speech.start` | `id`, `message_id`, `sample_rate` | Spoken audio follows as binary frames: signed 16-bit little-endian mono PCM. With `read_aloud` it can come while the reply is still being written, before its `message` (whose `id` is this `message_id`), and quiet spells between sentences are normal |
 | `speech.end` | `id`, `reason` (`done`, `stopped`, `error`), `error?` | No more audio for that `id` |
 | `hermes` | `hermes` | Settings of Hermes's that matter to the desk: `reactions_seen` (whether the model hears about reactions) |
-| `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, or fetched values arrived) |
+| `widgets` | `widgets` | The lock screen's widgets changed (Hermes set them, a widget file changed, or new values arrived) |
 | `music` | `music` | What is playing changed (null: nothing to show) |
 | `theme` | `theme` | The desk's colours changed: Hermes chose some, a reset took them away, or the look in settings.toml changed |
 | `mcp` | `mcp` | The desk's standing with Hermes as an MCP server changed |
@@ -212,8 +215,8 @@ Commentary before the answer arrives as a `message` with `interim: true`.
 | `settings.describe` | | `sections`, `settings` | Every setting in `settings.toml`, with what it takes and its choices, for a settings screen ([below](#a-settings-screen)) |
 | `settings.reset` | `keys`, or `all: true` | `settings` | Settings back to their defaults: their lines in `settings.toml` are commented out again, so the shipped values apply. `all` is every setting a screen may change except `touch_calibration`, and it also takes Hermes's colours away |
 | `screen` | `view` (`chat` or `lock`) | What the screen shows, so Hermes's `desk_status` can say, and `look_at_screen` never sees the lock screen. |
-| `widgets.shown` | `draws` (types), `shown` (ids), `cut` (ids) | The types of widget this screen can draw, those its lock screen has room for, and those it had to shorten; sent after `hello` and when it changes. Hermes is told, and a type the screen cannot draw is refused |
-| `widgets.clear` | | Remove every lock-screen widget |
+| `widgets.shown` | `draws` (types), `shown` (ids), `cut` (ids) | The types of widget this screen can draw, those its lock screen has room for (with `widget_pages`, all it can draw: each has a page), and those it had to shorten; sent after `hello` and when it changes. Hermes is told, and a type the screen cannot draw is refused |
+| `widgets.clear` | | Remove every lock-screen widget Hermes set. Those from files stay |
 | `music.check` | | | Look at the Spotify sign-in again (`lantern spotify` sends this after changing it) |
 | `theme.reset` | | Takes Hermes's colours away, back to the look in settings.toml |
 | `mcp.retry` | | `mcp` | Offer the desk to Hermes again (after it could not reach it) |
@@ -262,6 +265,17 @@ so that a screen can show them all and change those it may:
 A screen asks when its settings open; `settings` and `theme` events keep the values current
 after that, and it may ask again.
 
+### The lock screen's pages
+
+With `widget_pages`, the pages are what is playing, if anything is, and then `widgets` in order. Which page is up
+is the screen's own business: the service is not told, and there is no operation to turn one. In the screen,
+three named actions do it (`Act` in `screen/src/keys.rs`), and anything that turns pages must go through them:
+
+| Action | Touch | What it does |
+|---|---|---|
+| `PageNext`, `PagePrevious` | A swipe left or right, of 32 px or more | Turns one page, stopping at the ends. On a dimmed screen it also wakes it; on one that is off it only wakes it. Does nothing unless the lock screen is showing |
+| `Unlock` | A touch that moves under 16 px | Opens the chat. On a dimmed or dark screen it only wakes it. It answers nothing: an approval underneath still takes its own whole hold |
+
 ### Settings
 
 Kept in `settings.toml` ([configuration.md](configuration.md)), so they survive restarts and updates.
@@ -290,6 +304,7 @@ screen can change.
 | `hermes_tools` | bool: the desk is one of Hermes's MCP servers, so Hermes can set lock-screen widgets and colours. Off, it is removed from Hermes | `true` |
 | `lock_after_s` | seconds without use before the lock screen (clock and widgets); 0 never | `120` |
 | `now_playing` | bool: what is playing on Spotify shows on the lock screen, once `lantern spotify` has signed the desk in | `true` |
+| `widget_pages` | bool: the lock screen shows one widget at a time, as large as fits, and a swipe turns the page ([below](#the-lock-screens-pages)). Off, small cards beside the clock | `false` |
 | `conversations` | bool: show profiles, side chats, New chat and compaction. Off, the desk is one conversation (the default profile's main chat), and turning it off returns there | `false` |
 | `accent` | `amber`, `green`, `blue`, `white`, or `#rrggbb` that reads on black: the highlight colour when the theme has no accent | `amber` |
 | `font` | A typeface installed on the desk, by its family name (letters, digits, spaces, `.`, `_`, `-`; at most 64), or `""` for Lantern's own | `""` |

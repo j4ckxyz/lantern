@@ -7,6 +7,23 @@ the Touch Display 2) and a text display in Python ("the small display"). What wa
 taken out below. Where a section from before that day still names one, or gives a count of Vitest or
 Playwright tests, it is a record of that day, not of anything in the repository now.
 
+## Widget files and the lock screen's pages, on a development machine (29 December 2026)
+
+**Nothing here has been on the Pi.** An x86_64 Linux laptop, the stand-in Hermes, the real service, and the
+screen drawing to memory.
+
+| Check | Result |
+|---|---|
+| The example widgets' real requests, through the desk's own code and `links.py` | Work: Bluesky's `getProfile` gave `followersCount` for `bsky.app` with no sign-in, and the US Geological Survey's feed gave the list of earthquakes |
+| Swiping and tapping at 320x240, as touch readings fed to the running screen | A swipe turns a page each way and stops at the ends. 24 px across, and a drag down, do nothing. On a dimmed screen a swipe turns the page and a tap only wakes it. On a screen that is off, both only wake it. Otherwise a tap opens the chat, and the desk locks again on the same page |
+| The pages in the screenshot tour | Looked at in both themes at 320x240, 240x320, 1280x720 and 720x1280 |
+| Pages the tour does not reach | Looked at in 320x240 (both themes) and 1280x720 (light): no widgets, ten of them, too much on one, a broken file, a refused address, columns and bars, a long list, a real Bluesky count. A song with no artwork: 320x240, dark |
+| Widget files, numbers by day, the setting | `tests/test_widget_files.py`: broken and oversized files, private addresses refused, edits picked up, days kept over a restart, a damaged `widget-days.json`, a clock that is behind |
+
+Not run: any of it on the Pi or its panel, a finger on the real touch layer, reading a page from across a desk,
+a page of artwork with the music really playing, a day passing with the desk on (the days in the tests and
+pictures are made up), Hermes turning the pages on for real, and the installer making `/etc/lantern/widgets`.
+
 ## Retiring the older screens, on a simulated desk (24 December 2026)
 
 **Not a Pi, and not Raspberry Pi OS.** An Ubuntu 24.04 container on x86_64 with a real systemd (255),

@@ -543,8 +543,11 @@ def cmd_config(args: argparse.Namespace) -> int:
         return _looks(str(current.get("colours") or "lantern"), items[0] if action == "look" and items else "",
                       action == "look", as_json)
     if action == "check":
+        from .widgets import file_problems
+
+        wrong = file_problems(config.widgets_dir())
         if as_json:
-            say(json.dumps({"path": str(path), "usable": usable, "problems": problems, "set": values}, indent=2))
+            say(json.dumps({"path": str(path), "usable": usable, "problems": problems, "widgets": wrong, "set": values}, indent=2))
         elif not problems:
             say(f"{path} is fine: {len(values)} of {len(config.ALL_DEFAULTS)} settings set, the rest at their defaults.")
         elif not usable:  # the one problem already names the file
@@ -553,7 +556,9 @@ def cmd_config(args: argparse.Namespace) -> int:
             say(f"{path}:")
             for problem in problems:
                 say(f"  {problem}")
-        return 1 if problems else 0
+        for problem in wrong if not as_json else []:
+            say(problem)
+        return 1 if problems or wrong else 0
     for key in items if action in ("get", "unset", "reset") else []:
         if key not in config.ALL_DEFAULTS:
             return fail(f"there is no setting called {key}. lantern config lists them.")

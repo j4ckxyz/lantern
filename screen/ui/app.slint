@@ -376,7 +376,7 @@ export component AppWindow inherits Window {
     in property <bool> paged;
     in property <[WidgetData]> pages;
     in property <length> page-side;
-    in-out property <int> page;
+    in property <int> page;
     in property <MusicData> music;
     in property <string> link-text;
     in property <bool> link-warn;
@@ -472,7 +472,9 @@ export component AppWindow inherits Window {
     callback retry();
     callback answer(string);
     callback link(string);
+    // The lock screen's gestures; bind.rs turns them into the actions in keys.rs
     callback unlock();
+    callback swiped(/* forward */ bool);
     // The prompt's focus moves by this much (keyboard)
     callback move-focus(int);
     // Answer the choice in focus (keyboard)
@@ -778,7 +780,7 @@ export component AppWindow inherits Window {
                 paged: root.paged;
                 pages: root.pages;
                 page-side: root.page-side;
-                page <=> root.page;
+                page: root.page;
             }
             TouchArea {
                 enabled: root.locked;
@@ -796,7 +798,7 @@ export component AppWindow inherits Window {
                         self.from-y = self.mouse-y;
                     } else if e.kind == PointerEventKind.up && root.paged {
                         if abs(self.mouse-x - self.from-x) >= 32px && abs(self.mouse-x - self.from-x) > abs(self.mouse-y - self.from-y) {
-                            root.page = max(0, min(root.pages.length + (root.music.shown ? 1 : 0) - 1, root.page + (self.mouse-x < self.from-x ? 1 : -1)));
+                            root.swiped(self.mouse-x < self.from-x);
                         } else if abs(self.mouse-x - self.from-x) < 16px && abs(self.mouse-y - self.from-y) < 16px {
                             root.unlock();
                         }

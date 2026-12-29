@@ -138,6 +138,48 @@ struct Finger {
     at: (f32, f32),
 }
 
+/// Which of the lock screen's pages is up (`widget_pages`): what is playing, if anything is, then
+/// a page for each widget. It keeps to a widget, not a number, as widgets come and go.
+#[derive(Default)]
+struct Pages {
+    music: bool,
+    on_music: bool,
+    widgets: Vec<String>,
+    widget: usize,
+}
+
+impl Pages {
+    fn update(&mut self, music: bool, widgets: Vec<String>) {
+        if music != self.music {
+            self.on_music = music; // music starting shows itself; as it stops, the widget is back
+        }
+        self.music = music;
+        let same = self.widgets.get(self.widget).and_then(|id| widgets.iter().position(|w| w == id));
+        self.widget = same.unwrap_or(self.widget.min(widgets.len().saturating_sub(1)));
+        self.widgets = widgets;
+    }
+
+    /// The page that is up, from 0.
+    fn at(&self) -> usize {
+        if self.on_music {
+            0
+        } else {
+            self.widget + usize::from(self.music)
+        }
+    }
+
+    /// One page on or back, stopping at the ends.
+    fn turn(&mut self, by: i32) {
+        let first = usize::from(self.music);
+        let last = (first + self.widgets.len()).saturating_sub(1);
+        let to = (self.at() as i32 + by).clamp(0, last as i32) as usize;
+        self.on_music = self.music && to == 0;
+        if !self.on_music {
+            self.widget = to - first;
+        }
+    }
+}
+
 /// Holding the message box to talk.
 struct Talk {
     since: Instant,
@@ -232,6 +274,9 @@ pub struct App {
     told_size: (i32, i32, bool),
     /// What the service last heard of the widgets on show.
     told_widgets: Value,
+    pages: Pages,
+    /// The touch now on the panel woke the screen: it may turn a page, but not open the chat.
+    woke: bool,
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
     /// Where ALSA lists the sound cards (`/proc/asound`).
@@ -381,6 +426,8 @@ impl App {
             turn_since: None,
             told_size: (0, 0, false),
             told_widgets: Value::Null,
+            pages: Pages::default(),
+            woke: false,
             button_code: Arc::new(AtomicU32::new(0)),
             asound: std::path::PathBuf::from("/proc/asound"),
             backlight_failed: false,
@@ -470,10 +517,15 @@ impl App {
         ui.on_unlock(move || {
             if let Some(app) = a.upgrade() {
                 let mut app = app.borrow_mut();
-                if app.input().swallow {
-                    return;
+                if !app.woke {
+                    app.act(Act::Unlock);
                 }
-                app.set_locked(false);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_swiped(move |forward| {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().act(if forward { Act::PageNext } else { Act::PagePrevious });
             }
         });
         let a = Rc::downgrade(app);
@@ -1561,6 +1613,8 @@ impl App {
             self.ui().set_page_side(side);
             // Every page can be swiped to, so every widget shows.
             self.tell_widgets(&pages.iter().collect::<Vec<_>>());
+            self.pages.update(self.model.music.is_some(), pages.iter().map(|w| w.id.to_string()).collect());
+            self.ui().set_page(self.pages.at() as i32);
             self.ui().set_pages(ModelRc::new(VecModel::from(pages)));
             return;
         }
@@ -1572,6 +1626,19 @@ impl App {
         self.tell_widgets(&on);
         let rows = arrange(widgets, mini, portrait, d.height, taken);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// Turns the lock screen's page, `by` 1 or -1. From off, it only wakes the screen.
+    fn page_turn(&mut self, by: i32) {
+        if !self.locked || !self.ui().get_paged() {
+            return;
+        }
+        let off = self.sleep.screen == Screen::Off;
+        self.input();
+        if !off {
+            self.pages.turn(by);
+            self.ui().set_page(self.pages.at() as i32);
+        }
     }
 
     /// Tells the service which widgets this screen can draw and which are showing, when that
@@ -2124,9 +2191,13 @@ impl App {
                 self.input();
             }
             Act::Unlock => {
-                self.input();
-                self.set_locked(false);
+                // Whatever asks: from the lock screen only, and never as it wakes the screen.
+                if self.locked && !self.input().swallow {
+                    self.set_locked(false);
+                }
             }
+            Act::PageNext => self.page_turn(1),
+            Act::PagePrevious => self.page_turn(-1),
             Act::Stop => {
                 self.ops.fire("stop", json!({}));
             }
@@ -2257,7 +2328,8 @@ impl App {
                 self.finger = Finger::default();
                 // Pages stay in use while the screen rests, so the first swipe turns one.
                 let resting = self.sleep.screen == Screen::Dim && self.locked && self.ui().get_paged();
-                if self.input().swallow && !resting {
+                self.woke = self.input().swallow;
+                if self.woke && !resting {
                     return Vec::new(); // it woke the screen, and does nothing else until it lifts
                 }
                 if let Some(c) = self.calibration.as_mut() {
@@ -3708,7 +3780,7 @@ fn card_space(w: &Value, mini: bool, portrait: bool, width: f32) -> parts::Space
     };
     let (gap, padding) = if mini { (6.0, 18.0) } else { (10.0, 26.0) };
     let whole = (mini && !portrait) || w.get("size").and_then(Value::as_str) == Some("wide");
-    parts::Space { mini, width: (if whole { column } else { (column - gap) / 2.0 }) - padding, big: 0.0 }
+    parts::Space { mini, width: (if whole { column } else { (column - gap) / 2.0 }) - padding, big: 0.0, tight: false }
 }
 
 /// About how tall a widget's card is, in logical pixels, to know how many fit.
@@ -3799,7 +3871,7 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, ta
     let room = if taken > 0.0 { room - taken - gap } else { room };
     let widgets = widgets.into_iter().map(|mut w| {
         if w.kind == "custom" && card_height(&w, mini) > room {
-            let space = parts::Space { mini, width: 0.0, big: 0.0 };
+            let space = parts::Space { mini, width: 0.0, big: 0.0, tight: false };
             let mut kept: Vec<PartRow> = w.parts.iter().collect();
             w.cut |= parts::trim(&mut kept, room - custom_extra(&w, mini), space);
             w.parts_height = parts::height(&kept, space);
@@ -3993,8 +4065,17 @@ fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetDat
 /// A widget with the screen to itself, `side` square: the same words and numbers, each type laid out
 /// from the parts a `custom` widget has.
 fn page(w: &Value, mini: bool, side: f32) -> Option<WidgetData> {
+    let whole = page_as(w, mini, side, false)?;
+    if whole.cut {
+        page_as(w, mini, side, true) // shorter charts, before anything is left out
+    } else {
+        Some(whole)
+    }
+}
+
+fn page_as(w: &Value, mini: bool, side: f32, tight: bool) -> Option<WidgetData> {
     let big = side / 218.0;
-    let space = parts::Space { mini, width: side - 28.0 * big, big };
+    let space = parts::Space { mini, width: side - 28.0 * big, big, tight };
     let mut out = widget(w, 6, space)?;
     if !matches!(w.get("type").and_then(Value::as_str), Some("custom" | "image")) {
         let mut made: Vec<Value> = Vec::new();
@@ -4167,6 +4248,37 @@ mod tests {
     }
 
     #[test]
+    fn pages_turn_stop_at_the_ends_and_keep_to_their_widget() {
+        let ids = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let mut p = super::Pages::default();
+        p.turn(1);
+        assert_eq!(p.at(), 0); // nothing to turn to
+        p.update(false, ids("a b c"));
+        p.turn(-1);
+        assert_eq!(p.at(), 0);
+        p.turn(1);
+        assert_eq!(p.at(), 1);
+        p.update(false, ids("new a b c"));
+        assert_eq!(p.at(), 2); // still b
+        p.update(true, ids("new a b c"));
+        assert_eq!(p.at(), 0); // music shows itself
+        p.update(true, ids("new a b c"));
+        p.turn(-1);
+        assert_eq!(p.at(), 0);
+        p.turn(1);
+        assert_eq!(p.at(), 1); // on from the music, to the first widget
+        p.update(false, ids("new a b c"));
+        assert_eq!(p.at(), 0);
+        p.turn(5);
+        assert_eq!(p.at(), 3);
+        p.update(false, ids("a"));
+        assert_eq!(p.at(), 0); // its widget went
+        p.update(true, ids(""));
+        p.update(false, ids(""));
+        assert_eq!(p.at(), 0);
+    }
+
+    #[test]
     fn every_widget_type_has_a_page_that_fits() {
         for name in super::WIDGET_TYPES {
             let w = json!({"id": "a", "type": name, "title": "A", "zone": "UTC", "error": "x",
@@ -4180,6 +4292,12 @@ mod tests {
         assert!(!w.cut && w.parts.row_count() == 2);
         let stat = w.parts.row_data(0).unwrap().cells.row_data(0).unwrap().parts.row_data(0).unwrap();
         assert_eq!(stat.size, 54.0);
+        // A little too much: the chart gives way before anything is left out.
+        let words = "Some words that say what this is about, on two lines";
+        let parts = json!([{"type": "stat", "value": "1,284", "unit": "people", "trend": "up", "caption": "since Monday"},
+                           {"type": "text", "text": words}, {"type": "chart", "points": [0, 1]}]);
+        let w = super::page(&json!({"id": "b", "type": "custom", "title": "T", "parts": parts}), true, 218.0).unwrap();
+        assert!(!w.cut && w.parts.row_count() == 3);
     }
 
     /// Each line of a widget, as "text detail".

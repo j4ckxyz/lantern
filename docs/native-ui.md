@@ -283,6 +283,7 @@ Motion says what is happening; it is never decoration. What moves:
 | A new message: up 8 px and in | The message | 180 ms | Cut |
 | The approval card rising, the hold-to-allow fill | Bottom of the screen | 220 ms, 60 fps | 120 ms, 30 fps; the fill at 30 fps (a 160x36 region) |
 | Chat to lock screen and back | Whole screen | 300 ms crossfade | Cut |
+| A lock screen page turning | The page | 180 ms slide | Cut |
 | A drawer (settings, chats) | Side of the screen | 240 ms slide | Cut, or a 3-frame slide at 48 MHz |
 
 How: a `Motion` global in Slint holds a factor every duration is multiplied by (1 on DSI, 0 for
@@ -347,6 +348,11 @@ prototype has them (`screen/src/keys.rs`):
 | Left, on a fresh chat with nothing typed | Back to the earlier chat |
 
 Any key wakes a sleeping screen or opens the lock screen and does nothing else.
+
+**The lock screen's pages** (`widget_pages`) turn with a swipe, and a tap opens the chat. Both go through named
+actions in `keys.rs` (`PageNext`, `PagePrevious`, `Unlock`), so that another way to turn a page has the same
+rules: only on the lock screen, never opening the chat as it wakes the screen, and never answering anything.
+No key or button turns pages yet.
 
 **One button** (a `gpio-key` on GPIO 26, a one-key USB pad, or the `button` setting's key) has
 three gestures: a press, two quick presses (the second within 0.3 s of letting go of the first),

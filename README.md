@@ -28,6 +28,7 @@ version is still in the history.
 | **Asks before risky things** | When Hermes wants approval for a command, the desk shows exactly what will run. From the desk you can allow it once or deny it, nothing broader |
 | **Touch, a keyboard or one button** | Everything works by touch alone or with a keyboard, setting up included; with no keyboard, a tap opens one on the screen. One button does everything but typing |
 | **A lock screen Hermes fills in** | After a while the desk shows a large clock and widgets: the weather, the desk's own load, the time somewhere else, your inbox, anything. The desk is one of Hermes's MCP servers as soon as you sign in, so you just ask Hermes for them; it can design new ones itself, and widgets can fetch their own data, or Hermes keeps them up to date. Hermes can also change the desk's colours, lock it, open chats and change its settings for you, and put them back |
+| **Widgets of your own** | A short JSON file puts a number from the web on the lock screen, such as your Bluesky followers, with how it changes day by day. No Hermes and no programming needed: [docs/widgets.md](docs/widgets.md). Show widgets as small cards, or one at a time to swipe between |
 | **Set up in a minute** | Type your Hermes address and sign-in on the desk (a bare name is enough), over SSH, or from your phone with `lantern pair` |
 | **Built like an appliance** | A quiet boot and no console. Logs and swap stay in RAM to spare the SD card. It reconnects by itself and says plainly why when it cannot |
 

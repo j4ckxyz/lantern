@@ -384,7 +384,8 @@ component WidgetPage inherits Rectangle {
         if root.w.line != "": Text {
             text: root.w.line;
             color: Palette.warning;
-            font-size: 11px * root.big;
+            font-size: 12px * root.big;
+            wrap: word-wrap;
             vertical-stretch: 0;
         }
     }
@@ -400,7 +401,7 @@ component PagesView inherits Rectangle {
     in property <MusicData> music;
     in property <length> side;
     in property <string> name;
-    in-out property <int> page;
+    in property <int> page;
     property <length> pad: Metrics.layout == "mini" ? 8px : 18px;
     property <int> first: music.shown ? 1 : 0;
     out property <int> count: pages.length + first;
@@ -410,11 +411,6 @@ component PagesView inherits Rectangle {
     property <length> panel-x: tall ? (self.width - side) / 2 : self.width - side - pad;
     property <length> panel-y: tall ? self.height - side - pad : (self.height - side) / 2;
 
-    // The same widget stays up when a song's page comes before it, or goes; a new song shows itself.
-    changed first => {
-        root.page = root.first == 1 ? 0 : max(0, root.at - 1);
-    }
-
     SmallClock {
         x: root.pad;
         y: root.panel-y == 0 || root.tall ? root.pad : root.panel-y;
@@ -422,7 +418,8 @@ component PagesView inherits Rectangle {
         day: root.day;
         date: root.date;
     }
-    if root.music.shown && root.at == 0: SpotifyMark {
+    // With no artwork the card has the mark on it.
+    if root.music.has-art && root.at == 0: SpotifyMark {
         x: root.tall ? root.width - root.pad - self.width : root.pad;
         y: root.tall ? root.pad : root.height - root.panel-y - 40px;
     }
@@ -506,7 +503,7 @@ export component LockView inherits Rectangle {
     in property <bool> paged;
     in property <[WidgetData]> pages;
     in property <length> page-side;
-    in-out property <int> page;
+    in property <int> page;
     property <bool> mini: Metrics.layout == "mini";
     property <bool> tall: Metrics.portrait;
 
@@ -520,7 +517,7 @@ export component LockView inherits Rectangle {
         music: root.music;
         side: root.page-side;
         name: root.name;
-        page <=> root.page;
+        page: root.page;
     }
     // The idle light, behind the clock.
     if !root.paged: Image {

@@ -15,13 +15,15 @@ pub struct Space {
     pub width: f32,
     /// A widget with the screen to itself: how large, 1 being the small panel's. 0 for a card.
     pub big: f32,
+    /// On a page: shorter charts, so that everything fits.
+    pub tight: bool,
 }
 
 impl Space {
     /// The size of captions, units and labels.
     pub fn meta(&self) -> f32 {
         match (self.big > 0.0, self.mini) {
-            (true, _) => 12.0 * self.big,
+            (true, _) => 14.0 * self.big,
             (false, true) => 11.0,
             (false, false) => 12.0,
         }
@@ -152,7 +154,7 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
                 &[28.0, 24.0, 20.0, 16.0, 13.0]
             };
             let extra = if out.unit.is_empty() { 0.0 } else { wide(&out.unit, meta) + 4.0 }
-                + if out.trend.is_empty() { 0.0 } else { 16.0 };
+                + if out.trend.is_empty() { 0.0 } else { 16.0_f32.max(26.0 * s.big) };
             let fits = |size: &&f32| {
                 let icon = if out.icon.is_empty() { 0.0 } else { (*size * 0.8).max(13.0) + 5.0 };
                 wide(&out.text, **size) * 1.1 + extra + icon <= s.width
@@ -165,7 +167,7 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
             out.text = words(p, "label");
             out.unit = words(p, "note");
             let label = if out.text.is_empty() && out.unit.is_empty() { 0.0 } else { (meta * 1.25_f32).ceil() + 3.0 };
-            out.height = label + 6.0;
+            out.height = label + if big { 10.0 * s.big } else { 6.0 };
         }
         "chart" => {
             let points: Vec<f32> = p
@@ -178,7 +180,7 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
             out.bars = p.get("kind").and_then(Value::as_str) == Some("bars");
             out.points = ModelRc::new(VecModel::from(points));
             out.size = if big {
-                50.0 * s.big
+                (if s.tight { 32.0 } else { 50.0 }) * s.big
             } else if s.mini {
                 30.0
             } else {
@@ -351,7 +353,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const S: Space = Space { mini: true, width: 136.0, big: 0.0 };
+    const S: Space = Space { mini: true, width: 136.0, big: 0.0, tight: false };
 
     fn all(v: Value) -> Vec<PartRow> {
         rows(v.as_array().unwrap(), S)

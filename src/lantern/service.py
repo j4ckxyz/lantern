@@ -418,6 +418,7 @@ class Service:
                     await self.reload_settings()
             elif self._look_seen is not None:
                 self._refresh_look(self._look_seen[0])  # its file edited
+            self.desk.widgets.check_files()
 
     def _look_name(self, values: Optional[Dict[str, Any]] = None) -> str:
         """The look settings.toml names (its colours setting)."""

@@ -1,0 +1,13 @@
+{
+  "title": "Earthquakes today",
+  "source": {
+    "url": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson",
+    "fields": {
+      "quakes": { "path": "features", "text": "properties.place", "meta": "properties.mag" }
+    },
+    "every_s": 900
+  },
+  "layout": [
+    { "type": "list", "items": "{quakes}", "empty": "None over 4.5" }
+  ]
+}

@@ -86,7 +86,7 @@ defaults, your files go over it, and an update replaces only its own layer.
 | Layer | Where | Changed by | An update |
 |---|---|---|---|
 | **The desk's own** | Inside the release: every setting's default, the looks (`looks/*.toml`), Terminus | each update | replaces it |
-| **Yours** | `/etc/lantern/`: `settings.toml`, `themes/`, `fonts/` | you, an agent with a shell, `lantern config`, the screens (settings only) | never changes it ([below](#a-new-layout)) |
+| **Yours** | `/etc/lantern/`: `settings.toml`, `themes/`, `fonts/`, `widgets/` | you, an agent with a shell, `lantern config`, the screens (settings only) | never changes it ([below](#a-new-layout)) |
 | **Hermes's** | `/var/lib/lantern/theme.json`, `widgets.json` | Hermes, through the desk's tools, every value checked | keeps it |
 | **Secrets** | `/var/lib/lantern/credentials.json`, `openrouter-key`, `spotify.json` (mode 0600, folder 0700) | `lantern signin`, `lantern stt-key`, `lantern spotify` | keeps it |
 
@@ -270,6 +270,11 @@ accent = "#7ad7ff"
 Hermes can do the same for one widget (its `style`, when it sets it) or for many (`widgets` in
 `set_theme`). A widget's own style goes over its id's, which goes over its type's.
 
+**Widgets of your own.** A small JSON file in `/etc/lantern/widgets/` is a widget: a number from a public web
+address, how it changes day by day, a list, a countdown. It needs no Hermes, and Hermes can neither see nor change
+it. [widgets.md](widgets.md) is the guide, and `lantern config check` checks the files. `widget_pages` shows
+widgets one at a time, large, to swipe between.
+
 **Widgets Hermes designs.** Ask Hermes for a widget the ready-made types do not cover and it lays one out itself, as
 a `custom` widget, through the desk's own tools: no change to Lantern, and nothing to install. It picks from fixed
 parts (words, a big number, a bar, a chart, a list, a tiny picture, a clock, a countdown, columns) and names the
@@ -346,6 +351,7 @@ Resting, switching off and quiet hours.
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
 | `now_playing` | true or false | `true` | Show what is playing on Spotify on the lock screen, where anyone in the room can see it. Needs lantern spotify once ([more](#spotify-on-the-lock-screen)) |
+| `widget_pages` | true or false | `false` | Show the lock screen's widgets one at a time, each as large as fits, and swipe between them. Off: small cards beside the clock ([more](widgets.md)) |
 | `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the screen rests on its lock screen (the clock and widgets), if lock_after_s is not sooner. 0: never |
 | `off_after_s` | seconds, from 0 to 86400 | `600` | Seconds with nothing new before the screen switches off. 0: never |
 | `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the screen shows its lock screen (the clock and widgets): at this or dim_after_s, whichever is sooner. 0: never |
@@ -357,7 +363,7 @@ Resting, switching off and quiet hours.
 
 The lock screen can show what you are playing on Spotify: the artwork alone, as
 large as fits, with a small clock and Spotify's mark. It takes the place of Hermes's widgets, which
-come back when the music stops. With no artwork, or if it won't load, the title and the artist show
+come back when the music stops. With `widget_pages` it is the first page instead, and the widgets are a swipe away. With no artwork, or if it won't load, the title and the artist show
 in a card above the widgets instead. The desk asks Spotify itself, about every ten seconds and only while the lock
 screen shows, so it costs nothing on OpenRouter and does not involve Hermes.
 
@@ -592,7 +598,8 @@ value now and its default.
 
 The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`,
 `speech_volume`, `speech_speed`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
-`quiet_start`, `quiet_end`, `off_during_quiet`, `touch_keyboard`, `default_profile`, `new_chat_after_s`,
+`quiet_start`, `quiet_end`, `off_during_quiet`, `widget_pages`, `touch_keyboard`, `default_profile`,
+`new_chat_after_s`,
 `conversations`, `short_replies`, `short_reply_words`, and what the button's
 gestures do (`button_press`, `button_double`, `button_hold`). It can also add a
 typeface from a few trusted places (`list_fonts`, `install_font`; [typefaces](#looks-colours-and-typefaces)).
@@ -670,15 +677,17 @@ at the directory below.
 | `/etc/lantern/settings.toml` | [Every setting](#every-setting). Mode 0644 | you, an agent, `lantern config`, `lantern bot`, `lantern stt-model`, the screen |
 | `/etc/lantern/themes/` | [Looks](#looks-colours-and-typefaces), one `NAME.toml` each | you, an agent |
 | `/etc/lantern/fonts/` | [Typefaces](#looks-colours-and-typefaces), a folder for each family | you, an agent, Hermes |
+| `/etc/lantern/widgets/` | [Your own widgets](widgets.md), one `NAME.json` each | you, an agent |
 | `config.json` | The Hermes address and the desk's name | `lantern setup` |
 | `credentials.json` | The signed-in session and, if you chose to keep it, the password. Mode 0600 | `lantern setup`, `lantern signin`, `lantern signout`, the screen's sign-in |
 | `openrouter-key` | The key for voice messages. Mode 0600; only the service reads it | `lantern stt-key` |
 | `spotify.json` | The Spotify app's Client ID and the desk's sign-in, for what is playing. Mode 0600; only the service reads it | `lantern spotify` |
 | `state.json` | Which chat was open, so a restart comes back to it | the service |
 | `theme.json`, `widgets.json` | The colours (over the look) and lock-screen widgets Hermes chose through its tools | Hermes, the screen's Reset, choosing or editing a look |
+| `widget-days.json` | The numbers widgets chart over days: each one's first and last value on each of the last 30 days | the service |
 | `lantern.sock` | The local socket the `lantern` command talks to. Mode 0600 | the service |
 
-All but the first three are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
+All but the first four are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
 `$LANTERN_HOME` when that is set, else `~/.config/lantern`. Every file is written whole and then
 swapped in, so a power cut never leaves half a file.
 

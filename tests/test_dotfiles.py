@@ -193,4 +193,5 @@ def test_the_installer_leaves_your_files_alone():
               and re.search(r">\s*/etc/lantern|(install|cp|mv|rm|tee|chmod|chown|sed -\S*i)\b[^#]*(/etc/lantern|settings\.toml)",
                             line)]
     assert sorted(writes) == sorted(["install -d -m 0755 -o lantern -g lantern /etc/lantern",
-                                     "install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts"])
+                                     "install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts "
+                                     "/etc/lantern/widgets"])

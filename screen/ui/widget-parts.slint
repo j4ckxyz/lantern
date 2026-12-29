@@ -21,7 +21,7 @@ component Part inherits VerticalLayout {
     in property <bool> has-ink;
     in property <float> big;
     property <bool> mini: Metrics.layout == "mini";
-    property <length> meta: big > 0 ? 12px * big : mini ? 11px : 12px;
+    property <length> meta: big > 0 ? 14px * big : mini ? 11px : 12px;
     property <length> line: big > 0 ? 24px * big : mini ? 20px : 26px;
     property <color> accent: has-ink ? ink : Palette.accent;
     // "normal" is the text's own colour, or the widget's accent on its numbers
@@ -45,7 +45,7 @@ component Part inherits VerticalLayout {
             text: root.p.text;
             color: root.tone(Palette.text);
             font-size: root.p.size * 1px;
-            font-weight: root.p.size >= 16 ? 600 : 400;
+            font-weight: root.p.size >= 16 * max(1, root.big) ? 600 : 400;
             wrap: root.p.lines > 1 ? word-wrap : no-wrap;
             overflow: elide;
             height: root.p.lines * ceil(root.p.size * 1.25) * 1px;
@@ -89,7 +89,7 @@ component Part inherits VerticalLayout {
         if root.p.trend != "": Text {
             text: root.p.trend;
             color: Palette.text-2;
-            font-size: root.mini ? 12px : 15px;
+            font-size: root.big > 0 ? 22px * root.big : root.mini ? 12px : 15px;
             vertical-alignment: center;
             horizontal-stretch: 0;
         }
@@ -117,13 +117,13 @@ component Part inherits VerticalLayout {
             }
         }
         Rectangle {
-            height: 6px;
-            border-radius: 3px;
+            height: root.big > 0 ? 10px * root.big : 6px;
+            border-radius: self.height / 2;
             background: Palette.surface-3;
             Rectangle {
                 x: 0;
                 width: parent.width * root.p.value;
-                border-radius: 3px;
+                border-radius: self.height / 2;
                 background: root.tone(root.accent);
             }
         }
@@ -173,7 +173,7 @@ component Part inherits VerticalLayout {
                 Text {
                     text: item.text;
                     color: Palette.text;
-                    font-size: Metrics.fs-small;
+                    font-size: root.big > 0 ? 15px * root.big : Metrics.fs-small;
                     font-weight: 500;
                     overflow: elide;
                     vertical-alignment: center;

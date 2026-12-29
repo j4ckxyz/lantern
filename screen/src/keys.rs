@@ -14,6 +14,8 @@
 //! - Ctrl+, opens the menu and its settings: Up and Down move, Enter (or Right) chooses, Esc (or
 //!   Left) goes back. While a value is typed there, keys go to it, and Esc stops typing.
 //! - A picture shown whole: Left and Right step through the chat's pictures; any other key closes.
+//! - The lock screen's pages (`widget_pages`) turn by [`Act::PageNext`] and [`Act::PagePrevious`], from
+//!   a swipe; no key does yet.
 //! - While the screen sleeps a key only wakes it; on the lock screen a key only unlocks.
 //!
 //! A key's release goes the way its press went, so a hold can never turn into something else part
@@ -118,7 +120,12 @@ pub enum Act {
     /// Let the key through to the message box (typing, moving in what is typed).
     Pass,
     Wake,
+    /// Open the chat from the lock screen: what a tap there, or a key, does.
     Unlock,
+    /// The lock screen's next widget, or the one before (`widget_pages`). A swipe does these; like
+    /// a touch, they never unlock and never reach what is under the lock screen.
+    PageNext,
+    PagePrevious,
     Stop,
     Clear,
     /// Move the prompt's focus by this much.

@@ -215,6 +215,8 @@ class DeskHost:
         if out["not_showing"] or out["cut_short"]:
             out["note"] = ("Widgets show in order until the screen is full. Put the most useful first, and use fewer "
                            "or shorter parts in the rest.")
+            if self.widgets.files:
+                out["note"] += " The owner's own widgets come before yours."
         return out
 
     def _call(self, name: str, args: Dict[str, Any]) -> Any:

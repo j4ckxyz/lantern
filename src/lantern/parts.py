@@ -54,8 +54,9 @@ DESK_VALUES = {
     "desk.temperature": "processor temperature, Celsius",
     "desk.uptime": "time since it started, as words",
 }
+# In braces a name may be longer, as it may end in _today.
 VALUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
-_NAMED = re.compile(r"\{([a-z][a-z0-9_]{0,23}|desk\.[a-z_]{1,24})(?::([0-4]))?\}")
+_NAMED = re.compile(r"\{([a-z][a-z0-9_]{0,29}|desk\.[a-z_]{1,24})(?::([0-4]))?\}")
 
 
 class WidgetError(LanternError):
@@ -542,8 +543,8 @@ CUSTOM_HELP = (
     "widget's data {name: text, number, list of numbers, or list of {text, detail, meta}}. Change those with "
     "update_widget_data, or have the desk fetch them: source.fields maps each name to a path, or to {path, text, "
     "detail, meta} for a list of things or {path, number} for a chart (paths inside one item). A chart whose value "
-    "is a single number draws how it changed since the desk started, up to 48 readings, or its last value on each of "
-    "the past 30 days with over: days. {name_today} is how much the number called name has changed today, such as +6. "
+    "is a single number draws how it changed since the desk started, up to 48 readings, or with over: days its last "
+    "value on each day the desk has seen, up to 30. {name_today} is how much the number called name has changed today, such as +6. "
     "About this computer, with no data or source: " + ", ".join("{" + n + "}" for n in DESK_VALUES) + ". "
     "Example: {\"id\": \"tank\", \"type\": \"custom\", \"title\": \"Fish tank\", \"layout\": [{\"type\": \"columns\", "
     "\"columns\": [[{\"type\": \"stat\", \"icon\": \"thermometer\", \"value\": \"{temp:1}\", \"unit\": \"°C\", \"warn_at\": 27}], "

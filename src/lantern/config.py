@@ -720,6 +720,11 @@ def settings_path(base: Optional[Path] = None) -> Path:
     return config_dir(base) / SETTINGS_FILE
 
 
+def widgets_dir(base: Optional[Path] = None) -> Path:
+    """Where the owner's widgets are kept as files, beside settings.toml: /etc/lantern/widgets."""
+    return config_dir(base) / "widgets"
+
+
 def themes_dir(base: Optional[Path] = None) -> Path:
     """Where the looks are kept as files, beside settings.toml: /etc/lantern/themes."""
     return config_dir(base) / THEMES_DIR

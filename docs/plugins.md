@@ -14,7 +14,7 @@ itself is small:
 1. **Quick prompts**: a message you send often ("What's on today?", "Summarise my email") on a
    key, the menu or the one button's long press.
 2. **Widgets the desk fetches by itself**, without Hermes: a public JSON feed shown on the lock
-   screen.
+   screen. (Built since, as one JSON file for each widget: [widgets.md](widgets.md).)
 3. **Things only the desk can do**: a sound when a reply arrives, a GPIO light that follows the
    state, a second button.
 

@@ -53,6 +53,19 @@ fn shot(name: &'static str) -> impl Fn(&Rc<RefCell<App>>, &mut Tour) {
     move |_, tour| tour.capture(name)
 }
 
+/// The widget shots.sh made ready, and where the service looks for it.
+fn widget_file() -> Option<(PathBuf, PathBuf)> {
+    let home = PathBuf::from(std::env::var_os("SHOTS_HOME")?);
+    Some((home.join("followers.json"), home.join("widgets").join("followers.json")))
+}
+
+fn place_widget_file(there: bool) {
+    if let Some((from, to)) = widget_file() {
+        let _ = to.parent().map(std::fs::create_dir_all);
+        let _ = if there { std::fs::copy(from, to).map(|_| ()) } else { std::fs::remove_file(to) };
+    }
+}
+
 fn idle(a: &App) -> bool {
     a.model.turn.is_none() && a.model.prompt.is_none() && a.settled()
 }
@@ -230,13 +243,65 @@ impl Tour {
                 },
             ),
             step("the light theme", |a| a.model.setting_str("theme", "dark") == "light", 900, shot("light")),
+            // The lock screen as pages, light then dark: a widget from a file, then Hermes's.
             step(
                 "",
                 |_| true,
                 0,
-                |app, _| app.borrow_mut().fire("settings.set", json!({"changes": {"theme": "dark"}})),
+                |app, _| {
+                    place_widget_file(true);
+                    let mut a = app.borrow_mut();
+                    a.fire("settings.set", json!({"changes": {"widget_pages": true}}));
+                    a.set_locked(true);
+                },
             ),
-            step("dark again", |a| a.model.setting_str("theme", "dark") == "dark", 300, |_, _| {}),
+            step(
+                "the widget file",
+                |a| {
+                    let there = |w: &Value| w["id"] == "file-followers";
+                    a.model.setting_bool("widget_pages", false)
+                        && (widget_file().is_none() || a.model.widgets.iter().any(there))
+                },
+                0,
+                // Whichever page is up, back to the first.
+                |app, _| (0..9).for_each(|_| app.borrow_mut().act(Key::PagePrevious)),
+            ),
+            step("", |_| true, 800, shot("page-light")),
+            step("", |_| true, 0, |app, _| app.borrow_mut().act(Key::PageNext)),
+            step("the next page", |_| true, 800, shot("page-next-light")),
+            step(
+                "",
+                |_| true,
+                0,
+                |app, _| {
+                    let mut a = app.borrow_mut();
+                    a.act(Key::PagePrevious);
+                    a.fire("settings.set", json!({"changes": {"theme": "dark"}}));
+                },
+            ),
+            step("pages, dark", |a| a.model.setting_str("theme", "light") == "dark", 900, shot("page")),
+            step("", |_| true, 0, |app, _| (0..9).for_each(|_| app.borrow_mut().act(Key::PageNext))),
+            step("the last page", |_| true, 800, shot("page-last")),
+            step(
+                "",
+                |_| true,
+                0,
+                |app, _| {
+                    place_widget_file(false);
+                    let mut a = app.borrow_mut();
+                    a.fire("settings.reset", json!({"keys": ["widget_pages"]}));
+                    a.set_locked(false);
+                },
+            ),
+            step(
+                "no pages",
+                |a| {
+                    !a.model.setting_bool("widget_pages", false)
+                        && !a.model.widgets.iter().any(|w| w["id"] == "file-followers")
+                },
+                300,
+                |_, _| {},
+            ),
         ]
     }
 

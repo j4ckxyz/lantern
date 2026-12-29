@@ -2,7 +2,8 @@
 
 How to work on Lantern. `README.md` is the overview for people; `PLAN.md` is the plan and its
 milestones; `docs/local-api.md` is the contract between the screen and the service;
-`docs/configuration.md` is every setting, for a person or an agent setting a desk up; `docs/plugins.md` is a proposal for plugins, not built; `docs/cards.md` is a design for cards Hermes lays out in a reply, not built.
+`docs/configuration.md` is every setting, for a person or an agent setting a desk up; `docs/widgets.md` is
+how to make a widget from a file; `docs/plugins.md` is a proposal for plugins, not built; `docs/cards.md` is a design for cards Hermes lays out in a reply, not built.
 
 ## What this is
 
@@ -41,7 +42,7 @@ type included, is drawn in `screen/` and nowhere else.
 | `src/lantern/pairing.py` | Setting the desk up from a phone: a one-time page on the local network with a QR code and a short code |
 | `src/lantern/mcp.py` | The desk as an MCP server for Hermes (Streamable HTTP, tools only, bearer token). `look_at_screen` answers with a picture, and only when settings.toml allows it |
 | `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, and what the tools do |
-| `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, and fetching the ones that get their own data |
+| `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, Hermes's and the owner's (`widgets/*.json`, `docs/widgets.md`), fetching the ones that get their own data, and the numbers kept by day |
 | `src/lantern/parts.py` | The parts of a `custom` widget, which Hermes lays out itself: the fields each takes, its limits, the values it may name (`DESK_VALUES` is all it may say about this computer) and the help Hermes reads. Drawn by `screen/src/parts.rs`; a test keeps the icons in step |
 | `src/lantern/music.py` | What is playing on Spotify, for the lock screen: `lantern spotify`'s sign-in (`spotify.json`, 0600, one read-only permission) and asking Spotify, only while the lock screen shows |
 | `src/lantern/theme.py` | Looks (the desk's own, and files in `/etc/lantern/themes/`) and the colours Hermes may choose over them, all checked for contrast and for black edges |

@@ -26,18 +26,20 @@ A ``custom`` widget is one Hermes designs itself: its ``layout`` is built from t
 **Widget files.** The desk's owner, or any agent with a shell on it, can also keep widgets as files:
 ``widgets/*.json`` beside settings.toml, one widget each, in the order of their names. They need no
 Hermes. They are checked like any other, read again when they change, and come before Hermes's, which
-cannot change them. One that is wrong shows what is wrong with it, in its place.
+cannot change them. One that is wrong shows what is wrong with it, in its place. docs/widgets.md is
+the guide to writing one.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -214,7 +216,7 @@ def clean_widget(raw: Any, least_every_s: int = MIN_EVERY_S) -> Dict[str, Any]:
                 raise WidgetError(f"source.fields.{key} must be a path like current.temperature or items[0].name.")
             clean_fields[key] = path
         every = source.get("every_s", 900)
-        if isinstance(every, bool) or not isinstance(every, (int, float)) or every < least_every_s:
+        if not parts.is_number(every) or every < least_every_s:
             raise WidgetError(f"source.every_s must be at least {least_every_s} seconds.")
         w["source"] = {"url": url, "fields": clean_fields, "every_s": int(min(every, 86400))}
     if kind == "custom":
@@ -231,27 +233,113 @@ def clean_widget(raw: Any, least_every_s: int = MIN_EVERY_S) -> Dict[str, Any]:
     return w
 
 
-def read_file(path: Path) -> Dict[str, Any]:
-    """The widget in one of the owner's files. A wrong one is a widget that says what is wrong."""
-    name = re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:24] or "widget"
+# What a widget file may hold. Hermes's widgets may carry more, unread; a person's typing mistake
+# should say so instead.
+FILE_KEYS = {"id", "type", "title", "size", "zone", "latitude", "longitude", "units", "layout", "data", "source",
+             "stale_after_s", "style"}
+
+
+def file_id(path: Path) -> str:
+    """The id of the widget in a file, from the file's name."""
+    return "file-" + (re.sub(r"[^a-z0-9_-]+", "-", path.stem.lower()).strip("-_")[:24] or "widget")
+
+
+def file_problems(folder: Path) -> List[str]:
+    """What is wrong with the widget files, a line each, for ``lantern config check``."""
+    out, seen = [], {}
+    paths = sorted(p for p in folder.glob("*.json") if not p.name.startswith(".")) if folder.is_dir() else []
+    for path in paths[:MAX_FILES]:
+        wid = file_id(path)
+        if wid in seen:
+            out.append(f"{path}: its name is too like {seen[wid]}'s. Rename one.")
+            continue
+        seen[wid] = path.name
+        try:
+            _load_file(path)
+        except WidgetError as exc:
+            out.append(f"{path}: {exc}")
+    if len(paths) > MAX_FILES:
+        out.append(f"{folder}: only the first {MAX_FILES} widget files are shown.")
+    return out
+
+
+def wrong_file(wid: str, path: Path, why: str) -> Dict[str, Any]:
+    """What shows in place of a widget file that cannot be used."""
+    log.warning("the widget file %s: %s", path.name, why)
+    return {"id": wid, "type": "text", "size": "wide", "title": path.name[:40], "data": {"text": why[:280]},
+            "updated": time.time()}
+
+
+def _load_file(path: Path) -> Dict[str, Any]:
+    """The widget in a file, checked. Raises WidgetError, whatever is in it."""
     try:
         if path.stat().st_size > FILE_BYTES:
             raise WidgetError(f"It is over {FILE_BYTES // 1000} kB.")
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except UnicodeDecodeError:
-            raise WidgetError("It is not UTF-8 text.") from None
-        except json.JSONDecodeError as exc:
-            raise WidgetError(f"Line {exc.lineno} is not right: {exc.msg}.") from None
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
             raise WidgetError("It must hold one widget, in { }.")
-        w = clean_widget({"type": "custom" if "layout" in raw else None, **raw, "id": f"file-{name}"}, FILE_MIN_EVERY_S)
-    except (WidgetError, OSError) as exc:
-        why = str(exc) if isinstance(exc, WidgetError) else exc.strerror or "It could not be read."
-        log.warning("the widget file %s: %s", path.name, why)
-        return {"id": f"file-{name}", "type": "text", "size": "wide", "title": path.name[:40], "data": {"text": why[:280]},
-                "updated": time.time()}
-    return dict(w, updated=time.time())
+        source = raw.get("source")
+        for where, keys, known in (("", raw, FILE_KEYS),
+                                   ("source.", source if isinstance(source, dict) else {}, {"url", "fields", "every_s"})):
+            extra = sorted(set(keys) - known)
+            if extra:
+                raise WidgetError(f"There is no {where}{extra[0][:40]}. It can be: {', '.join(sorted(known))}.")
+        return clean_widget({"type": "custom" if "layout" in raw else None, **raw, "id": file_id(path)}, FILE_MIN_EVERY_S)
+    except WidgetError:
+        raise
+    except OSError as exc:
+        raise WidgetError(f"{exc.strerror or 'It could not be read'}.") from None
+    except UnicodeDecodeError:
+        raise WidgetError("It is not UTF-8 text.") from None
+    except json.JSONDecodeError as exc:
+        raise WidgetError(f"Line {exc.lineno} is not right: {exc.msg}.") from None
+    except Exception:  # a number of thousands of digits, brackets without end: the desk still starts
+        log.exception("reading the widget file %s", path.name)
+        raise WidgetError("The desk could not read this. Its log says more.") from None
+
+
+def read_file(path: Path) -> Dict[str, Any]:
+    """The widget in one of the owner's files. A wrong one is a widget that says what is wrong."""
+    try:
+        return dict(_load_file(path), updated=time.time())
+    except WidgetError as exc:
+        return wrong_file(file_id(path), path, str(exc))
+
+
+def _fetched(w: Dict[str, Any]) -> Dict[str, Any]:
+    return (w.get("source") or {}).get("fields", {})
+
+
+def _own_data(w: Dict[str, Any]) -> Dict[str, Any]:
+    """A widget's data without what it fetches: those are only shown until the first answer, and are
+    no reading of anything."""
+    return {k: v for k, v in w.get("data", {}).items() if k not in _fetched(w)}
+
+
+def _origin(w: Dict[str, Any], name: str) -> str:
+    """Tells one source of a number from another, so that its days start again when it changes. A
+    digest, as an address is nobody else's business."""
+    if name not in _fetched(w):
+        return ""
+    return hashlib.sha256(json.dumps([w["source"]["url"], _fetched(w)[name]]).encode()).hexdigest()[:12]
+
+
+def _read_days(path: Path) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """widget-days.json, with anything that is not as this program writes it left out."""
+    def row_ok(row: Any) -> bool:
+        try:
+            return len(row) == 3 and bool(date.fromisoformat(row[0])) and all(parts.is_number(v) for v in row[1:])
+        except (TypeError, ValueError):
+            return False
+
+    kept = config.read_json(path, {})
+    out: Dict[str, Dict[str, Dict[str, Any]]] = {}
+    for wid, names in kept.items() if isinstance(kept, dict) else ():
+        for name, entry in names.items() if isinstance(names, dict) else ():
+            if isinstance(entry, dict) and isinstance(entry.get("days"), list):
+                rows = [row for row in entry["days"] if row_ok(row)][-DAYS:]
+                out.setdefault(wid, {})[name] = {"from": entry.get("from"), "days": rows}
+    return out
 
 
 def pick(answer: Any, path: str) -> Any:
@@ -274,12 +362,11 @@ class Widgets:
 
     def __init__(self, home: Path, emit: Callable[[Dict[str, Any]], None],
                  fetch_json: Optional[Callable[[str], Any]] = None):
-        self.folder = config.config_dir(home) / "widgets"
+        self.folder = config.widgets_dir(home)
         self.files: List[Dict[str, Any]] = []  # the owner's, from the files in folder
         self._files_seen: Any = None            # those files, and when each last changed
-        kept = config.read_json(home / "widget-days.json", {})
-        # id -> a number's name -> [day, its first value that day, its last], oldest first
-        self.days: Dict[str, Dict[str, List[List[Any]]]] = kept if isinstance(kept, dict) else {}
+        # id -> a number's name -> {from: its _origin, days: [day, its first value then, its last], oldest first}
+        self.days = _read_days(home / "widget-days.json")
         self._days_saved, self._days_new = time.monotonic(), False
         self.home, self.emit = home, emit
         self.fetch_json = fetch_json or _fetch_json
@@ -303,9 +390,9 @@ class Widgets:
     def all(self) -> List[Dict[str, Any]]:
         return self.files + self.items
 
-    def read_files(self) -> bool:
-        """Reads the widget files again if any changed. True if so."""
-        seen = []
+    def _look_at_files(self) -> List[Any]:
+        """The widget files, and when each last changed."""
+        seen: List[Any] = []
         try:
             for path in sorted(self.folder.glob("*.json")):
                 if not path.name.startswith(".") and path.is_file():
@@ -313,6 +400,16 @@ class Widgets:
                     seen.append((path, st.st_mtime_ns, st.st_size))
         except OSError as exc:
             log.warning("the widget files: %s", exc)
+        return seen
+
+    def check_files(self) -> None:
+        """If a widget file changed, has the loop read them again now."""
+        if self._look_at_files() != self._files_seen:
+            self._wake.set()
+
+    def read_files(self) -> bool:
+        """Reads the widget files again if any changed. True if so."""
+        seen = self._look_at_files()
         if seen == self._files_seen:
             return False
         self._files_seen = seen
@@ -323,13 +420,13 @@ class Widgets:
         for path, *_ in seen[:MAX_FILES]:
             w = read_file(path)
             if any(x["id"] == w["id"] for x in self.files):
-                log.warning("the widget file %s has the same name as another", path.name)
-                continue
+                w = wrong_file(f"file-same-name-{len(self.files)}", path,
+                               "Another widget file has the same name, or the same first 24 letters. Rename this one.")
             self.files.append(w)
             if before.get(w["id"]) != {k: v for k, v in w.items() if k != "updated"}:
                 self.state.pop(w["id"], None)
                 self.history.pop(w["id"], None)
-                self._remember(w, {**w.get("data", {}), **self.desk_values})
+                self._remember(w, {**_own_data(w), **self.desk_values})
         return True
 
     # -- what Hermes changes ----------------------------------------------------------------
@@ -355,7 +452,7 @@ class Widgets:
         self.state = {k: v for k, v in self.state.items() if k in ids or k in mine}
         self.history = {k: v for k, v in self.history.items() if k in mine}
         for w in self.items:
-            self._remember(w, {**w["data"], **self.desk_values})
+            self._remember(w, {**_own_data(w), **self.desk_values})
         self._changed()
         return self.definitions()
 
@@ -370,7 +467,7 @@ class Widgets:
         self._check_fetch_limit(items)
         self.items = items
         self.state.pop(w["id"], None)
-        self._remember(w, {**w["data"], **self.desk_values})
+        self._remember(w, {**_own_data(w), **self.desk_values})
         self._changed()
         return self.definition(self.items[position])
 
@@ -417,7 +514,12 @@ class Widgets:
             value = values.get(name)
             if not parts.is_number(value):
                 continue
-            rows = self.days.setdefault(w["id"], {}).setdefault(name, [])
+            entry = self.days.setdefault(w["id"], {}).get(name)
+            if entry is None or entry["from"] != _origin(w, name):  # new, or it now comes from elsewhere
+                entry = self.days[w["id"]][name] = {"from": _origin(w, name), "days": []}
+            rows = entry["days"]
+            if rows and rows[-1][0] > today:
+                continue  # the clock is behind: a Pi has none of its own until the network tells it
             if rows and rows[-1][0] == today:
                 if rows[-1][2] == value:
                     continue
@@ -428,18 +530,40 @@ class Widgets:
                 self._days_saved = -1e9  # a new day is written at once
             self._days_new = True
         if self._days_new and time.monotonic() - self._days_saved >= DAYS_SAVE_S:
+            self._save_days()
+
+    def _save_days(self) -> None:
+        """Writes the days, without those of numbers nothing shows any more: Hermes's at once, a
+        file's once its last is too old for a chart (it may only be being edited)."""
+        used = {w["id"]: parts.by_day(w["layout"]) for w in self.all if w["type"] == "custom"}
+        oldest = (datetime.now().date() - timedelta(days=DAYS)).isoformat()
+        for wid, names in list(self.days.items()):
+            for name, entry in list(names.items()):
+                recent = wid.startswith("file-") and entry["days"] and entry["days"][-1][0] > oldest
+                if name not in used.get(wid, ()) and not recent:
+                    del names[name]
+            if not names:
+                del self.days[wid]
+        self._days_saved, self._days_new = time.monotonic(), False
+        try:
             config.write_private(self.home / "widget-days.json", json.dumps(self.days) + "\n")
-            self._days_saved, self._days_new = time.monotonic(), False
+        except OSError as exc:  # a chart's past is not worth a widget
+            log.warning("widget-days.json could not be written: %s", exc)
 
     def _by_day(self, w: Dict[str, Any]) -> tuple:
         """A custom widget's numbers by day, for charts, and how much each has changed today."""
         series, changes = {}, {}
         today = datetime.now().date()
-        for name, rows in self.days.get(w["id"], {}).items():
+        oldest, yesterday = (today - timedelta(days=DAYS)).isoformat(), (today - timedelta(days=1)).isoformat()
+        for name, entry in self.days.get(w["id"], {}).items():
+            if entry["from"] != _origin(w, name):
+                continue
+            rows = [r for r in entry["days"] if oldest < r[0] <= today.isoformat()]
             series[name] = [r[2] for r in rows]
             if rows and rows[-1][0] == today.isoformat():
-                yesterday = len(rows) > 1 and rows[-2][0] == (today - timedelta(days=1)).isoformat()
-                change = rows[-1][2] - (rows[-2][2] if yesterday else rows[-1][1])
+                # Since yesterday's last value or, if the desk has none, since today's first.
+                before = rows[-2][2] if len(rows) > 1 and rows[-2][0] == yesterday else rows[-1][1]
+                change = rows[-1][2] - before
                 changes[name + parts.TODAY] = ("+" if change > 0 else "") + parts.show(change)
         return series, changes
 
@@ -531,6 +655,8 @@ class Widgets:
     def stop(self) -> None:
         if self._task is not None:
             self._task.cancel()
+        if self._days_new:
+            self._save_days()
 
     async def refresh(self, force: bool = False) -> None:
         """Fetch what is due (or everything, with ``force``)."""
@@ -663,6 +789,8 @@ class Widgets:
 
 def _kept(w: Dict[str, Any]) -> bool:
     """Whether a widget out of widgets.json can still be shown (a custom one's parts may have changed)."""
+    if str(w.get("id") or "").startswith("file-"):
+        return False  # the owner's files have these ids
     if w.get("type") != "custom":
         return True
     try:
