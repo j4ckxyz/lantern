@@ -53,6 +53,7 @@ type included, is drawn in `screen/` and nowhere else.
 | `src/lantern/fakehermes.py` | A stand-in Hermes for tests and development (needs `aiohttp`, in the dev extra) |
 | `src/lantern/net.py` | Finds a Tailscale name when the machine does not use Tailscale's DNS |
 | `src/lantern/talk.py`, `mic.py`, `link.py` | `lantern talk`: finding the USB microphone, recording with `arecord`, and a small client of the local API |
+| `src/lantern/keypad.py` | `sudo lantern keypad`: gives a USB pad with three keys and a knob (1189:8890) keys of its own. `screen/src/evdev.rs` reads it, and `keypad*` in settings.toml says what its keys do |
 | `src/lantern/fontstore.py` | Typefaces Hermes may add: Google Fonts families, checked |
 | `screen/` | The screen, in Rust with Slint. `screen/README.md` lists its parts; `make screen-test` checks it and `make screen-shots` runs its screenshot tour; `screen/device/` is its installer, unit and helpers |
 | `device/` | `install.sh`, `build-bundle.sh`, `touch.sh` and `overlays/` (the touch layer), `console.sh` (keeps the text console off the panel), `systemd/`, `system/` |

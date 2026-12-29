@@ -5,7 +5,7 @@
 //
 // Keys: Up and Down move, Enter chooses, Esc goes back. The one button: a tap moves, a hold
 // chooses. A touch chooses at once.
-import { Palette, Metrics } from "theme.slint";
+import { Palette, Metrics, Motion } from "theme.slint";
 import { MenuRow, MenuOption } from "types.slint";
 import { CloseButton } from "parts.slint";
 
@@ -21,9 +21,10 @@ component Line inherits Rectangle {
     in property <string> note;
     callback chosen();
     border-radius: 9px;
-    background: root.focused ? Palette.accent-soft : Palette.surface;
+    background: ta.pressed ? Palette.surface-3 : Palette.surface;
     border-width: 1px;
-    border-color: root.focused ? Palette.accent : Palette.line;
+    border-color: Palette.line;
+    animate background { duration: 120ms * Motion.local; }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
@@ -57,11 +58,20 @@ component Line inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    TouchArea {
+    ta := TouchArea {
         clicked => {
             root.chosen();
         }
     }
+}
+
+// The accent's edge around the line in focus, which moves to the next one.
+component Highlight inherits Rectangle {
+    border-radius: 9px;
+    background: Palette.accent-soft;
+    border-width: 1px;
+    border-color: Palette.accent;
+    animate y { duration: 130ms * Motion.local; easing: ease-out; }
 }
 
 export component MenuSheet inherits Rectangle {
@@ -203,6 +213,7 @@ export component MenuSheet inherits Rectangle {
                 min(0px, max(self.height - (root.option-at + 1) * root.step, self.height - self.content-height))
             }
             content-y: self.follow();
+            animate content-y { duration: 130ms * Motion.local; easing: ease-out; }
             // After a flick too, which replaces what content-y was.
             property <int> at: root.option-at;
             changed at => {
@@ -223,6 +234,12 @@ export component MenuSheet inherits Rectangle {
                     root.pick-option(i);
                 }
             }
+            Highlight {
+                x: 0;
+                y: root.option-at * root.step;
+                width: options.width;
+                height: root.row-h;
+            }
         }
         if !root.detail && root.visible: list := Flickable {
             vertical-stretch: 1;
@@ -232,6 +249,7 @@ export component MenuSheet inherits Rectangle {
                 min(0px, max(self.height - (root.at + 1) * root.step, self.height - self.content-height))
             }
             content-y: self.follow();
+            animate content-y { duration: 130ms * Motion.local; easing: ease-out; }
             property <int> at: root.at;
             changed at => {
                 self.content-y = self.follow();
@@ -266,6 +284,12 @@ export component MenuSheet inherits Rectangle {
                         root.pick-row(i);
                     }
                 }
+            }
+            if root.rows.length > 0: Highlight {
+                x: 0;
+                y: root.at * root.step;
+                width: list.width;
+                height: root.row-h;
             }
         }
         if !root.detail && root.loading: Text {

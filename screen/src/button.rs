@@ -101,6 +101,17 @@ impl Gestures {
     /// Space and Enter with nothing typed: a tap is OK (the picture just sent), a hold talks.
     pub const KEYS: Gestures = Gestures { press: Does::Ok, double: Does::Nothing, hold: Does::Talk };
 
+    /// A pad's key, or its knob pressed, by what it does (`keypad_left` and the others). However long
+    /// it is held it does the one thing, but OK, whose hold is the answering hold and push to talk,
+    /// and Talk, which does nothing until it is held.
+    pub fn for_control(does: Does) -> Gestures {
+        match does {
+            Does::Ok => Gestures::KEYS,
+            Does::Talk => Gestures { press: Does::Nothing, double: Does::Nothing, hold: Does::Talk },
+            d => Gestures { press: d, double: Does::Nothing, hold: d },
+        }
+    }
+
     /// From the settings. A value that is not one of the actions is its default, and gestures
     /// that would leave the button stuck are the defaults (the service refuses both, so this is
     /// only for a file edited by hand while the screen runs).
@@ -512,6 +523,25 @@ mod tests {
         out.extend(wait(b, ctx, at + 0.08, at + 0.2));
         out.extend(run_g(b, g, ctx, at + 0.2, at + 0.28));
         out
+    }
+
+    #[test]
+    fn no_key_of_a_pad_allows_without_the_whole_hold() {
+        for does in [Does::Ok, Does::Next, Does::Back, Does::Menu, Does::Talk, Does::Nothing] {
+            let g = Gestures::for_control(does);
+            let mut b = Button::default();
+            b.set_focus(APPROVAL, 1); // the knob moved to Allow once
+            assert!(answers(&run_g(&mut b, g, APPROVAL, 0.0, 0.1)).is_empty(), "{does:?}: a tap");
+            b.set_focus(APPROVAL, 1);
+            assert!(answers(&run_g(&mut b, g, APPROVAL, 1.0, 1.9)).is_empty(), "{does:?}: let go early");
+        }
+        // The knob pressed for the whole second does; so does a tap on Deny, denying.
+        let mut b = Button::default();
+        b.set_focus(APPROVAL, 1);
+        assert_eq!(answers(&run_g(&mut b, Gestures::for_control(Does::Ok), APPROVAL, 0.0, 1.2)), [1]);
+        let mut b = Button::default();
+        assert_eq!(answers(&run_g(&mut b, Gestures::for_control(Does::Ok), APPROVAL, 0.0, 0.1)), [0]);
+        assert_eq!(run_g(&mut b, Gestures::for_control(Does::Back), APPROVAL, 1.0, 1.1), [Action::Deny]);
     }
 
     fn answers(actions: &[Action]) -> Vec<usize> {

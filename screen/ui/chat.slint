@@ -175,6 +175,13 @@ export component MessageView inherits VerticalLayout {
     in property <length> avail;
     callback link(string);
     callback view-picture(string);
+    // A new one fades in.
+    property <float> there: root.m.fresh ? 0 : 1;
+    animate there { duration: 200ms * Motion.local; easing: ease-out; }
+    init => {
+        self.there = 1;
+    }
+    opacity: self.there;
     padding-top: m.role == "user" ? 10px : 4px;
     padding-bottom: m.role == "user" ? 4px : 10px;
 
@@ -262,11 +269,30 @@ export component ChatView inherits Flickable {
     callback link(string);
     callback view-picture(string);
     property <bool> stick: true;
+    // Where it is going, which is ahead of where it is while it moves there.
+    property <length> goal;
+    property <duration> glide: 0ms;
+    animate content-y { duration: root.glide * Motion.local; easing: ease-out; }
+    function go(to: length, over: duration) {
+        root.glide = over;
+        root.goal = to;
+        root.content-y = to;
+        root.glide = 0ms;
+    }
+    function to-end() {
+        // A line or two more slides up; a whole conversation arriving is just there.
+        root.go(min(0px, root.height - root.content-height), root.content-y - (root.height - root.content-height) < root.height * 0.6 ? 160ms : 0ms);
+    }
+    // A knob's click: a few lines.
+    public function nudge(clicks: int) {
+        root.go(clamp(root.goal - clicks * 48px, min(0px, root.height - root.content-height), 0px), 160ms);
+        root.stick = root.goal <= root.height - root.content-height + 8px;
+    }
     // A page up (negative) or down, as Page Up and Page Down do: most of a screen, so a line or
     // two stays in view.
     public function page(n: int) {
-        self.content-y = clamp(self.content-y - n * self.height * 0.8, min(0px, self.height - self.content-height), 0px);
-        self.stick = self.content-y <= self.height - self.content-height + 8px;
+        root.go(clamp(root.goal - n * self.height * 0.8, min(0px, self.height - self.content-height), 0px), 220ms);
+        self.stick = root.goal <= self.height - self.content-height + 8px;
     }
     interactive: true;
     content-height: max(col.preferred-height, root.height);
@@ -338,15 +364,16 @@ export component ChatView inherits Flickable {
     }
     changed content-height => {
         if self.stick {
-            self.content-y = min(0px, self.height - self.content-height);
+            root.to-end();
         }
     }
     changed height => {
         if self.stick {
-            self.content-y = min(0px, self.height - self.content-height);
+            root.to-end();
         }
     }
     flicked => {
+        root.goal = self.content-y;
         self.stick = self.content-y <= self.height - self.content-height + 8px;
     }
 }
@@ -574,6 +601,7 @@ export component ChatsSheet inherits Rectangle {
                 min(0px, max(self.height - min((root.at + 1) * (root.row-height + 4px), self.content-height), self.height - self.content-height))
             }
             content-y: self.follow();
+            animate content-y { duration: 130ms * Motion.local; easing: ease-out; }
             property <int> at: root.at;
             changed at => {
                 self.content-y = self.follow();
@@ -587,6 +615,7 @@ export component ChatsSheet inherits Rectangle {
                 background: i == root.at ? Palette.accent-soft : Palette.surface;
                 border-width: 1px;
                 border-color: i == root.at ? Palette.accent : Palette.line;
+                animate background, border-color { duration: 130ms * Motion.local; }
                 VerticalLayout {
                     padding-left: 10px;
                     padding-right: 10px;

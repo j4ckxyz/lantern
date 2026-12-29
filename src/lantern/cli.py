@@ -783,6 +783,19 @@ def cmd_talk(args: argparse.Namespace) -> int:
     return talk_main(args)
 
 
+def cmd_keypad(args: argparse.Namespace) -> int:
+    from . import keypad
+
+    path = keypad.find()
+    if path is None:
+        return fail("There is no pad of this kind plugged in (USB 1189:8890, three keys and a knob).")
+    keypad.program(path)
+    say("The pad has its keys: F13, F14 and F15, and for the knob F16, F17 and F18.")
+    if config.load_settings(config.home()).get("keypad"):
+        say("keypad is set to something else. To use these: lantern config reset keypad")
+    return 0
+
+
 def cmd_fakehermes(args: argparse.Namespace) -> int:
     from .fakehermes import serve_forever
 
@@ -891,6 +904,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--timeout", type=float, default=600, help="how long to wait for the answer")
     p.add_argument("-v", "--verbose", action="store_true")
     p.set_defaults(fn=cmd_talk)
+
+    p = sub.add_parser("keypad", help="give a USB pad with three keys and a knob (1189:8890) keys of its own, "
+                       "written into the pad. Needs sudo")
+    p.set_defaults(fn=cmd_keypad)
 
     p = sub.add_parser("fakehermes", help="a stand-in Hermes for development (needs the dev extra)")
     p.add_argument("--host", default="127.0.0.1")

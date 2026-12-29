@@ -15,7 +15,7 @@
 //!   Left) goes back. While a value is typed there, keys go to it, and Esc stops typing.
 //! - A picture shown whole: Left and Right step through the chat's pictures; any other key closes.
 //! - The lock screen's pages (`widget_pages`) turn by [`Act::PageNext`] and [`Act::PagePrevious`], from
-//!   a swipe; no key does yet.
+//!   a swipe or a keypad's knob; no key of a keyboard does.
 //! - While the screen sleeps a key only wakes it; on the lock screen a key only unlocks.
 //!
 //! A key's release goes the way its press went, so a hold can never turn into something else part

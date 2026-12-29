@@ -9,7 +9,7 @@
 //! (fbtft's, found by its driver's name). DRM (mipi-dbi-spi, the Touch Display 2) is designed in
 //! docs/native-ui.md and not written yet.
 
-use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel};
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
 use slint::PlatformError;
 use std::cell::RefCell;
@@ -52,10 +52,10 @@ pub enum Sink {
     Fbdev(Fbdev),
 }
 
-/// The frame, in the panel's own depth.
-pub enum Pixels {
-    Rgb565(Vec<Rgb565Pixel>),
-    Rgb888(Vec<slint::Rgb8Pixel>),
+/// A colour as a 16-bit panel takes it, each part to the nearest it has.
+fn rgb565(p: &slint::Rgb8Pixel) -> u16 {
+    let part = |v: u8, most: u16| (v as u16 * most + 127) / 255;
+    part(p.r, 31) << 11 | part(p.g, 63) << 5 | part(p.b, 31)
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -79,7 +79,11 @@ pub struct Stats {
 pub struct Frame {
     pub width: u32,
     pub height: u32,
-    pub pixels: Pixels,
+    /// Always in 8 bits a colour. Drawn in a 16-bit panel's own depth, everything half
+    /// transparent is rounded down each time it is blended, and a fade turns green on the way.
+    pub pixels: Vec<slint::Rgb8Pixel>,
+    /// The panel has 16 bits a pixel.
+    pub depth16: bool,
     pub sink: Sink,
     /// False while the screen sleeps: nothing is drawn or sent.
     pub drawing: bool,
@@ -90,22 +94,17 @@ impl Frame {
     /// The frame as 8-bit RGB, exactly as the panel shows it (RGB565 expanded).
     pub fn rgb(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity((self.width * self.height * 3) as usize);
-        match &self.pixels {
-            Pixels::Rgb565(px) => {
-                for p in px {
-                    let v = p.0;
-                    let (r, g, b) = ((v >> 11) & 31, (v >> 5) & 63, v & 31);
-                    out.extend_from_slice(&[
-                        ((r << 3) | (r >> 2)) as u8,
-                        ((g << 2) | (g >> 4)) as u8,
-                        ((b << 3) | (b >> 2)) as u8,
-                    ]);
-                }
-            }
-            Pixels::Rgb888(px) => {
-                for p in px {
-                    out.extend_from_slice(&[p.r, p.g, p.b]);
-                }
+        for p in &self.pixels {
+            if self.depth16 {
+                let v = rgb565(p);
+                let (r, g, b) = ((v >> 11) & 31, (v >> 5) & 63, v & 31);
+                out.extend_from_slice(&[
+                    ((r << 3) | (r >> 2)) as u8,
+                    ((g << 2) | (g >> 4)) as u8,
+                    ((b << 3) | (b >> 2)) as u8,
+                ]);
+            } else {
+                out.extend_from_slice(&[p.r, p.g, p.b]);
             }
         }
         out
@@ -178,13 +177,16 @@ impl DeskPlatform {
         window.set_size(slint::PhysicalSize::new(width, height));
         window.dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: scale });
         let n = (width * height) as usize;
-        let pixels = if depth16 {
-            Pixels::Rgb565(vec![Rgb565Pixel(0); n])
-        } else {
-            Pixels::Rgb888(vec![slint::Rgb8Pixel { r: 0, g: 0, b: 0 }; n])
-        };
-        let frame =
-            Rc::new(RefCell::new(Frame { width, height, pixels, sink, drawing: true, stats: Stats::default() }));
+        let pixels = vec![slint::Rgb8Pixel { r: 0, g: 0, b: 0 }; n];
+        let frame = Rc::new(RefCell::new(Frame {
+            width,
+            height,
+            pixels,
+            depth16,
+            sink,
+            drawing: true,
+            stats: Stats::default(),
+        }));
         FRAME.with(|f| *f.borrow_mut() = Some(frame.clone()));
         WINDOW.with(|w| *w.borrow_mut() = Some(window.clone()));
         DeskPlatform {
@@ -205,10 +207,7 @@ impl DeskPlatform {
         let width = frame.width as usize;
         self.window.draw_if_needed(|renderer| {
             let t = Instant::now();
-            let region = match &mut frame.pixels {
-                Pixels::Rgb565(px) => renderer.render(px.as_mut_slice(), width),
-                Pixels::Rgb888(px) => renderer.render(px.as_mut_slice(), width),
-            };
+            let region = renderer.render(frame.pixels.as_mut_slice(), width);
             let rects: Vec<(u32, u32, u32, u32)> =
                 region.iter().map(|(o, s)| (o.x.max(0) as u32, o.y.max(0) as u32, s.width, s.height)).collect();
             let elapsed = t.elapsed().as_secs_f64();
@@ -264,11 +263,12 @@ impl Platform for DeskPlatform {
                 return Ok(());
             }
             // At most one frame per interval: an SPI panel cannot take more.
-            let since = last.elapsed();
-            if since >= self.interval {
+            if last.elapsed() >= self.interval {
                 slint::platform::update_timers_and_animations();
+                // From the start of one frame to the start of the next, however long it takes to draw.
+                let started = Instant::now();
                 if self.draw() {
-                    last = Instant::now();
+                    last = started;
                 }
             }
             let wait = if self.window.has_active_animations() {
@@ -392,7 +392,7 @@ impl Fbdev {
         self.bpp == 16
     }
 
-    fn present(&mut self, pixels: &Pixels, width: u32, rects: &[(u32, u32, u32, u32)]) {
+    fn present(&mut self, pixels: &[slint::Rgb8Pixel], width: u32, rects: &[(u32, u32, u32, u32)]) {
         use std::os::unix::fs::FileExt;
         let bytes = (self.bpp / 8) as usize;
         for &(x, y, w, h) in rects {
@@ -401,18 +401,12 @@ impl Fbdev {
             for yy in y..(y + h).min(self.height) {
                 row.clear();
                 let start = (yy * width + x) as usize;
-                match pixels {
-                    Pixels::Rgb565(px) if self.bpp == 16 => {
-                        for p in &px[start..start + w as usize] {
-                            row.extend_from_slice(&p.0.to_ne_bytes());
-                        }
+                for p in &pixels[start..start + w as usize] {
+                    if self.bpp == 16 {
+                        row.extend_from_slice(&rgb565(p).to_ne_bytes());
+                    } else {
+                        row.extend_from_slice(&u32::from_be_bytes([0, p.r, p.g, p.b]).to_ne_bytes());
                     }
-                    Pixels::Rgb888(px) if self.bpp == 32 => {
-                        for p in &px[start..start + w as usize] {
-                            row.extend_from_slice(&u32::from_be_bytes([0, p.r, p.g, p.b]).to_ne_bytes());
-                        }
-                    }
-                    _ => return,
                 }
                 let at = self.offset + yy as u64 * self.line as u64 + (x as u64) * bytes as u64;
                 match &self.map {
@@ -439,6 +433,23 @@ impl Fbdev {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_for_a_16_bit_panel() {
+        let c = |r, g, b| rgb565(&slint::Rgb8Pixel { r, g, b });
+        assert_eq!((c(0, 0, 0), c(255, 255, 255)), (0, 0xffff));
+        // A colour the panel has stays as it is: what light.rs dithers for it is not changed.
+        for v in 0..=31u16 {
+            let up = (v << 3 | v >> 2) as u8;
+            assert_eq!(c(up, 0, up), v << 11 | v);
+        }
+        // A grey stays as near to grey as it can be: green is never a whole step of red ahead.
+        for v in 0..=255u8 {
+            let p = c(v, v, v);
+            let (r, g) = ((p >> 11) as f32 / 31.0, (p >> 5 & 63) as f32 / 63.0);
+            assert!((r - g).abs() < 0.025, "{v}: {r} {g}");
+        }
+    }
 
     #[test]
     fn the_panel_by_its_driver() {

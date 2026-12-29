@@ -50,7 +50,7 @@ Options:
                       display_fb, else the first fbtft panel, else /dev/fb0
   --scale S           logical pixel size in physical pixels (headless and framebuffer; default 1)
   --depth 16|32       colour depth (headless; a framebuffer says its own)
-  --fps N             frames a second at most (default 30 on 16-bit, 60 otherwise)
+  --fps N             frames a second at most (default 40 on 16-bit, 60 otherwise)
   --backlight NAME    a backlight in /sys/class/backlight, a path to one, or none (default:
                       settings.toml's display_backlight, else the panel's own)
   --keymap us|gb      the keyboard's layout (default: settings.toml's display_keymap, else the Pi's)
@@ -80,6 +80,7 @@ struct Args {
     no_keys: bool,
     keys_from: Vec<PathBuf>,
     button_from: Vec<PathBuf>,
+    pad_from: Vec<PathBuf>,
     no_touch: bool,
     touch_from: Option<PathBuf>,
     stats: Option<u64>,
@@ -110,6 +111,7 @@ fn args() -> Result<Args, String> {
         no_keys: false,
         keys_from: Vec::new(),
         button_from: Vec::new(),
+        pad_from: Vec::new(),
         no_touch: false,
         touch_from: None,
         stats: None,
@@ -136,6 +138,7 @@ fn args() -> Result<Args, String> {
             "--no-keys" => a.no_keys = true,
             "--keys-from" => a.keys_from.push(PathBuf::from(value()?)),
             "--button-from" => a.button_from.push(PathBuf::from(value()?)),
+            "--pad-from" => a.pad_from.push(PathBuf::from(value()?)),
             "--no-touch" => a.no_touch = true,
             "--touch-from" => a.touch_from = Some(PathBuf::from(value()?)),
             "--stats" => a.stats = Some(value()?.parse().map_err(|_| "--stats: seconds")?),
@@ -247,7 +250,7 @@ fn run(a: Args) -> Result<(), String> {
     let settings = config::load(&config::path());
 
     // The platform: our own for a framebuffer or screenshots, Slint's window otherwise.
-    let mut display = Display { width: 640.0, height: 360.0, scale: 1.0, depth16: false, fps: 60 };
+    let mut display = Display { width: 640.0, height: 360.0, scale: 1.0, depth16: false };
     let mut light_backlight = None;
     if let Some(wanted) = &a.fb {
         let wanted = if wanted == "auto" { config::string(&settings, "display_fb") } else { wanted.clone() };
@@ -259,20 +262,15 @@ fn run(a: Args) -> Result<(), String> {
             .trim()
             .to_string();
         let depth16 = fb.depth16();
-        let fps = a.fps.unwrap_or(if depth16 { 30 } else { 60 });
+        let fps = a.fps.unwrap_or(if depth16 { 40 } else { 60 });
         link::log::info(&format!(
             "drawing on {path} ({driver}, {}x{}, {} bits)",
             fb.width,
             fb.height,
             if depth16 { 16 } else { 32 }
         ));
-        display = Display {
-            width: fb.width as f32 / a.scale,
-            height: fb.height as f32 / a.scale,
-            scale: a.scale,
-            depth16,
-            fps,
-        };
+        display =
+            Display { width: fb.width as f32 / a.scale, height: fb.height as f32 / a.scale, scale: a.scale, depth16 };
         let (w, h) = (fb.width, fb.height);
         let p = platform::DeskPlatform::new(w, h, a.scale, depth16, fps, platform::Sink::Fbdev(fb));
         slint::platform::set_platform(Box::new(p)).map_err(|e| e.to_string())?;
@@ -292,8 +290,8 @@ fn run(a: Args) -> Result<(), String> {
         }
     } else if let Some((w, h)) = a.headless {
         let depth16 = a.depth == 16;
-        let fps = a.fps.unwrap_or(if depth16 { 30 } else { 60 });
-        display = Display { width: w as f32 / a.scale, height: h as f32 / a.scale, scale: a.scale, depth16, fps };
+        let fps = a.fps.unwrap_or(if depth16 { 40 } else { 60 });
+        display = Display { width: w as f32 / a.scale, height: h as f32 / a.scale, scale: a.scale, depth16 };
         let p = platform::DeskPlatform::new(w, h, a.scale, depth16, fps, platform::Sink::Memory);
         slint::platform::set_platform(Box::new(p)).map_err(|e| e.to_string())?;
     } else if cfg!(not(feature = "window")) {
@@ -311,8 +309,7 @@ fn run(a: Args) -> Result<(), String> {
     if a.fb.is_none() && a.headless.is_none() {
         let (w, h) = a.window.unwrap_or((640, 360));
         ui.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
-        display =
-            Display { width: w as f32, height: h as f32, scale: ui.window().scale_factor(), depth16: false, fps: 60 };
+        display = Display { width: w as f32, height: h as f32, scale: ui.window().scale_factor(), depth16: false };
     } else {
         // No window system to say so: this window is the active one, so the message box takes keys.
         ui.window().dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
@@ -338,7 +335,7 @@ fn run(a: Args) -> Result<(), String> {
     #[cfg(feature = "window")]
     if a.fb.is_none() && a.headless.is_none() {
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
-        app.borrow_mut().set_controls(Controls { keyboard: true, button: false });
+        app.borrow_mut().set_controls(Controls { keyboard: true, ..Controls::default() });
         ui.window().on_winit_window_event(|_, event| {
             if matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) | WindowEvent::MouseWheel { .. })
             {
@@ -371,15 +368,18 @@ fn run(a: Args) -> Result<(), String> {
     }
 
     // Keyboards and buttons on the desk, through evdev (and keys from a file, anywhere).
-    if (a.fb.is_some() && !a.no_keys) || !a.keys_from.is_empty() || !a.button_from.is_empty() {
+    if (a.fb.is_some() && !a.no_keys) || !a.keys_from.is_empty() || !a.button_from.is_empty() || !a.pad_from.is_empty()
+    {
         let keymap = a.keymap.clone().unwrap_or_else(|| config::string(&settings, "display_keymap"));
         let layout = evdev::layout_name(&keymap, Path::new("/etc/default/keyboard"));
         let devices = a.fb.is_some() && !a.no_keys && config::string(&settings, "display_keys") != "off";
         link::log::info(&format!("keys: typing as {layout}"));
         let extra = (a.keys_from.iter().map(|p| (p.clone(), evdev::Kind::Keyboard)))
             .chain(a.button_from.iter().map(|p| (p.clone(), evdev::Kind::Button)))
+            .chain(a.pad_from.iter().map(|p| (p.clone(), evdev::Kind::Pad)))
             .collect();
-        let cfg = evdev::Config { layout, button: app.borrow().button_code.clone(), extra, devices };
+        let (button, pad) = (app.borrow().button_code.clone(), app.borrow().pad_codes.clone());
+        let cfg = evdev::Config { layout, button, pad, extra, devices };
         evdev::spawn(cfg, |event| {
             let _ = slint::invoke_from_event_loop(move || {
                 use slint::platform::WindowEvent;
@@ -393,10 +393,12 @@ fn run(a: Args) -> Result<(), String> {
                     evdev::Event::Key(evdev::Out::Release(text)) => {
                         dispatch(WindowEvent::KeyReleased { text: text.into() })
                     }
+                    evdev::Event::Pad(control, down) => with_app(|app| app.borrow_mut().keypad(control, down)),
                     evdev::Event::Devices(kinds) => with_app(|app| {
                         app.borrow_mut().set_controls(Controls {
                             keyboard: kinds.contains(&evdev::Kind::Keyboard),
                             button: kinds.contains(&evdev::Kind::Button),
+                            pad: kinds.contains(&evdev::Kind::Pad),
                         })
                     }),
                 }
@@ -483,6 +485,7 @@ fn run(a: Args) -> Result<(), String> {
     }
 
     let tour = a.shots.as_ref().map(|out| {
+        app.borrow_mut().hold_still();
         let _ = std::fs::create_dir_all(out);
         let prefix = match a.headless {
             Some((w, h)) => format!("{w}x{h}"),

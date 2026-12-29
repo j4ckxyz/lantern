@@ -314,6 +314,9 @@ screen can change.
 | `button_press` | what a press of the one button does: `next`, `ok`, `back`, `menu` or `none` (docs/configuration.md, "The one button's gestures") | `next` |
 | `button_double` | what two quick presses do: `none` (a press acts at once), `ok`, `next`, `back` or `menu` | `none` |
 | `button_hold` | what a long hold does: `talk` (push to talk), `ok`, `next`, `back`, `menu` or `none`. One of the three must be `next` or `menu`, and one `ok` (or this `talk`); `settings.set` and `settings.reset` refuse a change that breaks that. Allow once always takes a whole hold, whatever these are | `talk` |
+| `keypad` | what a pad with three keys and a knob sends, six keys in order (docs/configuration.md, "A keypad with a knob"), or `""` for F13 to F18 | `""` |
+| `keypad_left`, `keypad_middle`, `keypad_right` | what each of its keys does: `back`, `home` (the lock screen, and back), `talk` (while held), `menu`, `ok`, `next` or `none` | `back`, `home`, `talk` |
+| `motion` | `full`, or `reduced`: the screen changes by cuts, with nothing sliding or fading | `full` |
 
 ## Voice messages
 

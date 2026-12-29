@@ -152,8 +152,10 @@ three for you (below). The panel becomes a framebuffer, `/dev/fb1` beside the HD
 - **`bgr`**: these modules usually store blue first. If colours look wrong (Lantern's amber shows
   as blue), take `bgr` out.
 - **`speed`**: the SPI clock, 32 MHz unless you say otherwise. A full screen is 150 KB, so that is
-  about 25 frames a second, more than text needs. If the picture is speckled or stays white, add
-  `speed=16000000`.
+  about 25 frames a second. The first desk's panel runs at 50 MHz, which makes pages and menus move
+  about twice as smoothly. Put it on a line of its own, straight after the overlay's, since the Pi
+  reads only the first 98 characters of a line: `dtparam=speed=50000000,fps=60`. If the picture is
+  speckled or stays white, take that line out, or go down with `dtparam=speed=16000000`.
 - **`led_pin`**: leave it out if LED is wired to 3.3 V.
 
 The overlays are documented in the Raspberry Pi kernel's

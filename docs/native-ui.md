@@ -273,24 +273,29 @@ only the button, the menu offers "See the picture"; any gesture closes it.
 
 ## 7. Animation
 
-Motion says what is happening; it is never decoration. What moves:
+Motion says what is happening; it is never decoration. It is short, it starts at once, and it eases
+out, so the screen has answered before it has finished moving. What moves:
 
-| What | Where | On DSI | On SPI |
-|---|---|---|---|
-| The state light: calm, breathing while Hermes works, warm when it needs you, grey when away | Behind the avatar, top left | 60 fps, crossfade between states | A pre-dithered picture, stepped at 12 fps, header strip only |
-| The avatar's ring while working, the thinking dots | Header | 60 fps | 15 fps |
-| A reply being written, at reading pace  | The last lines of the chat | Each new word | Each new word, its line only |
-| A new message: up 8 px and in | The message | 180 ms | Cut |
-| The approval card rising, the hold-to-allow fill | Bottom of the screen | 220 ms, 60 fps | 120 ms, 30 fps; the fill at 30 fps (a 160x36 region) |
-| Chat to lock screen and back | Whole screen | 300 ms crossfade | Cut |
-| A lock screen page turning | The page | 180 ms slide | Cut |
-| A drawer (settings, chats) | Side of the screen | 240 ms slide | Cut, or a 3-frame slide at 48 MHz |
+| What | How | For |
+|---|---|---|
+| A lock screen page | Slides with the finger, then on to the page it chose. Past the first or last it gives a little and comes back | 240 ms |
+| The dots under the clock | The one for this page is longer | 200 ms |
+| Chat to lock screen and back | The lock screen fades, lifting as it goes | 240 ms |
+| The menu, the chats, a picture, the on-screen keyboard | Rises 18 px and fades in; leaves the same way | 190 ms |
+| The line in focus in a list | Glides to the next line, and the list with it | 130 ms |
+| The conversation | Slides up as lines arrive, and by a knob's click or a page | 160 to 220 ms |
+| A new message, an approval card | Fades in. The card answers nothing until it is armed | 200 ms |
+| A progress bar | Eases to its new value | 400 ms |
+| Going to rest, and waking | A veil comes down slowly and goes at once | 420 and 140 ms |
+| The state light and the avatar's ring while Hermes works, a hold filling | Stepped by a timer | 15 fps on SPI, 30 for what answers a finger |
 
-How: a `Motion` global in Slint holds a factor every duration is multiplied by (1 on DSI, 0 for
-whole-screen moves on SPI, 0 for everything when the text size is large and motion is turned
-down, or the screen is dim). Long-running effects (the light, the ring) are driven by a Rust
-timer at the rate the panel affords rather than Slint's every-frame tick, so on SPI they cost
-one small strip a few times a second.
+How: a `Motion` global in Slint holds a factor every duration is multiplied by, 1 or, with `motion =
+"reduced"` and in the screenshot tour, 0: every change is then a cut. Long-running effects are driven by
+a Rust timer rather than Slint's every-frame tick, so on SPI they cost one small strip a few times a
+second. Rows of lists are changed in place, never built again, so a move redraws only what differs.
+
+An SPI panel at 32 MHz takes 38 ms to send a whole frame, so whole-screen moves are at most about 25
+frames a second there; they fade over a short distance rather than travel far, which hides the steps.
 
 On 16-bit colour, wide dark gradients band. The state light stays small and bright near its
 centre and on SPI it is drawn as a picture dithered once per colour instead of
@@ -352,7 +357,13 @@ Any key wakes a sleeping screen or opens the lock screen and does nothing else.
 **The lock screen's pages** (`widget_pages`) turn with a swipe, and a tap opens the chat. Both go through named
 actions in `keys.rs` (`PageNext`, `PagePrevious`, `Unlock`), so that another way to turn a page has the same
 rules: only on the lock screen, never opening the chat as it wakes the screen, and never answering anything.
-No key or button turns pages yet.
+The knob of a keypad turns them too. No key of a keyboard does, nor the one button.
+
+**A keypad with a knob** (three keys and a knob, `lantern keypad`; `configuration.md`, "A keypad with a
+knob") is read apart from the keyboards and never types. The knob moves and its press chooses; the keys go
+back, to the lock screen and to talk, or what `keypad_left` and the others say. Its presses go through the
+button's rules below, so Allow once takes the same whole hold, and a turn while anything is held down is
+ignored: pressing a knob turns it a little, which must not change what the press is for.
 
 **One button** (a `gpio-key` on GPIO 26, a one-key USB pad, or the `button` setting's key) has
 three gestures: a press, two quick presses (the second within 0.3 s of letting go of the first),

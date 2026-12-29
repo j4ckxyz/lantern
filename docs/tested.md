@@ -7,10 +7,36 @@ the Touch Display 2) and a text display in Python ("the small display"). What wa
 taken out below. Where a section from before that day still names one, or gives a count of Vitest or
 Playwright tests, it is a record of that day, not of anything in the repository now.
 
+## The desk itself: pages, a keypad with a knob, and movement (29 December 2026)
+
+**On the Pi.** A Raspberry Pi 4 (2 GB) with the 2.8-inch ILI9341 panel, its resistive touch and a USB pad
+with three keys and a knob (`1189:8890`), connected to the real Hermes. Installed with `install.sh --update
+--bundle` from bundles built on a laptop. Touches and key presses were written into the devices' own event
+files, and the pictures read back from the panel's memory, except where a person is named.
+
+| Check | Result |
+|---|---|
+| Pages from the three example files, with real figures from Bluesky and the US Geological Survey | Drawn. A swipe turns them both ways and stops at the ends; a tap on the dimmed screen only wakes it, and the next opens the chat |
+| The pad as it was sold | Every key, and the knob both ways, sent the same letter, C, which typed into the message box. Pressed by a person |
+| `lantern keypad`'s messages, sent from the same code before it was in a release | Pressed by a person afterwards: left, middle, right, both ways round and the knob's press each sent the key it should |
+| The pad on the desk | Read as a pad, not a keyboard. The knob turns pages and moves in the menu, its press opens the menu, the left key goes back, the middle key goes to the lock screen and back |
+| Movement, at the panel's usual 32 MHz | 6 or 7 frames in a page's 240 ms |
+| Movement at 50 MHz (`dtparam=speed=50000000,fps=60` on a line of its own in `config.txt`: on the overlay's line it ran past the 98 characters the Pi reads, and `fps` became 20), drawn in 24-bit colour and timed from the start of each frame | 12 or 13 frames in a page's 240 ms, the longest gap 44 ms. These are changes in the panel's memory, not a film of the glass |
+
+On a laptop, with the stand-in Hermes, the pad's keys written to a running screen: 20 checks, among them that
+an approval starts on Deny, that a tap or a short hold on Allow once allows nothing, that turning the knob
+while it is pressed moves nothing, that the middle key does not put an approval away, and that a whole
+hold allows. `tests/test_keypad.py` has the settings and the messages to the pad.
+
+Not run: an approval answered with the pad on the desk, talking with its right key there, a pad that sends other
+keys (`keypad`), one that scrolls, `sudo lantern keypad` itself on the desk, a real press of the pad after
+it has lost power, `motion = "reduced"` on the
+desk, and whether every panel of this kind takes 50 MHz.
+
 ## Widget files and the lock screen's pages, on a development machine (29 December 2026)
 
-**Nothing here has been on the Pi.** An x86_64 Linux laptop, the stand-in Hermes, the real service, and the
-screen drawing to memory.
+**None of this section was on the Pi** (what was is above). An x86_64 Linux laptop, the stand-in Hermes, the
+real service, and the screen drawing to memory.
 
 | Check | Result |
 |---|---|
@@ -20,7 +46,7 @@ screen drawing to memory.
 | Pages the tour does not reach | Looked at in 320x240 (both themes) and 1280x720 (light): no widgets, ten of them, too much on one, a broken file, a refused address, columns and bars, a long list, a real Bluesky count. A song with no artwork: 320x240, dark |
 | Widget files, numbers by day, the setting | `tests/test_widget_files.py`: broken and oversized files, private addresses refused, edits picked up, days kept over a restart, a damaged `widget-days.json`, a clock that is behind |
 
-Not run: any of it on the Pi or its panel, a finger on the real touch layer, reading a page from across a desk,
+Not run: a finger on the real touch layer, reading a page from across a desk,
 a page of artwork with the music really playing, a day passing with the desk on (the days in the tests and
 pictures are made up), Hermes turning the pages on for real, and the installer making `/etc/lantern/widgets`.
 

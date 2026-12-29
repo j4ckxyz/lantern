@@ -377,6 +377,8 @@ export component AppWindow inherits Window {
     in property <[WidgetData]> pages;
     in property <length> page-side;
     in property <int> page;
+    // 1 or -1 for a moment, when a page was asked for past the last or before the first
+    in property <int> page-bump;
     in property <MusicData> music;
     in property <string> link-text;
     in property <bool> link-warn;
@@ -500,12 +502,25 @@ export component AppWindow inherits Window {
     public function focus-composer() {
         composer.focus-input();
     }
+    // Scroll the conversation a little (a knob's click)
+    public function nudge(clicks: int) {
+        chat.nudge(clicks);
+    }
     // Scroll the conversation by pages (negative: back)
     public function scroll(pages: int) {
         chat.page(pages);
     }
 
     property <bool> wide: Metrics.layout == "wide";
+
+    // How far each sheet has come in, 0 to 1. It is there while it is more than 0, so it leaves as
+    // it came.
+    property <float> chats-in: root.chats-open ? 1 : 0;
+    property <float> menu-in: root.menu-open ? 1 : 0;
+    property <float> viewer-in: root.viewer-open ? 1 : 0;
+    property <float> pad-in: root.pad-open ? 1 : 0;
+    animate chats-in, menu-in, viewer-in, pad-in { duration: 190ms * Motion.screen; easing: ease-out; }
+    property <length> rise: 18px;
 
     title: "Lantern";
     background: Palette.bg;
@@ -664,9 +679,10 @@ export component AppWindow inherits Window {
         }
 
         // The list of chats, over the conversation (below the small screen's header).
-        if root.chats-open: ChatsSheet {
+        if root.chats-in > 0: ChatsSheet {
             x: root.wide ? Metrics.panel + 1px : 0px;
-            y: root.wide ? 0px : Metrics.bar;
+            y: (root.wide ? 0px : Metrics.bar) + (1 - root.chats-in) * root.rise;
+            opacity: root.chats-in;
             width: root.wide ? root.width - Metrics.panel - 1px : root.width;
             height: root.wide ? root.height : root.height - Metrics.bar;
             rows: root.chats;
@@ -684,9 +700,10 @@ export component AppWindow inherits Window {
 
         // The menu and every setting, over the conversation (below the small screen's header).
         menu := MenuSheet {
-            visible: root.menu-open;
+            visible: root.menu-in > 0;
             x: root.wide ? Metrics.panel + 1px : 0px;
-            y: root.wide ? 0px : Metrics.bar;
+            y: (root.wide ? 0px : Metrics.bar) + (1 - root.menu-in) * root.rise;
+            opacity: root.menu-in;
             width: root.wide ? root.width - Metrics.panel - 1px : root.width;
             height: root.wide ? root.height : root.height - Metrics.bar;
             title: root.menu-title;
@@ -719,7 +736,8 @@ export component AppWindow inherits Window {
         }
 
         // A picture, whole, over everything but the lock screen.
-        if root.viewer-open: PictureViewer {
+        if root.viewer-in > 0: PictureViewer {
+            opacity: root.viewer-in;
             picture: root.viewer-image;
             picture-width: root.viewer-width;
             picture-height: root.viewer-height;
@@ -736,7 +754,9 @@ export component AppWindow inherits Window {
         }
 
         // Typing by touch, over everything but the lock screen.
-        if root.pad-open: PadView {
+        if root.pad-in > 0: PadView {
+            y: (1 - root.pad-in) * root.rise;
+            opacity: root.pad-in;
             title: root.pad-title;
             text: root.pad-text;
             placeholder: root.pad-placeholder;
@@ -761,9 +781,12 @@ export component AppWindow inherits Window {
         lock := Rectangle {
             visible: self.opacity > 0;
             opacity: root.locked ? 1 : 0;
-            animate opacity { duration: 300ms * Motion.screen; }
+            animate opacity { duration: 240ms * Motion.screen; easing: ease-out; }
             background: Palette.bg;
             LockView {
+                // Lifts away as the chat opens, and settles as it closes.
+                y: (self.opacity-of-lock - 1) * root.rise;
+                property <float> opacity-of-lock: lock.opacity;
                 width: 100%;
                 height: 100%;
                 time: root.time;
@@ -781,14 +804,25 @@ export component AppWindow inherits Window {
                 pages: root.pages;
                 page-side: root.page-side;
                 page: root.page;
+                bump: root.page-bump;
+                drag: lock-ta.drag;
             }
-            TouchArea {
+            lock-ta := TouchArea {
                 enabled: root.locked;
                 property <length> from-x;
                 property <length> from-y;
+                // How far a finger has taken the page, once it is clearly a swipe.
+                property <length> drag;
                 clicked => {
                     if !root.paged {
                         root.unlock();
+                    }
+                }
+                moved => {
+                    if root.paged && self.pressed {
+                        if abs(self.mouse-x - self.from-x) > 10px && abs(self.mouse-x - self.from-x) > abs(self.mouse-y - self.from-y) {
+                            self.drag = self.mouse-x - self.from-x;
+                        }
                     }
                 }
                 // With pages, a swipe turns one and only a touch that stays put opens the chat.
@@ -802,6 +836,9 @@ export component AppWindow inherits Window {
                         } else if abs(self.mouse-x - self.from-x) < 16px && abs(self.mouse-y - self.from-y) < 16px {
                             root.unlock();
                         }
+                    }
+                    if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        self.drag = 0px;
                     }
                 }
             }
@@ -826,9 +863,12 @@ export component AppWindow inherits Window {
         }
     }
 
-    if root.shade > 0: Rectangle {
+    // Down slowly as the desk goes to rest, up at once when someone is there.
+    property <float> veil: root.shade;
+    animate veil { duration: (root.shade > 0 ? 420ms : 140ms) * Motion.screen; easing: ease-out; }
+    if root.veil > 0: Rectangle {
         background: black;
-        opacity: root.shade;
+        opacity: root.veil;
     }
 
     // Keys go to whatever has focus, and to nothing when nothing has it, so something always has

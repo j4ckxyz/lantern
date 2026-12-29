@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The parts of a custom widget, each with one fixed drawing (screen/src/parts.rs fills them in and
 // works out their sizes). Hermes chooses the parts and their words, never how they are drawn.
-import { Palette, Metrics } from "theme.slint";
+import { Palette, Metrics, Motion } from "theme.slint";
 import { PartData, PartRow } from "types.slint";
 
 export global Charts {
@@ -122,7 +122,9 @@ component Part inherits VerticalLayout {
             background: Palette.surface-3;
             Rectangle {
                 x: 0;
-                width: parent.width * root.p.value;
+                property <float> value: root.p.value;
+                animate value { duration: 400ms * Motion.local; easing: ease-out; }
+                width: parent.width * self.value;
                 border-radius: self.height / 2;
                 background: root.tone(root.accent);
             }

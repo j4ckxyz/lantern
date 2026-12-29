@@ -5,6 +5,7 @@
 //! with `slint::invoke_from_event_loop`.
 
 use crate::button::{self, Button, Context, Gestures};
+use crate::evdev::Control;
 use crate::keys::{self, Act, Key, Keys, Mods};
 use crate::light::{self, Lights, Mix, Rgb, Shape};
 use crate::link::{self, Endpoint, Ops};
@@ -32,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// What the screen is, as the platform or window says.
@@ -42,8 +43,6 @@ pub struct Display {
     pub height: f32,
     pub scale: f32,
     pub depth16: bool,
-    /// Frames a second the panel affords: 30 or less means SPI, and light motion.
-    pub fps: u32,
 }
 
 impl Display {
@@ -58,7 +57,7 @@ impl Display {
     }
 
     pub fn light_motion(&self) -> bool {
-        self.fps <= 30
+        self.depth16 // an SPI panel
     }
 
     pub fn panel(&self) -> f32 {
@@ -200,6 +199,8 @@ const CALIBRATE_FOR: Duration = Duration::from_secs(60);
 pub struct Controls {
     pub keyboard: bool,
     pub button: bool,
+    /// A pad with three keys and a knob.
+    pub pad: bool,
 }
 pub struct App {
     pub model: Model,
@@ -279,6 +280,19 @@ pub struct App {
     woke: bool,
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
+    /// What a pad sends, for the evdev reader (the `keypad` setting), and its key that is down.
+    pub pad_codes: Arc<Mutex<[u16; 6]>>,
+    pad_down: Option<Control>,
+    /// Nothing moves: for the screenshot tour.
+    still: bool,
+    /// The effects are running at the quicker rate.
+    effects_quick: bool,
+    /// The rows of the menu, a setting's page and the chats: changed in place, so that a move
+    /// through them redraws only what differs.
+    menu_model: Rc<VecModel<MenuRow>>,
+    option_model: Rc<VecModel<MenuOption>>,
+    chat_model: Rc<VecModel<ChatRow>>,
+    page_model: Rc<VecModel<WidgetData>>,
     /// Where ALSA lists the sound cards (`/proc/asound`).
     pub asound: std::path::PathBuf,
     backlight_failed: bool,
@@ -429,6 +443,14 @@ impl App {
             pages: Pages::default(),
             woke: false,
             button_code: Arc::new(AtomicU32::new(0)),
+            pad_codes: Arc::new(Mutex::new(crate::evdev::pad_codes(""))),
+            pad_down: None,
+            still: false,
+            effects_quick: false,
+            menu_model: Rc::default(),
+            option_model: Rc::default(),
+            chat_model: Rc::default(),
+            page_model: Rc::default(),
             asound: std::path::PathBuf::from("/proc/asound"),
             backlight_failed: false,
             fonts: crate::fonts::Fonts::new(crate::config::dir().join("fonts")),
@@ -440,6 +462,10 @@ impl App {
         App::wire(&app, ui);
         {
             let mut a = app.borrow_mut();
+            ui.set_menu_rows(a.menu_model.clone().into());
+            ui.set_detail_options(a.option_model.clone().into());
+            ui.set_chats(a.chat_model.clone().into());
+            ui.set_pages(a.page_model.clone().into());
             a.apply_layout();
             a.apply_theme();
             a.refresh_header();
@@ -833,6 +859,7 @@ impl App {
             }
             let code = crate::evdev::button_code(&self.model.setting_str("button", "")).unwrap_or(0);
             self.button_code.store(code as u32, Ordering::Relaxed);
+            *self.pad_codes.lock().unwrap() = crate::evdev::pad_codes(&self.model.setting_str("keypad", ""));
             self.tell_size();
             if self.chats.is_some() {
                 self.refresh_chats(); // its hint follows the button's gestures
@@ -938,9 +965,10 @@ impl App {
         m.set_screen_width(self.display.width);
         let motion = ui.global::<Motion>();
         let light = self.display.light_motion();
-        motion.set_local(if light { 0.0 } else { 1.0 });
-        motion.set_screen(if light { 0.0 } else { 1.0 });
-        motion.set_tick(if light { 66 } else { 16 });
+        let moves = if self.still || self.model.setting_str("motion", "full") == "reduced" { 0.0 } else { 1.0 };
+        motion.set_local(moves);
+        motion.set_screen(moves);
+        motion.set_tick(if light { 33 } else { 16 });
         self.tell_size();
     }
 
@@ -1372,6 +1400,7 @@ impl App {
             interim: m.interim,
             live,
             error: error.into(),
+            fresh: false,
         };
         (m.id.clone(), blocks, data)
     }
@@ -1404,6 +1433,7 @@ impl App {
         for (i, (id, blocks, mut data)) in wanted.into_iter().enumerate() {
             if i < self.rows.len() && self.rows[i].id == id {
                 let row = &mut self.rows[i];
+                data.fresh = row.data.fresh;
                 sync(&row.blocks, blocks);
                 data.blocks = ModelRc::from(row.blocks.clone());
                 if row.data != data {
@@ -1411,6 +1441,8 @@ impl App {
                     self.messages.set_row_data(i, data);
                 }
             } else {
+                // One in place of another (a reply, once whole, for the one being written) is not new.
+                data.fresh = self.rows.len() == i;
                 while self.rows.len() > i {
                     self.rows.pop();
                     self.messages.remove(self.messages.row_count() - 1);
@@ -1615,7 +1647,7 @@ impl App {
             self.tell_widgets(&pages.iter().collect::<Vec<_>>());
             self.pages.update(self.model.music.is_some(), pages.iter().map(|w| w.id.to_string()).collect());
             self.ui().set_page(self.pages.at() as i32);
-            self.ui().set_pages(ModelRc::new(VecModel::from(pages)));
+            sync(&self.page_model, pages);
             return;
         }
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
@@ -1636,9 +1668,30 @@ impl App {
         let off = self.sleep.screen == Screen::Off;
         self.input();
         if !off {
+            let was = self.pages.at();
             self.pages.turn(by);
             self.ui().set_page(self.pages.at() as i32);
+            if self.pages.at() == was {
+                self.bump(by);
+            }
         }
+    }
+
+    /// Every change is a cut from here on, so a picture taken at any moment is of a settled screen.
+    pub fn hold_still(&mut self) {
+        self.still = true;
+        self.apply_layout();
+    }
+
+    /// The first or last page gives a little and comes back: there is nothing that way.
+    fn bump(&mut self, by: i32) {
+        self.ui().set_page_bump(by);
+        let ui = self.ui.clone();
+        Timer::single_shot(Duration::from_millis(90), move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.set_page_bump(0);
+            }
+        });
     }
 
     /// Tells the service which widgets this screen can draw and which are showing, when that
@@ -1886,7 +1939,8 @@ impl App {
         if self.sleep.drawing() {
             crate::platform::set_drawing(true);
         } else {
-            Timer::single_shot(Duration::from_millis(250), || crate::platform::set_drawing(false));
+            // Once the veil has come all the way down.
+            Timer::single_shot(Duration::from_millis(500), || crate::platform::set_drawing(false));
         }
     }
 
@@ -1909,9 +1963,119 @@ impl App {
 
     /// The button went down or up; `keys`: it was Space or Enter, which keep their own gestures.
     fn button(&mut self, down: bool, keys: bool) {
+        let gestures = if keys { Gestures::KEYS } else { self.gestures() };
+        self.press(down, keys, gestures);
+    }
+
+    // -- a pad with three keys and a knob ------------------------------------------------------------
+
+    /// A pad's key or its knob. The keys and a press of the knob go through the button's own rules,
+    /// so what an approval takes is the same: a turn moves off Deny, then a whole hold allows.
+    pub fn keypad(&mut self, control: Control, down: bool) {
+        match control {
+            Control::TurnBack | Control::TurnOn if !down => {}
+            // Pressing a knob turns it a little: that must not change what the press is for.
+            Control::TurnBack | Control::TurnOn if self.button_down => {}
+            Control::TurnBack => self.knob(-1),
+            Control::TurnOn => self.knob(1),
+            _ if down => self.keypad_press(control),
+            _ if self.pad_down == Some(control) => {
+                self.pad_down = None;
+                self.press(false, false, Gestures::default());
+            }
+            _ => {}
+        }
+        self.kick();
+    }
+
+    fn keypad_press(&mut self, control: Control) {
+        if self.button_down {
+            return; // one at a time
+        }
+        let does = match control {
+            Control::Left => self.model.setting_str("keypad_left", "back"),
+            Control::Middle => self.model.setting_str("keypad_middle", "home"),
+            Control::Right => self.model.setting_str("keypad_right", "talk"),
+            _ => "ok".into(),
+        };
+        if self.asleep() {
+            self.input();
+            return;
+        }
+        self.activity();
+        if self.calibration.is_some() {
+            if does == "back" {
+                self.calibration = None;
+                self.refresh_calibration();
+            }
+            return;
+        }
+        if self.pad.is_some() && !self.locked {
+            if does == "back" {
+                self.pad_close();
+            }
+            return; // the on-screen keyboard has the screen
+        }
+        let chat = self.context() == Some(Context::Chat);
+        match does.as_str() {
+            "home" => return self.home(),
+            "back" if self.voice_busy() => return self.voice_cancel(),
+            "back" if chat && self.speaking() => return self.hush(),
+            // Nothing to stop and nowhere to go back to: the lock screen is what is behind the chat.
+            "back" if chat && self.model.turn.is_none() && self.model.going_back().is_none() => return self.home(),
+            _ => {}
+        }
+        if let Some(does) = button::Does::parse(&does) {
+            self.pad_down = Some(control);
+            self.press(true, false, Gestures::for_control(does));
+        }
+    }
+
+    /// From the chat to the lock screen's widgets, and back.
+    fn home(&mut self) {
+        if self.locked {
+            self.act(Act::Unlock);
+        } else if self.model.prompt.is_none() && !self.voice_busy() {
+            if self.chats.is_some() {
+                self.chats_close();
+            }
+            self.overlays_close();
+            self.set_locked(true);
+        }
+    }
+
+    /// The knob, a click: the lock screen's pages, a list, a choice, or the conversation.
+    fn knob(&mut self, by: i32) {
+        let s = self.key_screen();
+        if s.locked && self.ui().get_paged() {
+            return self.page_turn(by);
+        }
+        if s.asleep {
+            self.input();
+            return;
+        }
+        self.activity();
+        if s.locked || s.voice || s.editing || self.pad.is_some() || self.calibration.is_some() {
+            return;
+        }
+        if s.viewer {
+            self.act(Act::ViewerStep(by));
+        } else if s.menu {
+            self.act(Act::MenuMove(by));
+        } else if s.chats.is_some() {
+            self.act(Act::ChatsMove(by));
+        } else if s.prompt.is_some() {
+            // Stops at each end, so turning back always reaches Deny.
+            self.focus_to((self.button.focus() as i32 + by).max(0) as usize);
+        } else {
+            self.ui().invoke_nudge(by);
+        }
+    }
+
+    /// The button, Space or a pad's key went down or up, doing what `gestures` say.
+    fn press(&mut self, down: bool, keys: bool, gestures: Gestures) {
         let now = self.now();
         let Some(ctx) = self.context() else { return };
-        let gestures = if keys { Gestures::KEYS } else { self.gestures() };
         let actions = if down {
             self.button_down = true;
             let waking = self.input().swallow;
@@ -2037,10 +2201,14 @@ impl App {
 
     /// Starts the effects timer if something needs it.
     fn kick(&mut self) {
-        if self.effects.running() || !self.effects_needed() {
+        if !self.effects_needed() || (self.effects.running() && self.effects_quick == self.quick()) {
             return;
         }
-        let interval = Duration::from_millis(if self.display.light_motion() { 83 } else { 33 });
+        // What answers a finger (a hold filling, the voice's level) runs at the panel's rate; the
+        // light breathing is slower than anyone can see it step.
+        let quick = self.quick();
+        let interval = Duration::from_millis(if self.display.light_motion() && !quick { 66 } else { 33 });
+        self.effects_quick = quick;
         let weak = self.me.clone();
         self.effects.start(TimerMode::Repeated, interval, move || {
             if let Some(app) = weak.upgrade() {
@@ -2051,6 +2219,10 @@ impl App {
             }
         });
         self.effects_last = Instant::now();
+    }
+
+    fn quick(&self) -> bool {
+        self.button_down || self.voice_ui.state == "listening"
     }
 
     fn effects_needed(&self) -> bool {
@@ -2936,10 +3108,9 @@ impl App {
     fn refresh_menu(&mut self) {
         let ui = self.ui();
         let Some(m) = &self.menu else {
+            // Its rows stay as they were while it fades away.
             ui.set_menu_open(false);
             ui.set_menu_editing(false);
-            ui.set_menu_rows(ModelRc::default());
-            ui.set_detail_options(ModelRc::default());
             return;
         };
         let rows: Vec<MenuRow> = m
@@ -2959,7 +3130,7 @@ impl App {
                 }
             })
             .collect();
-        ui.set_menu_rows(ModelRc::new(VecModel::from(rows)));
+        sync(&self.menu_model, rows);
         ui.set_menu_at(m.at as i32);
         ui.set_menu_loading(!m.described);
         ui.set_menu_detail(m.page.is_some());
@@ -2968,6 +3139,7 @@ impl App {
             (Some(p), true) if p.editing => "Enter saves. Esc: back".to_string(),
             (Some(_), true) => "Esc: back".to_string(),
             (None, true) => "Esc closes".to_string(),
+            _ if self.controls.pad => "Turn, then press".to_string(),
             _ if button => self.gestures().list_hint("choose"),
             _ => String::new(),
         };
@@ -2995,14 +3167,11 @@ impl App {
                         note: note.clone().into(),
                     })
                     .collect();
-                ui.set_detail_options(ModelRc::new(VecModel::from(options)));
+                sync(&self.option_model, options);
                 ui.set_detail_at(p.at as i32);
                 ui.set_menu_editing(p.editing);
             }
-            None => {
-                ui.set_detail_options(ModelRc::default());
-                ui.set_menu_editing(false);
-            }
+            None => ui.set_menu_editing(false),
         }
         ui.set_menu_open(true);
     }
@@ -3065,7 +3234,13 @@ impl App {
         let ui = self.ui();
         let Some((pictures, at)) = self.viewer.clone() else {
             ui.set_viewer_open(false);
-            ui.set_viewer_image(Image::default());
+            // The picture goes once it has faded away, unless another is up by then.
+            let ui = ui.as_weak();
+            Timer::single_shot(Duration::from_millis(400), move || {
+                if let Some(ui) = ui.upgrade().filter(|ui| !ui.get_viewer_open()) {
+                    ui.set_viewer_image(Image::default());
+                }
+            });
             return;
         };
         let Some((url, alt)) = pictures.get(at).cloned() else { return };
@@ -3142,12 +3317,13 @@ impl App {
         let ui = self.ui();
         ui.set_chats_open(self.chats.is_some());
         let Some(c) = &self.chats else {
-            ui.set_chats(ModelRc::default());
             return;
         };
         ui.set_chats_loading(c.rows.is_none());
         let hint = if self.controls.keyboard {
             "Esc closes".to_string()
+        } else if self.controls.pad {
+            "Turn, then press".to_string()
         } else if self.controls.button {
             self.gestures().list_hint("open")
         } else {
@@ -3170,7 +3346,7 @@ impl App {
                 }
             })
             .collect();
-        ui.set_chats(ModelRc::new(VecModel::from(rows)));
+        sync(&self.chat_model, rows);
         ui.set_chats_at(c.at as i32);
     }
 

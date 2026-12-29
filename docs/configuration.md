@@ -330,6 +330,7 @@ How the desk looks.
 | `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The highlight colour, when the look does not set one |
 | `font` | a font family's name, such as "Atkinson Hyperlegible", or "" | `""` | The screen's typeface: a font family installed on the desk, or one in fonts/ beside this file. Empty: Lantern's own |
 | `brightness` | a number from 0.05 to 1 | `0.8` | How bright the backlight is, on a panel whose backlight has levels |
+| `motion` | "full" or "reduced" | `"full"` | Movement on the screen: pages that slide and sheets that fade in. reduced: each change is a cut |
 | `touch_keyboard` | "auto" or "always" | `"auto"` | When the screen offers a keyboard of its own to a touch |
 
 ### `[chats]`
@@ -487,6 +488,10 @@ A button or a keyboard, for a screen without touch.
 | `button_press` | "next", "ok", "back", "menu" or "none" | `"next"` | What a press of the button does. ok chooses, next moves on, back goes back, menu opens the menu, none does nothing |
 | `button_double` | "none", "ok", "next", "back" or "menu" | `"none"` | What two quick presses do, as for a press. none: a press acts at once, not waiting for a second |
 | `button_hold` | "talk", "ok", "next", "back", "menu" or "none" | `"talk"` | What a long hold does, as for a press, or talk: push to talk. One gesture must move on and one must choose; Allow once always takes a whole hold |
+| `keypad` | six keys, such as "a b c volumedown volumeup mute", or "" | `""` | What a small USB pad with three keys and a knob sends: its left, middle and right keys, then the knob turned anticlockwise, turned clockwise and pressed. Empty: f13 to f18, which sudo lantern keypad gives it |
+| `keypad_left` | "back", "home", "talk", "menu", "ok", "next" or "none" | `"back"` | What the pad's left key does. home goes to the lock screen's widgets and back to the chat, talk is push to talk while it is held, and the rest are as for the button |
+| `keypad_middle` | "home", "back", "talk", "menu", "ok", "next" or "none" | `"home"` | What the pad's middle key does, as for the left |
+| `keypad_right` | "talk", "home", "back", "menu", "ok", "next" or "none" | `"talk"` | What the pad's right key does, as for the left |
 
 #### The one button's gestures
 
@@ -532,6 +537,42 @@ Hermes), and a file edited by hand that breaks it gives the three their defaults
 Space and Enter, with nothing typed, keep a tap (the picture just sent) and a hold (push to
 talk), whatever the button does. A one-key USB pad usually shows up as a whole keyboard: set it to
 send a key that never types, such as F13, and put that in `button`.
+
+#### A keypad with a knob
+
+A small USB pad with three keys and a knob (sold as a macro keypad; `lsusb` shows `1189:8890`) works
+the whole desk. Plug it in and give its controls keys of their own, once: they are kept in the pad.
+
+```sh
+sudo lantern keypad
+```
+
+As they are sold, every control may send the same letter, and nothing on the desk can tell them apart
+until this is done. It writes over what the pad sent before, which cannot be read back. A pad never
+types on the desk, whatever it sends.
+
+| | Lock screen | Chat | Menu and chats | An approval |
+|---|---|---|---|---|
+| Turn the knob | The next page, or the one before | Scrolls | Moves | Moves between Deny and Allow once |
+| Press the knob | Opens the chat | The menu | Chooses | Answers Deny; Allow once needs the whole hold |
+| Left key (`back`) | Opens the chat | Stops the reply, or goes to the lock screen | Back a step | Deny |
+| Middle key (`home`) | Opens the chat | The lock screen | The lock screen | Nothing |
+| Right key (`talk`) | Hold to talk | Hold to talk | Hold: chooses | The answering hold |
+
+The rules are the button's: the first touch of a resting desk only wakes it, but a turn of the knob on
+a dimmed lock screen also turns the page, as a swipe does; an approval starts on Deny; and nothing but
+a hold of one whole second allows. The knob does nothing while it, or a key, is held down, so pressing
+it cannot also move the choice.
+
+For a pad that already sends keys of its own, `keypad` names all six: the left, middle and right keys,
+then the knob turned anticlockwise, turned clockwise and pressed. Letters and digits are fine there,
+and `wheelup` and `wheeldown` for a knob that scrolls:
+
+```toml
+[keys]
+keypad = "a b c volumedown volumeup mute"
+keypad_right = "menu"
+```
 
 ### `[display]`
 
@@ -598,7 +639,7 @@ value now and its default.
 
 The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`,
 `speech_volume`, `speech_speed`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
-`quiet_start`, `quiet_end`, `off_during_quiet`, `widget_pages`, `touch_keyboard`, `default_profile`,
+`quiet_start`, `quiet_end`, `off_during_quiet`, `widget_pages`, `motion`, `touch_keyboard`, `default_profile`,
 `new_chat_after_s`,
 `conversations`, `short_replies`, `short_reply_words`, and what the button's
 gestures do (`button_press`, `button_double`, `button_hold`). It can also add a

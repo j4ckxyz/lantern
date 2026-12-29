@@ -10,6 +10,9 @@
 //! - The key the `button` setting names, and `KEY_VOICECOMMAND`, are the button on any device.
 //!   A keyboard that has only ever sent that key (a one-key pad that calls itself a keyboard)
 //!   counts as the button, not a keyboard, for what the screen says to do, until it types.
+//! - A small USB pad with three keys and a knob (the CH57x ones, vendor 1189, which say they are a
+//!   keyboard, a volume control and a mouse) is a pad: its keys and its knob are controls, by the
+//!   `keypad` setting, and it never types. A key it was not said to have does nothing.
 //! - Never the touch panel or HDMI's remote control (CEC).
 //! - Devices come and go (a Bluetooth keyboard sleeps and wakes): they are looked for every 2 s.
 //!
@@ -22,7 +25,7 @@ use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const EV_KEY: u16 = 0x01;
@@ -30,6 +33,13 @@ const BUS_CEC: u16 = 0x1E;
 const BTN_TOUCH: u16 = 0x14a;
 const EVENT_SIZE: usize = std::mem::size_of::<libc::input_event>();
 const FEW_KEYS: u32 = 8;
+const EV_REL: u16 = 0x02;
+const REL_WHEEL: u16 = 0x08;
+/// A mouse wheel, as `keypad` names it, past the last of the kernel's keys.
+const WHEEL_UP: u16 = 0x300;
+const WHEEL_DOWN: u16 = 0x301;
+/// Who makes the pads with three keys and a knob.
+const PAD_VENDOR: u16 = 0x1189;
 const RESCAN: Duration = Duration::from_secs(2);
 
 pub const KEY_ESC: u16 = 1;
@@ -154,6 +164,73 @@ pub fn button_code(setting: &str) -> Option<u16> {
     (code > 0 && code < 0x300 && !types).then_some(code)
 }
 
+/// A pad's keys as the `keypad` setting has them: left, middle, right, then the knob turned
+/// anticlockwise, clockwise, and pressed. Empty, or not six keys this knows: F13 to F18, which
+/// `lantern keypad` writes into the pad.
+pub fn pad_codes(setting: &str) -> [u16; 6] {
+    const OURS: [u16; 6] = [183, 184, 185, 186, 187, 188];
+    let codes: Vec<u16> = setting.to_ascii_lowercase().split_whitespace().filter_map(pad_code).collect();
+    codes.try_into().unwrap_or(OURS)
+}
+
+/// One name in `keypad` (config.py's `PAD_KEY_NAMES`).
+fn pad_code(name: &str) -> Option<u16> {
+    let mut chars = name.chars();
+    if let (Some(c), None) = (chars.next(), chars.next()) {
+        if let Some(n) = c.to_digit(10) {
+            return Some(if n == 0 { 11 } else { n as u16 + 1 });
+        }
+        return LETTERS.iter().find_map(|(range, letters)| letters.find(c).map(|i| range.start() + i as u16));
+    }
+    Some(match name {
+        "volumedown" => 114,
+        "volumeup" => 115,
+        "wheelup" => WHEEL_UP,
+        "wheeldown" => WHEEL_DOWN,
+        "up" => KEY_UP,
+        "down" => KEY_DOWN,
+        "left" => KEY_LEFT,
+        "right" => KEY_RIGHT,
+        "enter" => KEY_ENTER,
+        "space" => KEY_SPACE,
+        "esc" => KEY_ESC,
+        "tab" => KEY_TAB,
+        "backspace" => KEY_BACKSPACE,
+        "pageup" => KEY_PAGEUP,
+        "pagedown" => KEY_PAGEDOWN,
+        "stop" => 166,
+        "brightnessup" => 225,
+        "brightnessdown" => 224,
+        other => return button_code(other),
+    })
+}
+
+/// A pad's keys and its knob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Control {
+    Left,
+    Middle,
+    Right,
+    /// The knob, a click at a time: anticlockwise, then clockwise.
+    TurnBack,
+    TurnOn,
+    Knob,
+}
+
+const CONTROLS: [Control; 6] =
+    [Control::Left, Control::Middle, Control::Right, Control::TurnBack, Control::TurnOn, Control::Knob];
+
+/// What a pad's report means, by `codes`. Only the keys it was said to have mean anything.
+fn control(kind: u16, code: u16, value: i32, codes: &[u16; 6]) -> Option<(Control, bool)> {
+    let (code, down) = match (kind, value) {
+        (EV_KEY, 0 | 1) => (code, value == 1),
+        (EV_REL, 1..) if code == REL_WHEEL => (WHEEL_UP, true),
+        (EV_REL, ..=-1) if code == REL_WHEEL => (WHEEL_DOWN, true),
+        _ => return None, // a key repeating, or something else it reports
+    };
+    codes.iter().position(|c| *c == code).map(|i| (CONTROLS[i], down))
+}
+
 fn is_modifier(code: u16) -> bool {
     matches!(
         code,
@@ -227,6 +304,8 @@ pub enum Out {
 pub enum Event {
     Key(Out),
     Devices(Vec<Kind>),
+    /// A pad's key or knob, down (true) or up.
+    Pad(Control, bool),
 }
 
 /// What a device is.
@@ -234,6 +313,7 @@ pub enum Event {
 pub enum Kind {
     Keyboard,
     Button,
+    Pad,
 }
 
 /// Raw key reports from one device into Slint key events.
@@ -399,8 +479,10 @@ pub fn find(root: &Path, button: Option<u16>) -> Vec<(PathBuf, String, Kind)> {
         let dev = root.join(&entry).join("device");
         let read = |p: &str| std::fs::read_to_string(dev.join(p)).map(|s| s.trim().to_string());
         let (Ok(name), Ok(keys)) = (read("name"), read("capabilities/key")) else { continue };
-        let bus = read("id/bustype").ok().and_then(|b| u16::from_str_radix(&b, 16).ok()).unwrap_or(0);
-        if let Some(kind) = classify(&bits(&keys), bus, &name, button) {
+        let id = |p: &str| read(p).ok().and_then(|b| u16::from_str_radix(&b, 16).ok()).unwrap_or(0);
+        let (bus, vendor) = (id("id/bustype"), id("id/vendor"));
+        let pad = (vendor == PAD_VENDOR).then_some(Kind::Pad);
+        if let Some(kind) = pad.or_else(|| classify(&bits(&keys), bus, &name, button)) {
             found.push((PathBuf::from("/dev/input").join(&entry), name, kind));
         }
     }
@@ -412,6 +494,8 @@ pub struct Config {
     pub layout: &'static str,
     /// The `button` setting's key, which the service may change while this runs.
     pub button: Arc<AtomicU32>,
+    /// What a pad sends (the `keypad` setting), which the service may change too.
+    pub pad: Arc<Mutex<[u16; 6]>>,
     /// Extra files to read, each as a keyboard or as the one button: a FIFO that something writes
     /// raw key reports to (for trying the desk out over SSH, or a button wired up by a script).
     pub extra: Vec<(PathBuf, Kind)>,
@@ -424,6 +508,8 @@ struct Open {
     name: String,
     decoder: Decoder,
     partial: Vec<u8>,
+    /// A pad's keys that are down.
+    down: HashSet<Control>,
 }
 
 /// Reads keys forever on its own thread, handing each to `deliver`.
@@ -457,7 +543,7 @@ fn run(cfg: Config, deliver: impl Fn(Event)) {
                 if open.contains_key(path) {
                     continue;
                 }
-                match open_device(path, *kind == Kind::Keyboard && path.starts_with("/dev/input")) {
+                match open_device(path, *kind != Kind::Button && path.starts_with("/dev/input")) {
                     Ok(file) => {
                         crate::link::log::info(&format!("keys: reading {name} ({kind:?})"));
                         unreadable.remove(path);
@@ -468,6 +554,7 @@ fn run(cfg: Config, deliver: impl Fn(Event)) {
                                 name: name.clone(),
                                 decoder: Decoder::new(*kind, cfg.layout),
                                 partial: Vec::new(),
+                                down: HashSet::new(),
                             },
                         );
                     }
@@ -515,7 +602,17 @@ fn run(cfg: Config, deliver: impl Fn(Event)) {
                     let events: Vec<u8> = o.partial.drain(..whole).collect();
                     for ev in events.as_chunks::<EVENT_SIZE>().0 {
                         let (kind, code, value) = parse(ev);
-                        if kind == EV_KEY {
+                        if o.decoder.kind == Kind::Pad {
+                            let codes = *cfg.pad.lock().unwrap();
+                            if let Some((c, down)) = control(kind, code, value, &codes) {
+                                if down {
+                                    o.down.insert(c);
+                                } else {
+                                    o.down.remove(&c);
+                                }
+                                deliver(Event::Pad(c, down));
+                            }
+                        } else if kind == EV_KEY {
                             if let Some(out) = o.decoder.key(code, value, button) {
                                 deliver(Event::Key(out));
                             }
@@ -549,6 +646,9 @@ fn close(open: &mut HashMap<PathBuf, Open>, path: &Path, deliver: &impl Fn(Event
         crate::link::log::info(&format!("keys: {} went away", o.name));
         for out in o.decoder.release_all() {
             deliver(Event::Key(out));
+        }
+        for c in o.down {
+            deliver(Event::Pad(c, false)); // pulled out with a key held
         }
     }
 }
@@ -727,6 +827,44 @@ mod tests {
         let mut button = vec![0u64; 10];
         button[0x246 / 64] |= 1 << (0x246 % 64);
         assert_eq!(classify(&button, 0x19, "button@1a", None), Some(Kind::Button));
+    }
+
+    #[test]
+    fn a_pad_sends_controls_and_never_types() {
+        let codes = pad_codes("");
+        assert_eq!(control(EV_KEY, 183, 1, &codes), Some((Control::Left, true)));
+        assert_eq!(control(EV_KEY, 185, 0, &codes), Some((Control::Right, false)));
+        assert_eq!(control(EV_KEY, 187, 1, &codes), Some((Control::TurnOn, true)));
+        assert_eq!(control(EV_KEY, 188, 1, &codes), Some((Control::Knob, true)));
+        assert_eq!(control(EV_KEY, 183, 2, &codes), None, "a key repeating");
+        assert_eq!(control(EV_KEY, KEY_ENTER, 1, &codes), None, "a key it was not said to have");
+        let own = pad_codes("1 2 F24 wheeldown wheelup enter");
+        assert_eq!(own, [2, 3, 194, WHEEL_DOWN, WHEEL_UP, KEY_ENTER]);
+        assert_eq!(control(EV_REL, REL_WHEEL, -1, &own), Some((Control::TurnBack, true)));
+        assert_eq!(control(EV_REL, 0, 5, &own), None, "a mouse moving");
+        assert_eq!(pad_codes("a b"), codes, "not six: the usual ones");
+        assert_eq!(pad_codes("q z 0 left right space"), [16, 44, 11, KEY_LEFT, KEY_RIGHT, KEY_SPACE]);
+    }
+
+    #[test]
+    fn a_pad_is_known_by_its_maker() {
+        let root = std::env::temp_dir().join(format!("lantern-pad-{}", std::process::id()));
+        for (n, vendor) in [(6, "1189"), (7, "046d")] {
+            let dev = root.join(format!("event{n}/device"));
+            std::fs::create_dir_all(dev.join("capabilities")).unwrap();
+            std::fs::create_dir_all(dev.join("id")).unwrap();
+            std::fs::write(dev.join("name"), "HID\n").unwrap();
+            std::fs::write(dev.join("id/bustype"), "0003\n").unwrap();
+            std::fs::write(dev.join("id/vendor"), format!("{vendor}\n")).unwrap();
+            std::fs::write(
+                dev.join("capabilities/key"),
+                "1000000000007 ff800000000007ff febeffdff3cfffff fffffffffffffffe\n",
+            )
+            .unwrap();
+        }
+        let kinds: Vec<Kind> = find(&root, None).into_iter().map(|(_, _, k)| k).collect();
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(kinds, [Kind::Pad, Kind::Keyboard]);
     }
 
     #[test]

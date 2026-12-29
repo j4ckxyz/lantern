@@ -102,6 +102,14 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "button_press": "next",
     "button_double": "none",
     "button_hold": "talk",
+    # A small USB pad with three keys and a knob: what it sends ("": F13 to F18, from `lantern keypad`), and what each
+    # key does. The knob always moves and its press always chooses.
+    "keypad": "",
+    "keypad_left": "back",
+    "keypad_middle": "home",
+    "keypad_right": "talk",
+    # Movement on the screen: pages sliding, sheets fading in. reduced: changes are cuts.
+    "motion": "full",
 }
 
 def home() -> Path:
@@ -166,6 +174,10 @@ _CHOICES = {
     "button_press": ("next", "ok", "back", "menu", "none"),
     "button_double": ("none", "ok", "next", "back", "menu"),
     "button_hold": ("talk", "ok", "next", "back", "menu", "none"),
+    "keypad_left": ("back", "home", "talk", "menu", "ok", "next", "none"),
+    "keypad_middle": ("home", "back", "talk", "menu", "ok", "next", "none"),
+    "keypad_right": ("talk", "home", "back", "menu", "ok", "next", "none"),
+    "motion": ("full", "reduced"),
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
 }
@@ -235,7 +247,7 @@ RETIRED = ("sounds", "sound_volume", "button_approval", "display_rotate", "displ
 HERMES_SETTINGS = ("widget_pages", "text_size", "theme", "colours", "accent", "font", "speech_volume",
                    "speech_speed", "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
                    "off_during_quiet", "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
-                   "short_reply_words", "button_press", "button_double", "button_hold")
+                   "short_reply_words", "motion", "button_press", "button_double", "button_hold")
 _HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
 OWNER_ONLY: Dict[str, str] = {
     "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
@@ -243,6 +255,7 @@ OWNER_ONLY: Dict[str, str] = {
     "hermes_tools": "Which tools Hermes has is the owner's to decide.",
     "hermes_screenshots": "Whether Hermes may see the screen is the owner's to decide, in settings.toml only.",
     "button": "It decides how approvals are answered, which is the owner's alone.",
+    "keypad": _HARDWARE, "keypad_left": _HARDWARE, "keypad_middle": _HARDWARE, "keypad_right": _HARDWARE,
     "stt_model": "Where voice messages are sent is the owner's to decide.",
     "stt_providers": "Where voice messages are sent is the owner's to decide.",
     "stt_language": "Where voice messages are sent is the owner's to decide.",
@@ -293,6 +306,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "font": ("screen", "The screen's typeface: a font family installed on the desk, or one in fonts/ "
                        "beside this file. Empty: Lantern's own"),
     "brightness": ("screen", "How bright the backlight is, on a panel whose backlight has levels"),
+    "motion": ("screen", "Movement on the screen: pages that slide and sheets that fade in. reduced: each "
+                         "change is a cut"),
     "touch_keyboard": ("screen", "When the screen offers a keyboard of its own to a touch"),
     "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
     "new_chat_after_s": ("chats", "Seconds with nothing new in the open chat before the desk shows a fresh one "
@@ -343,6 +358,13 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                               "waiting for a second"),
     "button_hold": ("keys", "What a long hold does, as for a press, or talk: push to talk. One gesture must move "
                             "on and one must choose; Allow once always takes a whole hold"),
+    "keypad": ("keys", "What a small USB pad with three keys and a knob sends: its left, middle and right "
+                       "keys, then the knob turned anticlockwise, turned clockwise and pressed. Empty: f13 to "
+                       "f18, which sudo lantern keypad gives it"),
+    "keypad_left": ("keys", "What the pad's left key does. home goes to the lock screen's widgets and back to "
+                            "the chat, talk is push to talk while it is held, and the rest are as for the button"),
+    "keypad_middle": ("keys", "What the pad's middle key does, as for the left"),
+    "keypad_right": ("keys", "What the pad's right key does, as for the left"),
     "touch_calibration": ("display", "Six numbers lining the touch panel up with the picture, from Line up "
                                      "the stylus in the screen's menu. [] or not set: not calibrated"),
     "display_fb": ("display", "Which framebuffer is the panel: a driver's name such as fb_ili9341, or a "
@@ -381,6 +403,23 @@ def button_ok(name: str) -> bool:
     name = name.strip().lower()
     code = int(name) if name.isascii() and name.isdigit() else KEY_NAMES.get(name, 0)
     return not name or (0 < code < 0x300 and code not in _TYPING)
+
+
+# Names the ``keypad`` setting takes besides KEY_NAMES and a key's number: keys that type are fine on a
+# pad, since a pad never types.
+PAD_KEY_NAMES: Dict[str, int] = {
+    **KEY_NAMES, "volumedown": 114, "volumeup": 115, "wheelup": 0x300, "wheeldown": 0x301,
+    "up": 103, "down": 108, "left": 105, "right": 106, "enter": 28, "space": 57, "esc": 1, "tab": 15,
+    "backspace": 14, "pageup": 104, "pagedown": 109, "stop": 166, "brightnessup": 225, "brightnessdown": 224,
+    **{c: 16 + i for i, c in enumerate("qwertyuiop")}, **{c: 30 + i for i, c in enumerate("asdfghjkl")},
+    **{c: 44 + i for i, c in enumerate("zxcvbnm")}, **{c: 2 + i for i, c in enumerate("1234567890")},
+}
+
+
+def keypad_ok(value: str) -> bool:
+    """Whether the ``keypad`` setting can be ``value``: empty, or six different keys."""
+    names = value.lower().split()
+    return not names or (len(names) == 6 and len(set(names)) == 6 and all(n in PAD_KEY_NAMES for n in names))
 
 
 GESTURES = ("button_press", "button_double", "button_hold")
@@ -436,6 +475,7 @@ def allowed(key: str) -> str:
         "button": 'a key that never types: "f13" to "f24", "f1" to "f12", "pause", "scrolllock", "insert", '
                   '"menu", "home", "end", "printscreen", "compose", "playpause", "mute", "ok", "select", '
                   '"voice", a key\'s number, or ""',
+        "keypad": 'six keys, such as "a b c volumedown volumeup mute", or ""',
         "touch_calibration": "six numbers, or []",
         "stt_model": 'an OpenRouter model, such as "openai/whisper-large-v3-turbo"',
         "stt_providers": 'a list of OpenRouter providers, such as ["groq", "deepinfra"], or []',
@@ -510,6 +550,10 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
         if not button_ok(value):
             raise bad
         return value.strip().lower()
+    if key == "keypad":
+        if not keypad_ok(value):
+            raise bad
+        return " ".join(value.lower().split())
     if key == "accent":
         if value in ACCENTS:
             return value
@@ -588,6 +632,8 @@ LABELS: Dict[str, str] = {
     "speech_volume": "Reading volume", "speech_speed": "Reading speed", "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",
     "stt_language": "Language you speak", "button": "The one button",
     "button_press": "Button: a press", "button_double": "Button: two presses", "button_hold": "Button: a hold",
+    "keypad": "Keypad's keys", "keypad_left": "Keypad: left key", "keypad_middle": "Keypad: middle key",
+    "keypad_right": "Keypad: right key", "motion": "Movement",
     "touch_calibration": "Touch calibration", "display_fb": "Panel",
     "display_touch": "Touch panel", "display_keys": "Keyboards",
     "display_keymap": "Keyboard layout", "display_backlight": "Backlight",
@@ -600,13 +646,16 @@ _CHOICE_LABELS: Dict[str, Dict[Any, str]] = {
     "theme": {"auto": "Auto (light by day)"},
     **{key: {"ok": "OK", "next": "Next", "back": "Back", "menu": "The menu", "talk": "Talk", "none": "Nothing"}
        for key in ("button_press", "button_double", "button_hold")},
+    **{key: {"home": "Widgets and back", "back": "Back", "talk": "Hold to talk", "menu": "The menu", "ok": "OK",
+             "next": "Next", "none": "Nothing"} for key in ("keypad_left", "keypad_middle", "keypad_right")},
+    "motion": {"full": "Full", "reduced": "Reduced"},
     "touch_keyboard": {"auto": "When no keyboard is plugged in", "always": "Always"},
     "display_keys": {"": "Every one plugged in", "off": "None"},
     "display_keymap": {"": "The Pi's own", "gb": "British (gb)", "us": "American (us)"},
 }
 _EMPTY: Dict[str, str] = {
     "font": "Lantern's own", "mic": "The first USB microphone",
-    "button": "The usual ones", "stt_language": "Found by itself", "display_fb": "Found by itself",
+    "button": "The usual ones", "keypad": "F13 to F18", "stt_language": "Found by itself", "display_fb": "Found by itself",
     "display_touch": "Found by itself", "display_backlight": "The panel's own",
 }
 

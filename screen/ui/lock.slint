@@ -402,11 +402,18 @@ component PagesView inherits Rectangle {
     in property <length> side;
     in property <string> name;
     in property <int> page;
+    in property <int> bump;
+    in property <length> drag;
     property <length> pad: Metrics.layout == "mini" ? 8px : 18px;
     property <int> first: music.shown ? 1 : 0;
     out property <int> count: pages.length + first;
     property <int> at: clamp(page, 0, max(0, count - 1));
     property <bool> tall: Metrics.portrait;
+    // The pages lie side by side and move together: with a finger, then on to the page it chose.
+    // Past the first and the last there is less give.
+    property <bool> end: (drag > 0px && at == 0) || (drag < 0px && at == count - 1);
+    property <length> along: -at * (side + pad) + drag * (end ? 0.25 : 1) - bump * 14px;
+    animate along { duration: (root.drag != 0px ? 0ms : root.bump != 0 ? 90ms : 240ms) * Motion.screen; easing: ease-out; }
     // The panel sits at the right, or at the foot in portrait, as the artwork does without pages.
     property <length> panel-x: tall ? (self.width - side) / 2 : self.width - side - pad;
     property <length> panel-y: tall ? self.height - side - pad : (self.height - side) / 2;
@@ -430,9 +437,10 @@ component PagesView inherits Rectangle {
         height: 7px;
         spacing: root.count > 5 ? 3px : 6px;
         for i in root.count: Rectangle {
-            width: 7px;
+            width: i == root.at ? 16px : 7px;
             border-radius: 3.5px;
             background: i == root.at ? Palette.text : Palette.text-3.with-alpha(0.6);
+            animate width, background { duration: 200ms * Motion.local; easing: ease-out; }
         }
     }
     if root.count > 8: Text {
@@ -449,10 +457,9 @@ component PagesView inherits Rectangle {
         height: root.side;
         clip: true;
         if root.music.shown: Rectangle {
-            x: -root.at * (root.side + root.pad);
+            x: root.along;
             width: root.side;
             height: root.side;
-            animate x { duration: 180ms * Motion.screen; easing: ease-out; }
             if root.music.has-art: Artwork {
                 m: root.music;
             }
@@ -466,11 +473,10 @@ component PagesView inherits Rectangle {
             }
         }
         for w[i] in root.pages: WidgetPage {
-            x: (i + root.first - root.at) * (root.side + root.pad);
+            x: (i + root.first) * (root.side + root.pad) + root.along;
             width: root.side;
             height: root.side;
             w: w;
-            animate x { duration: 180ms * Motion.screen; easing: ease-out; }
         }
         if root.count == 0: Rectangle {
             border-radius: 12px;
@@ -504,6 +510,8 @@ export component LockView inherits Rectangle {
     in property <[WidgetData]> pages;
     in property <length> page-side;
     in property <int> page;
+    in property <int> bump;
+    in property <length> drag;
     property <bool> mini: Metrics.layout == "mini";
     property <bool> tall: Metrics.portrait;
 
@@ -518,6 +526,8 @@ export component LockView inherits Rectangle {
         side: root.page-side;
         name: root.name;
         page: root.page;
+        bump: root.bump;
+        drag: root.drag;
     }
     // The idle light, behind the clock.
     if !root.paged: Image {
