@@ -2,7 +2,7 @@
 // The lock screen: a large clock and the widgets Hermes keeps up to date.
 // bind.rs arranges the widgets in rows: two to a row on a roomy screen (a wide one alone), one to
 // a row on the small panel's landscape, and only as many rows as fit.
-import { Palette, Metrics } from "theme.slint";
+import { Palette, Metrics, Motion } from "theme.slint";
 import { MusicData, WidgetData, WidgetRow } from "types.slint";
 import { Avatar } from "parts.slint";
 import { WidgetParts } from "widget-parts.slint";
@@ -356,6 +356,139 @@ component CoverView inherits Rectangle {
     }
 }
 
+// One widget with the screen to itself.
+component WidgetPage inherits Rectangle {
+    in property <WidgetData> w;
+    property <float> big: self.height / 218px;
+    background: w.has-card ? w.card : Palette.surface;
+    border-radius: 12px * big;
+    VerticalLayout {
+        padding: 14px * root.big;
+        spacing: 6px * root.big;
+        if root.w.title != "": Text {
+            text: root.w.title;
+            color: root.w.has-ink ? root.w.ink : Palette.text-2;
+            font-size: 13px * root.big;
+            font-weight: 600;
+            overflow: elide;
+            vertical-stretch: 0;
+        }
+        WidgetParts {
+            rows: root.w.parts;
+            ink: root.w.ink;
+            has-ink: root.w.has-ink;
+            big: root.big;
+            vertical-stretch: 1;
+        }
+        // It could not be updated, or is out of date: its last values stay, and this says so.
+        if root.w.line != "": Text {
+            text: root.w.line;
+            color: Palette.warning;
+            font-size: 11px * root.big;
+            vertical-stretch: 0;
+        }
+    }
+}
+
+// The lock screen one widget at a time (the widget_pages setting): the time stays where it is, and
+// a swipe changes the page. What is playing comes first.
+component PagesView inherits Rectangle {
+    in property <string> time;
+    in property <string> day;
+    in property <string> date;
+    in property <[WidgetData]> pages;
+    in property <MusicData> music;
+    in property <length> side;
+    in property <string> name;
+    in-out property <int> page;
+    property <length> pad: Metrics.layout == "mini" ? 8px : 18px;
+    property <int> first: music.shown ? 1 : 0;
+    out property <int> count: pages.length + first;
+    property <int> at: clamp(page, 0, max(0, count - 1));
+    property <bool> tall: Metrics.portrait;
+    // The panel sits at the right, or at the foot in portrait, as the artwork does without pages.
+    property <length> panel-x: tall ? (self.width - side) / 2 : self.width - side - pad;
+    property <length> panel-y: tall ? self.height - side - pad : (self.height - side) / 2;
+
+    // The same widget stays up when a song's page comes before it, or goes; a new song shows itself.
+    changed first => {
+        root.page = root.first == 1 ? 0 : max(0, root.at - 1);
+    }
+
+    SmallClock {
+        x: root.pad;
+        y: root.panel-y == 0 || root.tall ? root.pad : root.panel-y;
+        time: root.time;
+        day: root.day;
+        date: root.date;
+    }
+    if root.music.shown && root.at == 0: SpotifyMark {
+        x: root.tall ? root.width - root.pad - self.width : root.pad;
+        y: root.tall ? root.pad : root.height - root.panel-y - 40px;
+    }
+    if root.count > 1 && root.count <= 8: HorizontalLayout {
+        x: root.tall ? root.width - root.pad - self.width : root.pad;
+        y: root.tall ? root.panel-y - 16px : root.height - root.panel-y - 8px;
+        width: self.preferred-width;
+        height: 7px;
+        spacing: root.count > 5 ? 3px : 6px;
+        for i in root.count: Rectangle {
+            width: 7px;
+            border-radius: 3.5px;
+            background: i == root.at ? Palette.text : Palette.text-3.with-alpha(0.6);
+        }
+    }
+    if root.count > 8: Text {
+        x: root.tall ? root.width - root.pad - self.width : root.pad;
+        y: root.tall ? root.panel-y - 18px : root.height - root.panel-y - 14px;
+        text: (root.at + 1) + " of " + root.count;
+        color: Palette.text-2;
+        font-size: 11px;
+    }
+    Rectangle {
+        x: root.panel-x;
+        y: root.panel-y;
+        width: root.side;
+        height: root.side;
+        clip: true;
+        if root.music.shown: Rectangle {
+            x: -root.at * (root.side + root.pad);
+            width: root.side;
+            height: root.side;
+            animate x { duration: 180ms * Motion.screen; easing: ease-out; }
+            if root.music.has-art: Artwork {
+                m: root.music;
+            }
+            if !root.music.has-art: Rectangle {
+                VerticalLayout {
+                    alignment: center;
+                    MusicCard {
+                        m: root.music;
+                    }
+                }
+            }
+        }
+        for w[i] in root.pages: WidgetPage {
+            x: (i + root.first - root.at) * (root.side + root.pad);
+            width: root.side;
+            height: root.side;
+            w: w;
+            animate x { duration: 180ms * Motion.screen; easing: ease-out; }
+        }
+        if root.count == 0: Rectangle {
+            border-radius: 12px;
+            background: Palette.surface;
+            Text {
+                width: parent.width - 28px;
+                text: "No widgets yet. Add a file to the widgets folder, or ask " + root.name + " for one.";
+                color: Palette.text-2;
+                font-size: Metrics.fs-small;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
 export component LockView inherits Rectangle {
     in property <string> time;
     in property <string> day;
@@ -369,11 +502,28 @@ export component LockView inherits Rectangle {
     // The wake word as it is said, or "" while it is off.
     in property <string> phrase;
     in property <image> light;
+    // One widget at a time, swiped between
+    in property <bool> paged;
+    in property <[WidgetData]> pages;
+    in property <length> page-side;
+    in-out property <int> page;
     property <bool> mini: Metrics.layout == "mini";
     property <bool> tall: Metrics.portrait;
 
+    if root.paged: PagesView {
+        width: 100%;
+        height: 100%;
+        time: root.time;
+        day: root.day;
+        date: root.date;
+        pages: root.pages;
+        music: root.music;
+        side: root.page-side;
+        name: root.name;
+        page <=> root.page;
+    }
     // The idle light, behind the clock.
-    Image {
+    if !root.paged: Image {
         x: 0;
         y: 0;
         width: root.width;
@@ -381,7 +531,7 @@ export component LockView inherits Rectangle {
         source: root.light;
         image-fit: fill;
     }
-    if root.music.has-art: CoverView {
+    if !root.paged && root.music.has-art: CoverView {
         width: 100%;
         height: 100%;
         m: root.music;
@@ -389,7 +539,7 @@ export component LockView inherits Rectangle {
         day: root.day;
         date: root.date;
     }
-    if !root.music.has-art && !root.tall: HorizontalLayout {
+    if !root.paged && !root.music.has-art && !root.tall: HorizontalLayout {
         padding-left: root.mini ? 16px : 28px;
         padding-right: root.mini ? 8px : 18px;
         padding-top: root.mini ? 8px : 18px;
@@ -415,7 +565,7 @@ export component LockView inherits Rectangle {
             }
         }
     }
-    if !root.music.has-art && root.tall: VerticalLayout {
+    if !root.paged && !root.music.has-art && root.tall: VerticalLayout {
         padding-left: root.mini ? 10px : 18px;
         padding-right: root.mini ? 10px : 18px;
         padding-top: root.mini ? 18px : 28px;

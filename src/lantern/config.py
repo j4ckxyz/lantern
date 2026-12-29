@@ -91,6 +91,8 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     # What is playing on Spotify, on the lock screen, once `lantern spotify` has
     # signed the desk in. Until then this does nothing.
     "now_playing": True,
+    # The lock screen one widget at a time, large, swiped between; off, small cards beside the clock.
+    "widget_pages": False,
     # Without touch: the key that is the one button ("" for the usual ones: the button on the
     # header, a mouse's left button, a small pad's keys).
     "button": "",
@@ -167,7 +169,7 @@ _CHOICES = {
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
 }
-_BOOLS = ("now_playing", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
+_BOOLS = ("now_playing", "widget_pages", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
           "off_during_quiet")
 _UNIT = {"speech_volume": (0.0, 1.0), "speech_speed": (0.7, 1.6), "brightness": (0.05, 1.0),
          "wake_sensitivity": (0.05, 0.95)}
@@ -230,7 +232,7 @@ RETIRED = ("sounds", "sound_volume", "button_approval", "display_rotate", "displ
 # What Hermes may change through the desk's tools (deskhost.py): how the desk looks, sounds and
 # rests, and how it shows chats. Everything else is the owner's alone, for the reason given, which
 # is what Hermes is told if it tries (docs/configuration.md, "What Hermes may change").
-HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "speech_volume",
+HERMES_SETTINGS = ("widget_pages", "text_size", "theme", "colours", "accent", "font", "speech_volume",
                    "speech_speed", "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
                    "off_during_quiet", "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
                    "short_reply_words", "button_press", "button_double", "button_hold")
@@ -303,6 +305,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                    "shows at once (about 55 on the 2.8 inch panel)"),
     "now_playing": ("sleep", "Show what is playing on Spotify on the lock screen, where anyone in "
                              "the room can see it. Needs lantern spotify once"),
+    "widget_pages": ("sleep", "Show the lock screen's widgets one at a time, each as large as fits, and swipe "
+                              "between them. Off: small cards beside the clock"),
     "dim_after_s": ("sleep", "Seconds with nothing new before the screen rests on its lock screen (the "
                              "clock and widgets), if lock_after_s is not sooner. 0: never"),
     "off_after_s": ("sleep", "Seconds with nothing new before the screen switches off. 0: never"),
@@ -578,7 +582,7 @@ LABELS: Dict[str, str] = {
     "text_size": "Text size", "theme": "Theme", "colours": "Look", "accent": "Highlight colour", "font": "Typeface",
     "brightness": "Brightness", "touch_keyboard": "On-screen keyboard", "default_profile": "Bot",
     "new_chat_after_s": "New chat after", "conversations": "Many chats", "short_replies": "Short answers",
-    "short_reply_words": "Words in a short answer", "now_playing": "Spotify when locked", "dim_after_s": "Rest after", "off_after_s": "Off after",
+    "short_reply_words": "Words in a short answer", "now_playing": "Spotify when locked", "widget_pages": "Widgets as pages", "dim_after_s": "Rest after", "off_after_s": "Off after",
     "lock_after_s": "Lock after", "quiet_start": "Quiet from", "quiet_end": "Quiet until",
     "off_during_quiet": "Off all through quiet hours", "read_aloud": "Read replies aloud",
     "speech_volume": "Reading volume", "speech_speed": "Reading speed", "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",

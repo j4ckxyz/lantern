@@ -35,6 +35,8 @@ TONES = ("normal", "muted", "accent", "good", "warn", "bad")
 TEXT_SIZES = ("small", "normal", "large")
 CHARTS = ("line", "bars")
 TRENDS = ("up", "down", "flat")
+CHART_OVER = ("readings", "days")  # a single number's chart: its latest readings, or its last on each day
+TODAY = "_today"       # {followers_today}: how much the number called followers has changed today
 # Drawn by the native screen (icon_path in screen/src/parts.rs); a test keeps the two in step.
 ICONS = ("alert", "battery", "bell", "bin", "bolt", "book", "calendar", "car", "chart", "check", "clock", "cloud",
          "cpu", "cross", "disk", "drop", "heart", "home", "info", "mail", "memory", "moon", "music", "parcel", "person",
@@ -233,7 +235,7 @@ _FIELDS = {
     "text": {"text", "tone", "size", "icon"},
     "stat": {"value", "unit", "caption", "trend", "tone", "icon", "warn_at", "bad_at"},
     "progress": {"value", "max", "label", "note", "tone", "warn_at", "bad_at"},
-    "chart": {"values", "kind", "low", "high", "caption", "tone"},
+    "chart": {"values", "kind", "low", "high", "caption", "tone", "over"},
     "list": {"items", "empty"},
     "pixels": {"cols", "rows", "colours", "cells"},
     "clock": {"zone", "caption"},
@@ -356,6 +358,9 @@ def _part(raw: Any, at: str, inside: bool = False) -> Dict[str, Any]:
         else:
             raise WidgetError(f"{at}.values must be a list of numbers, or a value's name in braces such as \"{{temps}}\".")
         choice("kind", CHARTS)
+        choice("over", CHART_OVER)
+        if "over" in out and not isinstance(out["values"], str):
+            raise WidgetError(f"{at}.over is for a chart of one number, named in braces.")
         numbers("low", "high")
         words("caption", 80)
     elif kind == "list":
@@ -428,8 +433,15 @@ def charted(layout: List[Dict[str, Any]]) -> Set[str]:
     return {name for p in parts if p["type"] == "chart" for name in [_whole(p["values"])] if name}
 
 
+def by_day(layout: List[Dict[str, Any]]) -> Set[str]:
+    """The numbers whose value on each day is kept: those charted over days, or whose change today shows."""
+    parts = [p for part in layout for p in [part, *(q for column in part.get("columns", []) for q in column)]]
+    days = {_whole(p["values"]) or "" for p in parts if p["type"] == "chart" and p.get("over") == "days"}
+    return (days | {n[:-len(TODAY)] for n in names_used(layout) if n.endswith(TODAY)}) - {""}
+
+
 def resolve(layout: List[Dict[str, Any]], values: Dict[str, Any], history: Dict[str, List[float]],
-            now: Optional[float] = None) -> List[Dict[str, Any]]:
+            now: Optional[float] = None, days: Optional[Dict[str, List[float]]] = None) -> List[Dict[str, Any]]:
     """What the screen draws: the layout with every value filled in, and nothing left to work out."""
     now = time.time() if now is None else now
 
@@ -479,7 +491,8 @@ def resolve(layout: List[Dict[str, Any]], values: Dict[str, Any], history: Dict[
         elif kind == "chart":
             points = value_of(part["values"])
             if not isinstance(points, list):
-                points = history.get(_whole(part["values"]) or "", [])
+                kept = (days or {}) if part.get("over") == "days" else history
+                points = kept.get(_whole(part["values"]) or "", [])
             points = [float(v) for v in points if is_number(v)]
             low, high = numeric(part.get("low")), numeric(part.get("high"))
             if points:
@@ -515,7 +528,7 @@ CUSTOM_HELP = (
     "text {text, size: small|normal|large}; "
     "stat {value, unit, caption, trend: up|down|flat} (a big number or word); "
     "progress {value, max (1 unless you say), label, note} (a bar); "
-    "chart {values: up to 48 numbers, kind: line|bars, low, high, caption}; "
+    "chart {values: up to 48 numbers, kind: line|bars, low, high, caption, over: readings|days}; "
     "list {items: up to 6 of {text, detail, meta}, empty}; "
     "pixels {cols, rows, colours, cells} (a tiny picture, as for image); "
     "clock {zone, caption}; "
@@ -529,7 +542,8 @@ CUSTOM_HELP = (
     "widget's data {name: text, number, list of numbers, or list of {text, detail, meta}}. Change those with "
     "update_widget_data, or have the desk fetch them: source.fields maps each name to a path, or to {path, text, "
     "detail, meta} for a list of things or {path, number} for a chart (paths inside one item). A chart whose value "
-    "is a single number draws how it changed since the desk started, up to 48 readings. "
+    "is a single number draws how it changed since the desk started, up to 48 readings, or its last value on each of "
+    "the past 30 days with over: days. {name_today} is how much the number called name has changed today, such as +6. "
     "About this computer, with no data or source: " + ", ".join("{" + n + "}" for n in DESK_VALUES) + ". "
     "Example: {\"id\": \"tank\", \"type\": \"custom\", \"title\": \"Fish tank\", \"layout\": [{\"type\": \"columns\", "
     "\"columns\": [[{\"type\": \"stat\", \"icon\": \"thermometer\", \"value\": \"{temp:1}\", \"unit\": \"°C\", \"warn_at\": 27}], "

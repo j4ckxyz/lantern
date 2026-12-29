@@ -1551,18 +1551,32 @@ impl App {
             .map(|w| w.coloured(dark))
             .collect();
         let music = self.playing();
+        let paged = self.model.setting_bool("widget_pages", false);
+        self.ui().set_paged(paged);
+        if paged {
+            let side = cover_side(d.width, d.height, mini);
+            let pages: Vec<WidgetData> =
+                self.model.widgets.iter().filter_map(|w| page(w, mini, side)).map(|w| w.coloured(dark)).collect();
+            self.ui().set_music(music);
+            self.ui().set_page_side(side);
+            // Every page can be swiped to, so every widget shows.
+            self.tell_widgets(&pages.iter().collect::<Vec<_>>());
+            self.ui().set_pages(ModelRc::new(VecModel::from(pages)));
+            return;
+        }
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
         self.ui().set_music(music);
         // What fits without a song playing: that is what Hermes can do something about.
-        self.tell_widgets(&arrange(widgets.clone(), mini, portrait, d.height, 0.0));
+        let fits = arrange(widgets.clone(), mini, portrait, d.height, 0.0);
+        let on: Vec<&WidgetData> = fits.iter().flat_map(|r| [Some(&r.a), r.pair.then_some(&r.b)]).flatten().collect();
+        self.tell_widgets(&on);
         let rows = arrange(widgets, mini, portrait, d.height, taken);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
     }
 
     /// Tells the service which widgets this screen can draw and which are showing, when that
     /// changes, so Hermes hears of one that does not fit: it never sees the lock screen.
-    fn tell_widgets(&mut self, rows: &[WidgetRow]) {
-        let on: Vec<&WidgetData> = rows.iter().flat_map(|r| [Some(&r.a), r.pair.then_some(&r.b)]).flatten().collect();
+    fn tell_widgets(&mut self, on: &[&WidgetData]) {
         let ids = |cut: bool| on.iter().filter(|w| !cut || w.cut).map(|w| w.id.as_str()).collect::<Vec<_>>();
         let said = json!({"draws": WIDGET_TYPES, "shown": ids(false), "cut": ids(true)});
         if self.told_widgets != said {
@@ -2241,7 +2255,9 @@ impl App {
             }
             touch::Event::Down(x, y) => {
                 self.finger = Finger::default();
-                if self.input().swallow {
+                // Pages stay in use while the screen rests, so the first swipe turns one.
+                let resting = self.sleep.screen == Screen::Dim && self.locked && self.ui().get_paged();
+                if self.input().swallow && !resting {
                     return Vec::new(); // it woke the screen, and does nothing else until it lifts
                 }
                 if let Some(c) = self.calibration.as_mut() {
@@ -3692,7 +3708,7 @@ fn card_space(w: &Value, mini: bool, portrait: bool, width: f32) -> parts::Space
     };
     let (gap, padding) = if mini { (6.0, 18.0) } else { (10.0, 26.0) };
     let whole = (mini && !portrait) || w.get("size").and_then(Value::as_str) == Some("wide");
-    parts::Space { mini, width: (if whole { column } else { (column - gap) / 2.0 }) - padding }
+    parts::Space { mini, width: (if whole { column } else { (column - gap) / 2.0 }) - padding, big: 0.0 }
 }
 
 /// About how tall a widget's card is, in logical pixels, to know how many fit.
@@ -3783,7 +3799,7 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, ta
     let room = if taken > 0.0 { room - taken - gap } else { room };
     let widgets = widgets.into_iter().map(|mut w| {
         if w.kind == "custom" && card_height(&w, mini) > room {
-            let space = parts::Space { mini, width: 0.0 };
+            let space = parts::Space { mini, width: 0.0, big: 0.0 };
             let mut kept: Vec<PartRow> = w.parts.iter().collect();
             w.cut |= parts::trim(&mut kept, room - custom_extra(&w, mini), space);
             w.parts_height = parts::height(&kept, space);
@@ -3974,6 +3990,43 @@ fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetDat
     Some(out)
 }
 
+/// A widget with the screen to itself, `side` square: the same words and numbers, each type laid out
+/// from the parts a `custom` widget has.
+fn page(w: &Value, mini: bool, side: f32) -> Option<WidgetData> {
+    let big = side / 218.0;
+    let space = parts::Space { mini, width: side - 28.0 * big, big };
+    let mut out = widget(w, 6, space)?;
+    if !matches!(w.get("type").and_then(Value::as_str), Some("custom" | "image")) {
+        let mut made: Vec<Value> = Vec::new();
+        if !out.big.is_empty() {
+            made.push(json!({"type": "stat", "value": out.big.as_str(), "unit": out.unit.as_str(),
+                "trend": match out.trend.as_str() { "↗" => "up", "↘" => "down", "→" => "flat", _ => "" }}));
+        }
+        if out.kind == "progress" {
+            made.push(json!({"type": "progress", "value": out.progress}));
+        }
+        if out.lines.row_count() > 0 {
+            let items: Vec<Value> =
+                out.lines.iter().map(|l| json!({"text": l.text.as_str(), "detail": l.detail.as_str()})).collect();
+            made.push(json!({"type": "list", "items": items}));
+        }
+        if !out.line.is_empty() && !out.dim {
+            made.push(json!({"type": "text", "text": out.line.as_str(), "tone": if made.is_empty() { "normal" } else { "muted" }}));
+            out.line = "".into();
+        }
+        out.kind = "custom".into();
+        out.parts = ModelRc::new(VecModel::from(parts::rows(&made, space)));
+        out.cut = false;
+    }
+    let notes = u8::from(!out.title.is_empty()) + u8::from(!out.line.is_empty());
+    let room = side - (28.0 + f32::from(notes) * 24.0) * big;
+    let mut rows: Vec<PartRow> = out.parts.iter().collect();
+    out.cut |= parts::trim(&mut rows, room, space);
+    out.parts_height = parts::height(&rows, space);
+    out.parts = ModelRc::new(VecModel::from(rows));
+    Some(out)
+}
+
 impl WidgetData {
     /// A widget's own colours for the theme:
     /// its background on the card in the dark theme and a hint of it in the light one; its accent
@@ -4111,6 +4164,22 @@ mod tests {
         let four = shown(&[stat("a"), stat("b"), stat("c"), stat("d")]);
         assert!(four.len() < 4 && four.iter().all(|(_, cut)| !cut), "{four:?}");
         assert_eq!(shown(&[tall, stat("a")]), [("tall".to_string(), true)]);
+    }
+
+    #[test]
+    fn every_widget_type_has_a_page_that_fits() {
+        for name in super::WIDGET_TYPES {
+            let w = json!({"id": "a", "type": name, "title": "A", "zone": "UTC", "error": "x",
+                           "data": {"value": 1284, "caption": "x", "text": "y", "temperature": 4, "cpu": 3}});
+            assert!(super::page(&w, true, 218.0).is_some(), "no page for a {name} widget");
+        }
+        let parts = json!([{"type": "stat", "value": "1,284", "caption": "+6 today"},
+                           {"type": "chart", "points": [0, 0.4, 1], "caption": "Last 30 days"}]);
+        let w = super::page(&json!({"id": "b", "type": "custom", "title": "Followers", "parts": parts}), true, 218.0);
+        let w = w.unwrap();
+        assert!(!w.cut && w.parts.row_count() == 2);
+        let stat = w.parts.row_data(0).unwrap().cells.row_data(0).unwrap().parts.row_data(0).unwrap();
+        assert_eq!(stat.size, 54.0);
     }
 
     /// Each line of a widget, as "text detail".

@@ -19,8 +19,10 @@ component Part inherits VerticalLayout {
     in property <PartData> p;
     in property <color> ink;
     in property <bool> has-ink;
+    in property <float> big;
     property <bool> mini: Metrics.layout == "mini";
-    property <length> meta: mini ? 11px : 12px;
+    property <length> meta: big > 0 ? 12px * big : mini ? 11px : 12px;
+    property <length> line: big > 0 ? 24px * big : mini ? 20px : 26px;
     property <color> accent: has-ink ? ink : Palette.accent;
     // "normal" is the text's own colour, or the widget's accent on its numbers
     pure function tone(plain: color) -> color {
@@ -160,7 +162,7 @@ component Part inherits VerticalLayout {
     }
     if root.p.kind == "list": VerticalLayout {
         for item[i] in root.p.items: Rectangle {
-            height: root.mini ? 20px : 26px;
+            height: root.line;
             if i > 0: Rectangle {
                 y: 0;
                 height: 1px;
@@ -226,9 +228,11 @@ export component WidgetParts inherits VerticalLayout {
     in property <[PartRow]> rows;
     in property <color> ink;
     in property <bool> has-ink;
+    // With the screen to itself: how large (parts.rs's Space), and spread down it
+    in property <float> big;
     property <length> gap: Metrics.layout == "mini" ? 4px : 7px;
     spacing: gap;
-    alignment: start;
+    alignment: big > 0 && rows.length > 1 ? space-between : start;
     for r in root.rows: HorizontalLayout {
         spacing: 8px;
         for c in r.cells: VerticalLayout {
@@ -242,6 +246,7 @@ export component WidgetParts inherits VerticalLayout {
                 p: p;
                 ink: root.ink;
                 has-ink: root.has-ink;
+                big: root.big;
             }
         }
     }

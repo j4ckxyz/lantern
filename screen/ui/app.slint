@@ -372,6 +372,11 @@ export component AppWindow inherits Window {
     in property <PromptData> prompt;
     in property <bool> locked;
     in property <[WidgetRow]> widgets;
+    // The lock screen one widget at a time (widget_pages), each page-side square
+    in property <bool> paged;
+    in property <[WidgetData]> pages;
+    in property <length> page-side;
+    in-out property <int> page;
     in property <MusicData> music;
     in property <string> link-text;
     in property <bool> link-warn;
@@ -770,11 +775,32 @@ export component AppWindow inherits Window {
                 name: root.name;
                 phrase: root.wake-phrase;
                 light: root.lock-light;
+                paged: root.paged;
+                pages: root.pages;
+                page-side: root.page-side;
+                page <=> root.page;
             }
             TouchArea {
                 enabled: root.locked;
+                property <length> from-x;
+                property <length> from-y;
                 clicked => {
-                    root.unlock();
+                    if !root.paged {
+                        root.unlock();
+                    }
+                }
+                // With pages, a swipe turns one and only a touch that stays put opens the chat.
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.from-x = self.mouse-x;
+                        self.from-y = self.mouse-y;
+                    } else if e.kind == PointerEventKind.up && root.paged {
+                        if abs(self.mouse-x - self.from-x) >= 32px && abs(self.mouse-x - self.from-x) > abs(self.mouse-y - self.from-y) {
+                            root.page = max(0, min(root.pages.length + (root.music.shown ? 1 : 0) - 1, root.page + (self.mouse-x < self.from-x ? 1 : -1)));
+                        } else if abs(self.mouse-x - self.from-x) < 16px && abs(self.mouse-y - self.from-y) < 16px {
+                            root.unlock();
+                        }
+                    }
                 }
             }
         }

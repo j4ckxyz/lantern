@@ -1,0 +1,12 @@
+{
+  "title": "Followers",
+  "source": {
+    "url": "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=bsky.app",
+    "fields": { "followers": "followersCount" },
+    "every_s": 60
+  },
+  "layout": [
+    { "type": "stat", "icon": "person", "value": "{followers}", "caption": "{followers_today} today" },
+    { "type": "chart", "values": "{followers}", "over": "days", "caption": "Last 30 days" }
+  ]
+}

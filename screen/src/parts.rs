@@ -13,6 +13,19 @@ use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, 
 pub struct Space {
     pub mini: bool,
     pub width: f32,
+    /// A widget with the screen to itself: how large, 1 being the small panel's. 0 for a card.
+    pub big: f32,
+}
+
+impl Space {
+    /// The size of captions, units and labels.
+    pub fn meta(&self) -> f32 {
+        match (self.big > 0.0, self.mini) {
+            (true, _) => 12.0 * self.big,
+            (false, true) => 11.0,
+            (false, false) => 12.0,
+        }
+    }
 }
 
 const COLUMN_GAP: f32 = 8.0;
@@ -90,7 +103,8 @@ fn lines(text: &str, size: f32, width: f32) -> f32 {
 /// A part with its size and its height worked out, or None for one this screen cannot draw.
 fn part(p: &Value, s: Space) -> Option<PartData> {
     let kind = p.get("type").and_then(Value::as_str)?;
-    let meta = if s.mini { 11.0 } else { 12.0 };
+    let meta = s.meta();
+    let big = s.big > 0.0;
     let mut out = PartData {
         kind: kind.into(),
         tone: words(p, "tone"),
@@ -103,6 +117,9 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
         "text" => {
             out.text = words(p, "text");
             let size = match (p.get("size").and_then(Value::as_str), s.mini) {
+                (Some("small"), _) if big => meta,
+                (Some("large"), _) if big => 22.0 * s.big,
+                _ if big => 15.0 * s.big,
                 (Some("small"), true) => 11.0,
                 (Some("small"), false) => 12.0,
                 (Some("large"), true) => 16.0,
@@ -126,7 +143,14 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
             }
             .into();
             // The largest size its value fits on one line at.
-            let sizes: &[f32] = if s.mini { &[20.0, 17.0, 15.0, 13.0, 11.0] } else { &[28.0, 24.0, 20.0, 16.0, 13.0] };
+            let large = [54.0, 46.0, 38.0, 30.0, 24.0, 18.0].map(|n| n * s.big);
+            let sizes: &[f32] = if big {
+                &large
+            } else if s.mini {
+                &[20.0, 17.0, 15.0, 13.0, 11.0]
+            } else {
+                &[28.0, 24.0, 20.0, 16.0, 13.0]
+            };
             let extra = if out.unit.is_empty() { 0.0 } else { wide(&out.unit, meta) + 4.0 }
                 + if out.trend.is_empty() { 0.0 } else { 16.0 };
             let fits = |size: &&f32| {
@@ -153,7 +177,13 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
                 .collect();
             out.bars = p.get("kind").and_then(Value::as_str) == Some("bars");
             out.points = ModelRc::new(VecModel::from(points));
-            out.size = if s.mini { 30.0 } else { 44.0 };
+            out.size = if big {
+                50.0 * s.big
+            } else if s.mini {
+                30.0
+            } else {
+                44.0
+            };
             out.height = out.size + if caption > 0.0 { caption + 2.0 } else { 0.0 };
         }
         "list" => {
@@ -175,7 +205,8 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
         }
         "pixels" => {
             let (image, cols, rows) = picture(p)?;
-            let scale = (PICTURE / rows as f32).min(s.width / cols as f32).floor().clamp(1.0, 8.0);
+            let tall = if big { 120.0 * s.big } else { PICTURE };
+            let scale = (tall / rows as f32).min(s.width / cols as f32).floor().clamp(1.0, 8.0);
             out.image = image;
             out.size = cols as f32 * scale;
             out.height = rows as f32 * scale;
@@ -188,7 +219,9 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
 
 /// One line of a list.
 pub fn line_height(s: Space) -> f32 {
-    if s.mini {
+    if s.big > 0.0 {
+        24.0 * s.big
+    } else if s.mini {
         20.0
     } else {
         26.0
@@ -318,7 +351,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const S: Space = Space { mini: true, width: 136.0 };
+    const S: Space = Space { mini: true, width: 136.0, big: 0.0 };
 
     fn all(v: Value) -> Vec<PartRow> {
         rows(v.as_array().unwrap(), S)
