@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A mini app (docs/apps.md): its name, the time, and the parts its file lays out. bind.rs fills it in
+// from the service's `app` events, and applet.rs says what a control does.
+import { Palette, Metrics, Motion } from "theme.slint";
+import { PartRow } from "types.slint";
+import { Back } from "parts.slint";
+import { WidgetParts } from "widget-parts.slint";
+
+export component AppletView inherits Rectangle {
+    in property <string> title;
+    in property <string> time;
+    in property <[PartRow]> rows;
+    in property <float> big;
+    in property <color> ink;
+    in property <bool> has-ink;
+    // What went wrong, in its last line
+    in property <string> trouble;
+    callback back();
+    background: Palette.bg;
+    // Touches stop here.
+    TouchArea { }
+    HorizontalLayout {
+        y: 0;
+        height: Metrics.bar;
+        padding-left: 2px;
+        padding-right: 12px;
+        spacing: 2px;
+        Rectangle {
+            width: Metrics.bar + 4px;
+            border-radius: 10px;
+            background: back-ta.pressed ? Palette.surface-2 : transparent;
+            Back {
+                size: 18px;
+                stroke: Palette.text;
+            }
+            back-ta := TouchArea {
+                clicked => {
+                    root.back();
+                }
+            }
+        }
+        Text {
+            text: root.title;
+            color: root.has-ink ? root.ink : Palette.text;
+            font-size: Metrics.fs-name * 1.15;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.time;
+            color: Palette.text-2;
+            font-size: Metrics.fs-small;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+    }
+    VerticalLayout {
+        y: Metrics.bar;
+        height: root.height - Metrics.bar;
+        padding-left: Metrics.gutter;
+        padding-right: Metrics.gutter;
+        padding-top: 2px;
+        padding-bottom: 10px;
+        spacing: 6px;
+        WidgetParts {
+            rows: root.rows;
+            ink: root.ink;
+            has-ink: root.has-ink;
+            big: root.big;
+            vertical-stretch: 1;
+        }
+        if root.trouble != "": Text {
+            text: root.trouble;
+            color: Palette.warning;
+            font-size: Metrics.fs-meta;
+            wrap: word-wrap;
+            max-height: 2.6 * self.font-size;
+            overflow: elide;
+            vertical-stretch: 0;
+        }
+    }
+}

@@ -67,7 +67,7 @@ For the Pi: `cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.36 --
 | `src/config.rs` | The few `[display]` settings read from `settings.toml` as it starts |
 | `device/` | Its installer and unit (part of the bundle), new builds without root, and trying it against the stand-ins (`device/README.md`) |
 | `src/shots.rs`, `shots.sh` | The screenshot tour |
-| `ui/*.slint` | The screens: header and panel, chat, approval, lock screen, the menu and a picture seen whole |
+| `ui/*.slint` | The screens: header and panel, chat, approval, home screen, the menu and a picture seen whole |
 | `fonts/` | Inter and JetBrains Mono NL (OFL), built in |
 
 ## Licence

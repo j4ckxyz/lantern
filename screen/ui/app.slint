@@ -11,17 +11,18 @@ import "../fonts/Inter-Italic.ttf";
 import "../fonts/JetBrainsMonoNL-Regular.ttf";
 
 import { Palette, Metrics, Motion } from "theme.slint";
-import { BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, PartData, PartItem, PartCell, PartRow, MusicData, ToolData, ChatRow, MenuRow, MenuOption, PadKey } from "types.slint";
-import { Avatar, Ring, Thinking, More, StopIcon } from "parts.slint";
+import { AppTile, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, PartData, PartItem, PartCell, PartRow, MusicData, ToolData, ChatRow, MenuRow, MenuOption, PadKey } from "types.slint";
+import { Avatar, Back, Ring, Thinking, More, StopIcon } from "parts.slint";
 import { ChatView, Composer, VoiceBar, ChatsSheet } from "chat.slint";
 import { PromptCard } from "prompt.slint";
 import { LockView } from "lock.slint";
 import { MenuSheet, PictureViewer } from "menu.slint";
 import { TargetView } from "touch.slint";
+import { AppletView } from "applet.slint";
 import { PadView } from "pad.slint";
 
-import { Charts } from "widget-parts.slint";
-export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, PartData, PartItem, PartCell, PartRow, Charts, ToolData, ChatRow, MenuRow, MenuOption, PadKey }
+import { Charts, Working } from "widget-parts.slint";
+export { Palette, Metrics, Motion, BlockData, MessageData, PromptData, ChoiceData, WidgetData, WidgetLine, WidgetRow, PartData, PartItem, PartCell, PartRow, Charts, Working, AppTile, ToolData, ChatRow, MenuRow, MenuOption, PadKey }
 
 component AvatarWithRing inherits Rectangle {
     in property <length> size;
@@ -60,16 +61,31 @@ component MiniBar inherits Rectangle {
     in property <string> initial;
     callback stop();
     callback menu();
+    callback home();
     height: Metrics.bar;
+    // Who it is, and the way home.
+    Rectangle {
+        x: 0;
+        width: root.width * 0.55;
+        background: home-ta.pressed ? Palette.surface : transparent;
+        home-ta := TouchArea {
+            clicked => {
+                root.home();
+            }
+        }
+    }
     HorizontalLayout {
         padding-left: 6px;
         padding-right: 2px;
         spacing: 2px;
         HorizontalLayout {
             horizontal-stretch: 1;
-            padding-left: 4px;
+            padding-left: 0px;
             padding-right: 6px;
             spacing: 9px;
+            Back {
+                y: (parent.height - self.height) / 2;
+            }
             AvatarWithRing {
                 y: (parent.height - self.height) / 2;
                 size: 26px;
@@ -171,6 +187,18 @@ component Presence inherits Rectangle {
     in property <string> initial;
     callback stop();
     callback menu();
+    callback home();
+    // Who it is, and the way home.
+    Rectangle {
+        y: 0;
+        height: 80px;
+        background: home-ta.pressed ? Palette.surface : transparent;
+        home-ta := TouchArea {
+            clicked => {
+                root.home();
+            }
+        }
+    }
     VerticalLayout {
         padding: 16px;
         padding-top: 18px;
@@ -178,6 +206,9 @@ component Presence inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             alignment: start;
+            Back {
+                y: (parent.height - self.height) / 2;
+            }
             AvatarWithRing {
                 size: 44px;
                 mood: root.mood;
@@ -371,14 +402,31 @@ export component AppWindow inherits Window {
     in property <[MessageData]> messages;
     in property <PromptData> prompt;
     in property <bool> locked;
+    // The desk has shown where it begins (the home screen, or what comes before it).
+    in property <bool> begun: true;
     in property <[WidgetRow]> widgets;
-    // The lock screen one widget at a time (widget_pages), each page-side square
+    // The home screen one widget at a time (widget_pages), each page-side square
     in property <bool> paged;
     in property <[WidgetData]> pages;
     in property <length> page-side;
     in property <int> page;
     // 1 or -1 for a moment, when a page was asked for past the last or before the first
     in property <int> page-bump;
+    // The apps on the home screen, the one in focus and the one under a finger (-1: none)
+    in property <[AppTile]> apps;
+    in property <int> app-at: -1;
+    in property <int> app-down: -1;
+    in property <string> home-hint: "Swipe for your apps";
+    // The mini app that is open (applet.slint)
+    in property <bool> applet-open;
+    in property <string> applet-title;
+    in property <[PartRow]> applet-rows;
+    in property <float> applet-big: 1;
+    in property <color> applet-ink;
+    in property <bool> applet-has-ink;
+    in property <string> applet-trouble;
+    // The menu was opened as an app, so it has the whole screen
+    in property <bool> menu-alone;
     in property <MusicData> music;
     in property <string> link-text;
     in property <bool> link-warn;
@@ -474,9 +522,13 @@ export component AppWindow inherits Window {
     callback retry();
     callback answer(string);
     callback link(string);
-    // The lock screen's gestures; bind.rs turns them into the actions in keys.rs
-    callback unlock();
+    // The home screen's gestures: where on its page a finger is (and that it left), a tap there, a swipe
+    callback home-touched(length, length);
+    callback home-left();
+    callback home-tapped(length, length);
     callback swiped(/* forward */ bool);
+    callback applet-back();
+    callback go-home();
     // The prompt's focus moves by this much (keyboard)
     callback move-focus(int);
     // Answer the choice in focus (keyboard)
@@ -519,7 +571,15 @@ export component AppWindow inherits Window {
     property <float> menu-in: root.menu-open ? 1 : 0;
     property <float> viewer-in: root.viewer-open ? 1 : 0;
     property <float> pad-in: root.pad-open ? 1 : 0;
-    animate chats-in, menu-in, viewer-in, pad-in { duration: 190ms * Motion.screen; easing: ease-out; }
+    animate chats-in, viewer-in, pad-in { duration: 190ms * Motion.screen; easing: ease-out; }
+    property <float> applet-in: root.applet-open ? 1 : 0;
+    // An app is there in full before the home screen lifts away from it, and stays until the home
+    // screen has come down over it, so what is behind them never shows.
+    animate applet-in, menu-in {
+        delay: root.locked ? 260ms * Motion.screen : 0ms;
+        duration: lock.opacity > 0 && !root.locked ? 0ms : 190ms * Motion.screen;
+        easing: ease-out;
+    }
     property <length> rise: 18px;
 
     title: "Lantern";
@@ -577,6 +637,9 @@ export component AppWindow inherits Window {
                 menu => {
                     root.open-menu();
                 }
+                home => {
+                    root.go-home();
+                }
             }
             if root.wide: Rectangle {
                 width: 1px;
@@ -598,6 +661,9 @@ export component AppWindow inherits Window {
                     }
                     menu => {
                         root.open-menu();
+                    }
+                    home => {
+                        root.go-home();
                     }
                 }
                 chat := ChatView {
@@ -701,12 +767,13 @@ export component AppWindow inherits Window {
         // The menu and every setting, over the conversation (below the small screen's header).
         menu := MenuSheet {
             visible: root.menu-in > 0;
-            x: root.wide ? Metrics.panel + 1px : 0px;
-            y: (root.wide ? 0px : Metrics.bar) + (1 - root.menu-in) * root.rise;
+            property <bool> whole: root.menu-alone;
+            x: root.wide && !self.whole ? Metrics.panel + 1px : 0px;
+            y: (root.wide || self.whole ? 0px : Metrics.bar) + (1 - root.menu-in) * root.rise;
             opacity: root.menu-in;
-            width: root.wide ? root.width - Metrics.panel - 1px : root.width;
-            height: root.wide ? root.height : root.height - Metrics.bar;
-            title: root.menu-title;
+            width: root.wide && !self.whole ? root.width - Metrics.panel - 1px : root.width;
+            height: root.wide || self.whole ? root.height : root.height - Metrics.bar;
+            title: root.menu-alone ? "Settings" : root.menu-title;
             hint: root.menu-hint;
             closable: root.closable;
             back => {
@@ -735,7 +802,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        // A picture, whole, over everything but the lock screen.
+        // A picture, whole, over everything but the home screen.
         if root.viewer-in > 0: PictureViewer {
             opacity: root.viewer-in;
             picture: root.viewer-image;
@@ -753,7 +820,7 @@ export component AppWindow inherits Window {
             }
         }
 
-        // Typing by touch, over everything but the lock screen.
+        // Typing by touch, over everything but the home screen.
         if root.pad-in > 0: PadView {
             y: (1 - root.pad-in) * root.rise;
             opacity: root.pad-in;
@@ -777,14 +844,31 @@ export component AppWindow inherits Window {
             }
         }
 
-        // The lock screen, over everything. A touch or a key brings the chat back.
+        // A mini app, over the conversation.
+        if root.applet-in > 0: AppletView {
+            y: (1 - root.applet-in) * root.rise;
+            opacity: root.applet-in;
+            title: root.applet-title;
+            time: root.time;
+            rows: root.applet-rows;
+            big: root.applet-big;
+            ink: root.applet-ink;
+            has-ink: root.applet-has-ink;
+            trouble: root.applet-trouble;
+            back => {
+                root.applet-back();
+            }
+        }
+
+        // The home screen, over everything.
         lock := Rectangle {
             visible: self.opacity > 0;
             opacity: root.locked ? 1 : 0;
-            animate opacity { duration: 240ms * Motion.screen; easing: ease-out; }
+            // Where the desk begins is simply there: nothing has been shown for it to come over.
+            animate opacity { duration: root.begun ? 240ms * Motion.screen : 0ms; easing: ease-out; }
             background: Palette.bg;
-            LockView {
-                // Lifts away as the chat opens, and settles as it closes.
+            view := LockView {
+                // Lifts away as an app opens, and settles as it closes.
                 y: (self.opacity-of-lock - 1) * root.rise;
                 property <float> opacity-of-lock: lock.opacity;
                 width: 100%;
@@ -799,6 +883,10 @@ export component AppWindow inherits Window {
                 initial: root.initial;
                 name: root.name;
                 phrase: root.wake-phrase;
+                hint: root.home-hint;
+                apps: root.apps;
+                app-at: root.app-at;
+                app-down: root.app-down;
                 light: root.lock-light;
                 paged: root.paged;
                 pages: root.pages;
@@ -813,32 +901,29 @@ export component AppWindow inherits Window {
                 property <length> from-y;
                 // How far a finger has taken the page, once it is clearly a swipe.
                 property <length> drag;
-                clicked => {
-                    if !root.paged {
-                        root.unlock();
-                    }
-                }
                 moved => {
-                    if root.paged && self.pressed {
-                        if abs(self.mouse-x - self.from-x) > 10px && abs(self.mouse-x - self.from-x) > abs(self.mouse-y - self.from-y) {
-                            self.drag = self.mouse-x - self.from-x;
-                        }
+                    if self.pressed && abs(self.mouse-x - self.from-x) > 10px && abs(self.mouse-x - self.from-x) > abs(self.mouse-y - self.from-y) {
+                        self.drag = self.mouse-x - self.from-x;
+                        root.home-left();
                     }
                 }
-                // With pages, a swipe turns one and only a touch that stays put opens the chat.
+                // A swipe turns the page, and only a touch that stays put opens anything.
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down {
                         self.from-x = self.mouse-x;
                         self.from-y = self.mouse-y;
-                    } else if e.kind == PointerEventKind.up && root.paged {
+                        root.home-touched(self.mouse-x - view.panel-x, self.mouse-y - view.panel-y);
+                    } else if e.kind == PointerEventKind.up {
+                        root.home-left();
                         if abs(self.mouse-x - self.from-x) >= 32px && abs(self.mouse-x - self.from-x) > abs(self.mouse-y - self.from-y) {
                             root.swiped(self.mouse-x < self.from-x);
                         } else if abs(self.mouse-x - self.from-x) < 16px && abs(self.mouse-y - self.from-y) < 16px {
-                            root.unlock();
+                            root.home-tapped(self.from-x - view.panel-x, self.from-y - view.panel-y);
                         }
                     }
                     if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                         self.drag = 0px;
+                        root.home-left();
                     }
                 }
             }
@@ -878,7 +963,7 @@ export component AppWindow inherits Window {
             keys.focus();
         } else if root.menu-open && root.menu-editing {
             menu.focus-edit();
-        } else if !root.keyboard || (root.prompt.shown && !root.prompt.free-text) || root.voice-state != "" || root.chats-open || root.locked || !root.can-send || root.menu-open || root.viewer-open {
+        } else if !root.keyboard || (root.prompt.shown && !root.prompt.free-text) || root.voice-state != "" || root.chats-open || root.locked || root.applet-open || !root.can-send || root.menu-open || root.viewer-open {
             keys.focus();
         } else {
             composer.focus-input();
@@ -909,6 +994,9 @@ export component AppWindow inherits Window {
         root.refocus();
     }
     changed locked => {
+        root.refocus();
+    }
+    changed applet-open => {
         root.refocus();
     }
     changed can-send => {

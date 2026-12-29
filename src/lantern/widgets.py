@@ -1,4 +1,4 @@
-"""Widgets on the desk's lock screen, defined as small JSON blocks.
+"""Widgets on the desk's home screen, defined as small JSON blocks.
 
 Hermes sets them through the desk's MCP tools (``mcp.py``); the screen draws them. A widget is data,
 never markup: the screen has a fixed renderer per type, so nothing Hermes sends can run or style
@@ -236,7 +236,7 @@ def clean_widget(raw: Any, least_every_s: int = MIN_EVERY_S) -> Dict[str, Any]:
 # What a widget file may hold. Hermes's widgets may carry more, unread; a person's typing mistake
 # should say so instead.
 FILE_KEYS = {"id", "type", "title", "size", "zone", "latitude", "longitude", "units", "layout", "data", "source",
-             "stale_after_s", "style"}
+             "stale_after_s", "style", "app"}
 
 
 def file_id(path: Path) -> str:
@@ -270,21 +270,15 @@ def wrong_file(wid: str, path: Path, why: str) -> Dict[str, Any]:
             "updated": time.time()}
 
 
-def _load_file(path: Path) -> Dict[str, Any]:
-    """The widget in a file, checked. Raises WidgetError, whatever is in it."""
+def load_owner_file(path: Path, what: str, clean: Callable[[Dict[str, Any]], Dict[str, Any]]) -> Dict[str, Any]:
+    """The widget or app (``what``) in one of the owner's files, checked. Raises WidgetError, whatever is in it."""
     try:
         if path.stat().st_size > FILE_BYTES:
             raise WidgetError(f"It is over {FILE_BYTES // 1000} kB.")
         raw = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(raw, dict):
-            raise WidgetError("It must hold one widget, in { }.")
-        source = raw.get("source")
-        for where, keys, known in (("", raw, FILE_KEYS),
-                                   ("source.", source if isinstance(source, dict) else {}, {"url", "fields", "every_s"})):
-            extra = sorted(set(keys) - known)
-            if extra:
-                raise WidgetError(f"There is no {where}{extra[0][:40]}. It can be: {', '.join(sorted(known))}.")
-        return clean_widget({"type": "custom" if "layout" in raw else None, **raw, "id": file_id(path)}, FILE_MIN_EVERY_S)
+            raise WidgetError(f"It must hold one {what}, in {{ }}.")
+        return clean(raw)
     except WidgetError:
         raise
     except OSError as exc:
@@ -294,8 +288,29 @@ def _load_file(path: Path) -> Dict[str, Any]:
     except json.JSONDecodeError as exc:
         raise WidgetError(f"Line {exc.lineno} is not right: {exc.msg}.") from None
     except Exception:  # a number of thousands of digits, brackets without end: the desk still starts
-        log.exception("reading the widget file %s", path.name)
+        log.exception("reading the %s file %s", what, path.name)
         raise WidgetError("The desk could not read this. Its log says more.") from None
+
+
+def known_keys(raw: Dict[str, Any], known: Any, where: str = "") -> None:
+    """That a file has only the keys it may: a person's typing mistake should say so."""
+    extra = sorted(str(k) for k in set(raw) - set(known))
+    if extra:
+        raise WidgetError(f"There is no {where}{extra[0][:40]}. It can be: {', '.join(sorted(known))}.")
+
+
+def _load_file(path: Path) -> Dict[str, Any]:
+    def clean(raw: Dict[str, Any]) -> Dict[str, Any]:
+        known_keys(raw, FILE_KEYS)
+        if isinstance(raw.get("source"), dict):
+            known_keys(raw["source"], {"url", "fields", "every_s"}, "source.")
+        w = clean_widget({"type": "custom" if "layout" in raw else None, **raw, "id": file_id(path)}, FILE_MIN_EVERY_S)
+        if raw.get("app") is not None:  # the mini app a tap on it opens, by its file's name
+            if not isinstance(raw["app"], str) or not _ID.match(raw["app"]):
+                raise WidgetError("app is the name of an app's file, without .json, such as bedroom-light.")
+            w["app"] = raw["app"]
+        return w
+    return load_owner_file(path, "widget", clean)
 
 
 def read_file(path: Path) -> Dict[str, Any]:
@@ -357,7 +372,7 @@ def pick(answer: Any, path: str) -> Any:
 
 
 class Widgets:
-    """The lock screen's widgets: Hermes's, kept in ``widgets.json``, after the owner's files. They are
+    """The home screen's widgets: Hermes's, kept in ``widgets.json``, after the owner's files. They are
     refreshed when they fetch their own data."""
 
     def __init__(self, home: Path, emit: Callable[[Dict[str, Any]], None],
@@ -435,7 +450,7 @@ class Widgets:
         if not isinstance(widgets, list):
             raise WidgetError("widgets must be a list.")
         if len(widgets) > MAX_WIDGETS:
-            raise WidgetError(f"The lock screen holds at most {MAX_WIDGETS} widgets.")
+            raise WidgetError(f"The home screen holds at most {MAX_WIDGETS} widgets.")
         clean = []
         for i, raw in enumerate(widgets):
             try:
@@ -461,7 +476,7 @@ class Widgets:
         self._check_ids([w["id"]])
         items = [x for x in self.items if x["id"] != w["id"]]
         if len(items) >= MAX_WIDGETS:
-            raise WidgetError(f"The lock screen holds at most {MAX_WIDGETS} widgets; remove one first.")
+            raise WidgetError(f"The home screen holds at most {MAX_WIDGETS} widgets; remove one first.")
         position = next((i for i, x in enumerate(self.items) if x["id"] == w["id"]), len(items))
         items.insert(position, dict(w, updated=time.time()))
         self._check_fetch_limit(items)

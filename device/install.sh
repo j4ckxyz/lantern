@@ -199,8 +199,8 @@ make_accounts() {
     # writes the screen's changes back into it, so the folder is its own. No secret is ever here.
     install -d -m 0755 -o lantern -g lantern /etc/lantern
     # Looks (themes/NAME.toml, named by the colours setting), typefaces to drop in (fonts/) and
-    # lock-screen widgets (widgets/NAME.json, docs/widgets.md).
-    install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts /etc/lantern/widgets
+    # home-screen widgets and apps (widgets/NAME.json, docs/widgets.md; apps/NAME.json, docs/apps.md).
+    install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts /etc/lantern/widgets /etc/lantern/apps
     install -d -m 0755 /etc/fonts/conf.d
     cat >/etc/fonts/conf.d/60-lantern.conf <<'EOF'
 <?xml version="1.0"?>

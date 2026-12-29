@@ -5,7 +5,7 @@
 //!   screen stops drawing. In quiet hours it goes straight to off at `dim_after_s`.
 //! - With `off_during_quiet` (proposed for settings.toml's `[sleep]`), the screen stays off through
 //!   quiet hours: only a touch, a key or the button wakes it, and it goes off again soon after.
-//! - Going off locks the screen when the lock screen is on (`lock_after_s` > 0).
+//! - Going off locks the screen when the home screen is on (`lock_after_s` > 0).
 //! - A touch, key or button press that wakes the screen does nothing else. It is swallowed whole,
 //!   so it can never answer an approval it could not see.
 //! - Hermes wakes it when it needs you: a prompt, or a new message (`attention`), but not in
@@ -75,7 +75,7 @@ pub enum Wake {
 pub struct Outcome {
     /// The input was the waking one: it must do nothing else.
     pub swallow: bool,
-    /// Show the lock screen.
+    /// Show the home screen.
     pub lock: bool,
 }
 
@@ -215,7 +215,7 @@ mod tests {
         let out = z.tick(61.0, NOON, false, &s);
         assert_eq!(z.screen, Screen::Off);
         assert!(out.lock);
-        // With the lock screen off, sleeping does not lock.
+        // With the home screen off, sleeping does not lock.
         let s = Settings { lock_after_s: 0.0, ..s };
         let mut z = Sleep::new(0.0);
         assert!(!z.tick(61.0, NOON, false, &s).lock);

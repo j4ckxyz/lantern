@@ -1,6 +1,6 @@
 # Make a widget
 
-A widget is a small card on Lantern's lock screen: a follower count, the next train, how warm the desk
+A widget is a small card on Lantern's home screen, which is where the desk begins and rests: a follower count, the next train, how warm the desk
 is. You make one by writing a short text file. There is nothing to compile or install, you need no Rust or
 Python, and it works without Hermes.
 
@@ -42,7 +42,7 @@ with the number you want (or no address at all: see [the desk's own numbers](#nu
 
    It names the file and the mistake if there is one.
 
-The lock screen shows it within a few seconds, and every change you make to the file after that. To take
+The home screen shows it within a few seconds, and every change you make to the file after that. To take
 the widget away, delete the file. This one is also in the repository, as
 [`examples/widgets/bluesky.json`](../examples/widgets/bluesky.json), beside a few more to start from.
 
@@ -54,7 +54,7 @@ lantern config set widget_pages=true
 ```
 
 or turn on **Widgets as pages** in the screen's menu. Swipe left for the next page and right for the one
-before. A tap opens the chat. If the screen has dimmed, a swipe still turns the page, and the first tap only
+before. After the widgets come [your apps](apps.md), and a tap goes to them. If the screen has dimmed, a swipe still turns the page, and the first tap only
 wakes it.
 
 ## How it works
@@ -136,9 +136,10 @@ These need no `source`: `{desk.cpu}`, `{desk.memory}` and `{desk.storage}` (perc
 - `tone` is `normal`, `muted`, `accent`, `good`, `warn` or `bad`.
 - `warn_at` and `bad_at` are the numbers from which a part turns amber and red.
 - `{temp:1}` shows `temp` with one decimal place. You can have 0 to 4.
-- `icon` is one of `alert`, `battery`, `bell`, `bin`, `bolt`, `book`, `calendar`, `car`, `chart`, `check`, `clock`,
-  `cloud`, `cpu`, `cross`, `disk`, `drop`, `heart`, `home`, `info`, `mail`, `memory`, `moon`, `music`, `parcel`,
-  `person`, `pin`, `rain`, `snow`, `star`, `sun`, `thermometer`, `train`, `wifi`.
+- `icon` is one of `alert`, `battery`, `bell`, `bin`, `bolt`, `book`, `bulb`, `calendar`, `car`, `chart`,
+  `chat`, `check`, `clock`, `cloud`, `cpu`, `cross`, `disk`, `drop`, `heart`, `home`, `info`, `mail`,
+  `memory`, `minus`, `moon`, `music`, `parcel`, `person`, `pin`, `play`, `plus`, `power`, `rain`, `sliders`,
+  `snow`, `star`, `sun`, `thermometer`, `train`, `wifi`.
 
 The panel is small and is read from across a desk, so one big number with a chart or a line of words under it
 works best. What does not fit is left off from the bottom.
@@ -167,22 +168,23 @@ For these there is nothing to lay out:
 | `style` | Its own colours: `{ "accent": "#7ad7ff", "background": "#0a1a2a" }`. The background must be dark |
 | `stale_after_s` | Mark the widget as out of date when it has had no new value for this many seconds |
 | `data` | Values of your own to use in braces: `{ "goal": 2000 }` |
+| `app` | The [mini app](apps.md) a tap on the widget opens: its file's name without `.json`. Without it, a tap goes to your apps |
 
 ## Keep private things out of it
 
-**Anyone in the room can read the lock screen** without unlocking it. Don't put passwords, codes or private
+**Anyone in the room can read the home screen.** It has no password. Don't put passwords, codes or private
 messages on a widget.
 
 **Only use addresses that need no sign-in.** There is nowhere in the file for a password or a key, on purpose.
 Don't put a key in `url` either: every account on the desk can read the files in `/etc/lantern`.
 
-A widget can only show things. It cannot run a program, open a link, read a file, unlock the desk, answer an
+A widget can only show things; for buttons, make [a mini app](apps.md). It cannot run a program, open a link, read a file, unlock the desk, answer an
 approval or see your chats. The desk fetches only public `https` addresses, never anything on your home
 network or your tailnet. Hermes cannot see, change or remove the widgets in your files.
 
 ## When it does not work
 
-A file the desk cannot use shows its name on the lock screen, with what is wrong. `lantern config check` says
+A file the desk cannot use shows its name on the home screen, with what is wrong. `lantern config check` says
 the same. The usual ones:
 
 | It says | What to do |

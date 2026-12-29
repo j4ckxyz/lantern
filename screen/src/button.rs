@@ -6,12 +6,12 @@
 //! (`button_press`, `button_double`, `button_hold`): one of these actions, which mean the
 //! following wherever the screen is:
 //!
-//! | | chat | lock | list, menu, picture | question | approval |
+//! | | chat | home, an app | list, menu, picture | question | approval |
 //! |---|---|---|---|---|---|
-//! | ok | the menu | opens | choose | answer | answer; Allow once waits for a hold |
-//! | next | the menu | opens | next row | next choice | next choice |
-//! | back | stop the reply, or the earlier chat | opens | back | nothing | Deny |
-//! | menu | the menu | opens, then the menu | next row | next choice | next choice |
+//! | ok | the menu | opens, works | choose | answer | answer; Allow once waits for a hold |
+//! | next | the menu | on | next row | next choice | next choice |
+//! | back | stop the reply, or the earlier chat | back | back | nothing | Deny |
+//! | menu | the menu | the settings | next row | next choice | next choice |
 //! | talk (hold only) | push to talk | push to talk | choose | the answering hold | the answering hold |
 //!
 //! Allow once is never one gesture. An approval starts on Deny; something must move the focus
@@ -35,6 +35,7 @@ const FILL_FROM_S: f64 = 0.15;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Context {
     Chat,
+    /// The home screen, or a mini app.
     Lock,
     /// The menu, the chats, or a picture shown whole.
     Sheet,
@@ -217,8 +218,6 @@ pub enum Action {
     Menu,
     /// Back in the chat: stop the reply, or go back to the earlier chat.
     Back,
-    /// Open the lock screen.
-    Unlock,
     TalkStart,
     TalkEnd,
     /// Move the prompt's focus to this answer.
@@ -444,9 +443,11 @@ impl Button {
                 Does::Talk | Does::Nothing => Vec::new(),
             },
             Context::Lock => match does {
-                Does::Menu => vec![Action::Unlock, Action::Menu],
+                Does::Ok => vec![Action::Pick],
+                Does::Next => vec![Action::Next],
+                Does::Back => vec![Action::Up],
+                Does::Menu => vec![Action::Menu],
                 Does::Talk | Does::Nothing => Vec::new(),
-                _ => vec![Action::Unlock],
             },
             Context::Sheet => match does {
                 Does::Ok | Does::Talk => vec![Action::Pick],
@@ -674,10 +675,10 @@ mod tests {
         assert_eq!(wait(&mut b, Context::Sheet, 5.1, 5.5), vec![Action::Up]);
         assert_eq!(twice(&mut b, PAD, Context::Sheet, 6.0), vec![Action::Pick]);
         assert_eq!(run_g(&mut b, PAD, Context::Sheet, 7.0, 7.5), vec![Action::Next]);
-        // On the lock screen: anything opens it, and the hold goes on to the menu.
+        // On the home screen the same, but that the hold is the settings.
         run_g(&mut b, PAD, Context::Lock, 8.0, 8.1);
-        assert_eq!(wait(&mut b, Context::Lock, 8.1, 8.5), vec![Action::Unlock]);
-        assert_eq!(run_g(&mut b, PAD, Context::Lock, 9.0, 9.5), vec![Action::Unlock, Action::Menu]);
+        assert_eq!(wait(&mut b, Context::Lock, 8.1, 8.5), vec![Action::Up]);
+        assert_eq!(run_g(&mut b, PAD, Context::Lock, 9.0, 9.5), vec![Action::Menu]);
     }
 
     #[test]

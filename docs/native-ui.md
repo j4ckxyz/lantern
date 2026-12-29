@@ -4,7 +4,7 @@
 [Slint](https://slint.dev), that lays out for panels from 320x240 to 1280x720 and draws straight to
 the display, with no browser and no desktop. It is one client of the local API
 ([local-api.md](local-api.md)); the Python service keeps everything else: the Hermes connection and
-sign-in, voice and speech to text, the lock screen's widgets and themes, the MCP server, settings.
+sign-in, voice and speech to text, the home screen's widgets and themes, the MCP server, settings.
 Security stays in one place.
 
 This began as a proposal (17 December 2026) beside two older screens: a web page in Chromium for the
@@ -13,7 +13,7 @@ Touch Display 2, and a text display in Python for the small panel. Both are gone
 reasoning of that time. The framebuffer path (the 2.8-inch panel) is what runs on a desk; the Touch
 Display 2's (DRM) is designed and not built. [tested.md](tested.md) says what has run.
 
-![The screen at 1280x720: working, a reply, an approval, a hold under way, woken from sleep, pictures, Markdown, the lock screen, the light theme](images/native/1280x720.png)
+![The screen at 1280x720: working, a reply, an approval, a hold under way, woken from sleep, pictures, Markdown, the home screen, the light theme](images/native/1280x720.png)
 
 ![The same at 320x240 in 16-bit colour, as the SPI panel shows it](images/native/320x240.png)
 
@@ -112,7 +112,7 @@ lantern-screen (Rust, one process, about 20 MB)                 lantern run (Pyt
 | `markdown.rs` | Hermes's Markdown into a closed set of blocks (section 3) | Yes |
 | `media.rs` | Pictures: fetch, decode, scale once, dither for 16-bit, cache | Yes |
 | `bind.rs` | The model into Slint's properties and models; the UI's callbacks into operations | Yes |
-| `ui/*.slint` | The screens, declared once: header and state light, chat, approval, lock screen | Yes |
+| `ui/*.slint` | The screens, declared once: header and state light, chat, approval, home screen | Yes |
 | `platform.rs` | Slint's `Platform`: the event loop, timers, frame pacing, and a presenter per output | Memory (PNG) and the desktop window, run; fbdev written, not yet run on a panel; DRM designed |
 | `light.rs`, `dither.rs` | The state light drawn as a picture at the panel's own rate; ordered dither for 16-bit | Yes |
 | `button.rs` | The one button's rules (section 8) | Yes, tested; F8 stands in for it |
@@ -216,14 +216,14 @@ Hermes. These are not Pi numbers; an A72 core is roughly three to five times slo
 | Binary for the Pi (aarch64, release, stripped, `--no-default-features`) | 12.4 MB, of which 1.9 MB is fonts; links only `libc` and `libm` | the same binary |
 | Peak resident memory over the tour (including the picture cache) | 20.9 MB | 37.3 MB |
 | First frame (the whole screen, an empty chat) | 1.2 ms | 3.3 ms |
-| Worst frame in the tour (whole-screen changes: the lock screen fading in, the theme changing) | 6.5 ms | 29.6 ms |
+| Worst frame in the tour (whole-screen changes: the home screen fading in, the theme changing) | 6.5 ms | 29.6 ms |
 | Mean frame | 0.9 ms (525 frames) | 2.4 ms (666 frames) |
 | Frames that touched a tenth of the screen or less (a reply being written, the light, the fill) | 45% of frames, 0.41 ms each | 23% of frames, 0.84 ms each |
 <!-- /measured -->
 
 The tour (`screen/src/shots.rs`) opens a new side chat, sends a message that makes the stand-in
 use tools, answers nothing on an approval, holds the button part way, puts the screen to sleep
-and wakes it with a long press, then shows pictures, a long reply in Markdown, the lock screen
+and wakes it with a long press, then shows pictures, a long reply in Markdown, the home screen
 with widgets and the light theme. On a Pi 4 these frame times would be roughly three to five
 times longer: comfortably inside 33 ms at 320x240, and inside 16 ms at 1280x720 except for
 whole-screen fades (question 5: software first, then measure).
@@ -278,9 +278,10 @@ out, so the screen has answered before it has finished moving. What moves:
 
 | What | How | For |
 |---|---|---|
-| A lock screen page | Slides with the finger, then on to the page it chose. Past the first or last it gives a little and comes back | 240 ms |
+| A page of the home screen, widgets or apps | Slides with the finger, then on to the page it chose. Past the first or last it gives a little and comes back | 240 ms |
 | The dots under the clock | The one for this page is longer | 200 ms |
-| Chat to lock screen and back | The lock screen fades, lifting as it goes | 240 ms |
+| An app opening (Hermes too) and closing | The home screen lifts away and fades from over it, and comes back down. The app is there in full before it does, so nothing else shows through | 240 ms |
+| The app in focus, for a knob or keys | A ring in the highlight colour | A cut |
 | The menu, the chats, a picture, the on-screen keyboard | Rises 18 px and fades in; leaves the same way | 190 ms |
 | The line in focus in a list | Glides to the next line, and the list with it | 130 ms |
 | The conversation | Slides up as lines arrive, and by a knob's click or a page | 160 to 220 ms |
@@ -352,16 +353,25 @@ prototype has them (`screen/src/keys.rs`):
 | Ctrl+U | Clears what is typed |
 | Left, on a fresh chat with nothing typed | Back to the earlier chat |
 
-Any key wakes a sleeping screen or opens the lock screen and does nothing else.
+Any key wakes a sleeping screen and does nothing else. On the home screen the arrows move along it, Enter
+opens, Esc goes back, and typing opens Hermes with what was typed; in a mini app the arrows are the knob. Esc
+in a chat with nothing typed and nothing to stop goes to the home screen.
 
-**The lock screen's pages** (`widget_pages`) turn with a swipe, and a tap opens the chat. Both go through named
-actions in `keys.rs` (`PageNext`, `PagePrevious`, `Unlock`), so that another way to turn a page has the same
-rules: only on the lock screen, never opening the chat as it wakes the screen, and never answering anything.
-The knob of a keypad turns them too. No key of a keyboard does, nor the one button.
+**The home screen** is where the desk begins and rests: widgets, then pages of apps (`screen/src/home.rs`), Hermes
+first, then [the owner's mini apps](apps.md), then Settings. Four apps show two across, more three across, nine
+to a page. It moves only through named actions in `keys.rs` (`PageNext`, `PagePrevious`, `Move`, `Open`, `Leave`,
+`Home`), so that a finger, a key and a knob share the same rules: only while it is showing, never opening
+anything as it wakes the screen, and never answering anything. A question or an approval brings Hermes to the
+front whatever is open. Hermes's tile has a dot when it has said something nobody has seen.
+
+**A mini app** (`screen/src/applet.rs`, `ui/applet.slint`) is parts, as a widget is, with buttons and sliders. The
+service says what to draw and does what a control is for; the screen sends the control's number. A slider follows
+the finger and sends where it is at most every 0.15 s, then where it was let go. With one slider and at most one
+button the knob is the slider and its press the button.
 
 **A keypad with a knob** (three keys and a knob, `lantern keypad`; `configuration.md`, "A keypad with a
 knob") is read apart from the keyboards and never types. The knob moves and its press chooses; the keys go
-back, to the lock screen and to talk, or what `keypad_left` and the others say. Its presses go through the
+back, to the widgets (and from them to the apps) and to talk, or what `keypad_left` and the others say. Its presses go through the
 button's rules below, so Allow once takes the same whole hold, and a turn while anything is held down is
 ignored: pressing a knob turns it a little, which must not change what the press is for.
 
@@ -372,13 +382,15 @@ and a hold (0.4 s). What each does is a setting, `button_press`, `button_double`
 `next`, `back`, `menu`, `none`, and the hold may also be `talk`. What those mean depends on
 where you are (`screen/src/button.rs`):
 
-| | Chat | Lock screen | Menu, a setting's page, earlier chats | Question | Approval |
+| | Chat | Home screen | Menu, a setting's page, earlier chats | Question | Approval |
 |---|---|---|---|---|---|
-| `ok` | The menu | Opens it | Chooses the row in focus | Answers with the choice in focus | Deny answers; Allow once asks for a hold |
-| `next` | The menu | Opens it | The next row, round to the first | The next choice | Moves between Deny and Allow once |
-| `back` | Stops the reply; on a fresh chat, back to the earlier one | Opens it | Back a step, or closes | Nothing | Deny |
-| `menu` | The menu | Opens it, then the menu | The next row | The next choice | Moves between Deny and Allow once |
-| `talk` (the hold) | Push to talk while held; let go to send | Push to talk | Chooses, once: let go before the next | Fills a ring over 1 s, then answers | Fills a ring over 1 s, then answers the one in focus |
+| `ok` | The menu | Opens the app in focus; on a widget, goes to its app or the apps | Chooses the row in focus | Answers with the choice in focus | Deny answers; Allow once asks for a hold |
+| `next` | The menu | The next page or app, and round | The next row, round to the first | The next choice | Moves between Deny and Allow once |
+| `back` | Stops the reply; on a fresh chat, back to the earlier one; otherwise the home screen | From the apps to the widgets | Back a step, or closes | Nothing | Deny |
+| `menu` | The menu | Settings | The next row | The next choice | Moves between Deny and Allow once |
+| `talk` (the hold) | Push to talk while held; let go to send | Push to talk; on an app other than Hermes, opens it | Chooses, once: let go before the next | Fills a ring over 1 s, then answers | Fills a ring over 1 s, then answers the one in focus |
+
+In a mini app `next` moves to the next control, `ok` and a hold work it, `back` goes home.
 
 A picture seen whole closes with any of them but `none`. As it comes, a press is `next`, two
 presses are `none` and the hold is `talk`, which is the button as it was: a tap opens the menu
@@ -437,9 +449,9 @@ backlight off.
 | In use | On, drawing | `brightness` |
 | `dim_after_s` without a touch, key or press | Dim, still drawing | 30% of `brightness` (at least 5%) |
 | `off_after_s` without use, or `dim_after_s` in quiet hours | **Off: no frames drawn at all** | Off |
-| `lock_after_s` without use (and not working or asking) | The lock screen | |
+| `lock_after_s` without use (and not working or asking) | The home screen | |
 
-- **Going off locks**, when the lock screen is on (`lock_after_s` above 0), so a sleeping desk
+- **Going off locks**, when the home screen is on (`lock_after_s` above 0), so a sleeping desk
   wakes to the clock rather than the conversation. Not while a prompt waits: the card stays
   where it was.
 - **While Hermes works or asks**, or a voice message is being recorded, the screen does not go
@@ -510,20 +522,20 @@ and looks before them) reaches the screen as the events it already reads, and sh
 
 | Hermes | The screen |
 |---|---|
-| `lock_screen` | A `lock` event: the lock screen at once, closing the menu, a picture or the chats list and dropping a recording. With `screen_off`, the backlight goes off too, and stays off through Hermes's own events until a person touches the desk or Hermes asks something |
+| `lock_screen` | A `lock` event: the home screen at once, closing the menu, a picture or the chats list and dropping a recording. With `screen_off`, the backlight goes off too, and stays off through Hermes's own events until a person touches the desk or Hermes asks something |
 | `change_settings`, `restore_defaults` | A `settings` event: text size, theme, accent, font, sleep and the rest apply where they are, and an open menu shows the new values |
 | `set_theme`, `reset_theme` | A `theme` event: colours, the aura and widget colours |
-| `set_widgets`, `put_widget`, `update_widget_data`, `remove_widget` | A `widgets` event: the lock screen's cards, each in its own colours when it has a `style` (an accent for its number and title, a darker card) |
+| `set_widgets`, `put_widget`, `update_widget_data`, `remove_widget` | A `widgets` event: the home screen's cards, each in its own colours when it has a `style` (an accent for its number and title, a darker card) |
 | `new_chat`, `open_chat` | The chat events every screen gets |
 | `install_font` with `use` | A `settings` event naming the new family, whose files are in `/etc/lantern/fonts/` by then |
 
 Nothing Hermes has unlocks the desk, answers a question, or changes `lock_after_s`: the service
-refuses those (`config.OWNER_ONLY`, `hermes_may_not`). The desk has no PIN; the lock screen is
+refuses those (`config.OWNER_ONLY`, `hermes_may_not`). The desk has no PIN; the home screen is
 the clock and the widgets, and a person's touch, key or press opens it.
 
 ### The menu, and every setting on the screen
 
-![At 320x240: the menu, a setting's page, a typed value the service refused, a picture in the chat and seen whole, and the lock screen with Hermes's widget colours in the typeface Hermes chose](images/native/320x240-menu.png)
+![At 320x240: the menu, a setting's page, a typed value the service refused, a picture in the chat and seen whole, and the home screen with Hermes's widget colours in the typeface Hermes chose](images/native/320x240-menu.png)
 
 Ctrl+, (or the button: a tap, as it comes, or the gesture set to `ok`, `next` or `menu`; or the
 dots in the header) opens a menu over the chat. It starts

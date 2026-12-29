@@ -200,7 +200,7 @@ def test_hermes_seeing_reactions_is_a_setting_the_desk_can_turn_on(run, short_tm
 def test_the_desks_own_tools_have_plain_labels():
     from lantern.conversation import _tool_label
 
-    assert _tool_label("mcp_lantern_desk_set_widgets", {}) == "Setting up the lock screen"
+    assert _tool_label("mcp_lantern_desk_set_widgets", {}) == "Setting up the home screen"
     assert _tool_label("mcp_lantern_desk_set_theme", {}) == "Changing the desk's colours"
     assert _tool_label("mcp_github_list_issues", {}) == "Github list issues"
     assert _tool_label("web_search", {"context": "weather\nmore"}) == "Web search: weather"

@@ -12,7 +12,7 @@
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
 use slint::PlatformError;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -168,6 +168,8 @@ pub struct DeskPlatform {
     queue: Arc<Queue>,
     frame: Rc<RefCell<Frame>>,
     interval: Duration,
+    /// Much of the screen has moved since it was last drawn whole.
+    moved: Cell<bool>,
 }
 
 impl DeskPlatform {
@@ -195,6 +197,7 @@ impl DeskPlatform {
             queue: Arc::new(Queue::default()),
             frame,
             interval: Duration::from_secs_f64(1.0 / fps.max(1) as f64),
+            moved: Cell::new(false),
         }
     }
 
@@ -205,9 +208,23 @@ impl DeskPlatform {
         }
         let frame = &mut *frame;
         let width = frame.width as usize;
+        // Where two of the parts Slint redraws overlap, it draws a path's soft edges twice, and an icon
+        // is left looking bolder than it is. In passing nobody sees it; once a move is over, the
+        // screen is drawn whole, once.
+        let moving = self.window.has_active_animations();
+        let whole = !moving && self.moved.replace(false);
+        if whole {
+            self.window.request_redraw();
+        }
         self.window.draw_if_needed(|renderer| {
             let t = Instant::now();
+            if whole {
+                renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+            }
             let region = renderer.render(frame.pixels.as_mut_slice(), width);
+            if whole {
+                renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+            }
             let rects: Vec<(u32, u32, u32, u32)> =
                 region.iter().map(|(o, s)| (o.x.max(0) as u32, o.y.max(0) as u32, s.width, s.height)).collect();
             let elapsed = t.elapsed().as_secs_f64();
@@ -221,6 +238,9 @@ impl DeskPlatform {
             st.max_render_s = st.max_render_s.max(elapsed);
             let dirty = rects.iter().map(|r| (r.2 * r.3) as u64).sum::<u64>();
             st.dirty_px += dirty;
+            if moving && rects.len() > 1 && dirty * 5 >= (frame.width * frame.height) as u64 {
+                self.moved.set(true);
+            }
             if dirty * 10 <= (frame.width * frame.height) as u64 {
                 st.small_frames += 1;
                 st.small_render_s += elapsed;
@@ -271,7 +291,7 @@ impl Platform for DeskPlatform {
                     last = started;
                 }
             }
-            let wait = if self.window.has_active_animations() {
+            let wait = if self.window.has_active_animations() || self.moved.get() {
                 self.interval.saturating_sub(last.elapsed()).max(Duration::from_millis(1))
             } else {
                 slint::platform::duration_until_next_timer_update()

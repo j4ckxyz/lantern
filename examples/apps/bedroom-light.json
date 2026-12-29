@@ -1,0 +1,15 @@
+{
+  "title": "Bedroom",
+  "icon": "bulb",
+  "style": { "accent": "#ffc861" },
+  "source": {
+    "home_assistant": "light.bedroom",
+    "fields": { "state": "state", "brightness": "attributes.brightness" }
+  },
+  "layout": [
+    { "type": "stat", "icon": "bulb", "value": "{state}", "caption": "Bedroom light" },
+    { "type": "slider", "value": "{brightness}", "min": 0, "max": 255, "step": 5, "label": "Brightness",
+      "do": { "home_assistant": "light.turn_on", "data": { "brightness": "{value}" } } },
+    { "type": "button", "label": "On or off", "icon": "power", "on": "{state}", "do": { "home_assistant": "light.toggle" } }
+  ]
+}

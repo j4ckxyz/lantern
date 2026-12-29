@@ -203,7 +203,7 @@ class DeskHost:
                                   f"It draws: {', '.join(said['draws'])}. Nothing was changed.")
 
     def _on_screen(self) -> Dict[str, Any]:
-        """What the lock screen makes of the widgets, for Hermes: it cannot look at the lock screen."""
+        """What the home screen makes of the widgets, for Hermes: it cannot look at the home screen."""
         said = self.screen_widgets()
         ids = [w["id"] for w in self.widgets.items]
         if said is None:

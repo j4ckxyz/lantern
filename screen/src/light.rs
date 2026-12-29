@@ -62,7 +62,7 @@ pub enum Shape {
     Header,
     /// Behind the landscape panel: a halo at the avatar and a field behind the panel.
     Panel { panel: f32 },
-    /// The lock screen: a field behind the clock.
+    /// The home screen: a field behind the clock.
     Lock,
 }
 

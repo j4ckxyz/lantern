@@ -8,7 +8,7 @@ it on and Hermes is there.
 Lantern was called Hermlet up to version 0.1, a small SDK and app for personal devices. That
 version is still in the history.
 
-![The screen at 320x240: Hermes working, a reply, an approval, holding to allow, pictures, the lock screen and the light theme](docs/images/native/320x240.png)
+![The screen at 320x240: Hermes working, a reply, an approval, holding to allow, pictures, the home screen and the light theme](docs/images/native/320x240.png)
 
 <p align="center"><sub>Drawn at the 2.8-inch panel's real size and 16-bit colour, by the screen's own screenshot tour.</sub></p>
 
@@ -27,8 +27,9 @@ version is still in the history.
 | **Read aloud** | Answers to what you ask at the desk can be spoken on a Bluetooth speaker, through Hermes's own text-to-speech |
 | **Asks before risky things** | When Hermes wants approval for a command, the desk shows exactly what will run. From the desk you can allow it once or deny it, nothing broader |
 | **Touch, a keyboard or one button** | Everything works by touch alone or with a keyboard, setting up included; with no keyboard, a tap opens one on the screen. One button does everything but typing, and so does a USB keypad with a knob (`sudo lantern keypad`) |
-| **A lock screen Hermes fills in** | After a while the desk shows a large clock and widgets: the weather, the desk's own load, the time somewhere else, your inbox, anything. The desk is one of Hermes's MCP servers as soon as you sign in, so you just ask Hermes for them; it can design new ones itself, and widgets can fetch their own data, or Hermes keeps them up to date. Hermes can also change the desk's colours, lock it, open chats and change its settings for you, and put them back |
-| **Widgets of your own** | A short JSON file puts a number from the web on the lock screen, such as your Bluesky followers, with how it changes day by day. No Hermes and no programming needed: [docs/widgets.md](docs/widgets.md). Show widgets as small cards, or one at a time to swipe between |
+| **A home screen Hermes fills in** | After a while the desk shows a large clock and widgets: the weather, the desk's own load, the time somewhere else, your inbox, anything. The desk is one of Hermes's MCP servers as soon as you sign in, so you just ask Hermes for them; it can design new ones itself, and widgets can fetch their own data, or Hermes keeps them up to date. Hermes can also change the desk's colours, lock it, open chats and change its settings for you, and put them back |
+| **A home screen, and mini apps** | The desk begins on your widgets; swipe along, or turn the knob, for your apps. Hermes is one, Settings is another, and you can write your own as one short JSON file: a counter, a page of quick questions for Hermes, a bedside light through Home Assistant with the knob for its brightness. No programming, and nothing runs on the desk: [docs/apps.md](docs/apps.md) |
+| **Widgets of your own** | A short JSON file puts a number from the web on the home screen, such as your Bluesky followers, with how it changes day by day. No Hermes and no programming needed: [docs/widgets.md](docs/widgets.md). Show widgets as small cards, or one at a time to swipe between |
 | **Set up in a minute** | Type your Hermes address and sign-in on the desk (a bare name is enough), over SSH, or from your phone with `lantern pair` |
 | **Built like an appliance** | A quiet boot and no console. Logs and swap stay in RAM to spare the SD card. It reconnects by itself and says plainly why when it cannot |
 
@@ -94,13 +95,13 @@ or your own https address behind a reverse proxy. You also need:
 4. **On the screen**, tap **Set up**, type your Hermes address and sign in. A bare name is enough: the
    desk works out `https://` or `http://...:9119` itself and tells you what it found. That's all.
 
-For Hermes to fill in the lock screen it has to reach the desk (port 8771): over Tailscale, or on
+For Hermes to fill in the home screen it has to reach the desk (port 8771): over Tailscale, or on
 your home network. There it can do what you could on the desk's keyboard: widgets, colours,
 notices, locking the screen, a new chat or an earlier one, and settings such as text size, theme
-and sleep, and putting them back. It cannot unlock the desk, answer an approval, change the lock's
+and sleep, and putting them back. It cannot open your apps, answer an approval, change the lock's
 timing or its own reach, or read anything from the desk, unless you let it see a picture of the
-screen (`hermes_screenshots`, off unless you turn it on in the file, and never of the lock
-screen). [What Hermes may change](docs/configuration.md#what-hermes-may-change) has the full
+screen (`hermes_screenshots`, off unless you turn it on in the file, and never of the home
+screen or your apps). [What Hermes may change](docs/configuration.md#what-hermes-may-change) has the full
 list. Turn it off in the menu and the desk takes itself out of Hermes.
 
 Without Tailscale, install with `--no-tailscale`. The desk warns you if an address would send

@@ -1,4 +1,4 @@
-"""What is playing on Spotify, for the lock screen. The desk asks Spotify itself, so nothing here
+"""What is playing on Spotify, for the home screen. The desk asks Spotify itself, so nothing here
 uses Hermes's model or its Spotify sign-in.
 
 ``lantern spotify`` signs the desk in (PKCE: a Client ID and no secret) for one permission,
@@ -7,7 +7,7 @@ playback, or read playlists, the library or the account. What is kept (``spotify
 0600, readable only by the service's account) is the Client ID and the refresh token; the hour-long
 access token stays in memory. Spotify ends a sign-in after six months.
 
-The service asks only while the lock screen shows and the ``now_playing`` setting is on, and
+The service asks only while the home screen shows and the ``now_playing`` setting is on, and
 forgets the track as soon as either stops. The screen gets words and a picture's address on the
 service, never a token. Nothing here logs the token or what is playing.
 """
@@ -192,7 +192,7 @@ def _art(images: Any) -> Optional[str]:
 
 
 def read_track(answer: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """What the lock screen shows of Spotify's answer: None unless something is playing."""
+    """What the home screen shows of Spotify's answer: None unless something is playing."""
     item = answer.get("item")
     if answer.get("is_playing") is not True or not isinstance(item, dict):
         return None
@@ -211,7 +211,7 @@ def read_track(answer: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 class Music:
-    """The track on the lock screen, asked for only while ``wanted`` says someone could see it."""
+    """The track on the home screen, asked for only while ``wanted`` says someone could see it."""
 
     def __init__(self, home: Path, emit: Callable[[Dict[str, Any]], None], wanted: Callable[[], bool]):
         self.home, self.emit, self.wanted = home, emit, wanted

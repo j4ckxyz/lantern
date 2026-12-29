@@ -5,6 +5,7 @@
 
 slint::include_modules!();
 
+mod applet;
 mod backlight;
 mod bind;
 mod button;
@@ -12,6 +13,7 @@ mod config;
 mod dither;
 mod evdev;
 mod fonts;
+mod home;
 mod keys;
 mod light;
 mod link;
@@ -327,6 +329,7 @@ fn run(a: Args) -> Result<(), String> {
     let (pic_tx, pic_rx) = mpsc::channel::<PictureRequest>();
     let app = App::new(&ui, display, ops_tx, pic_tx, clock, light_backlight);
     APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
+    app.borrow_mut().begin_home = a.shots.is_none(); // the tour goes there by itself
     let ep = endpoint.clone();
     app.borrow_mut().fetch =
         std::sync::Arc::new(move |path| link::get(&ep().ok_or("no service")?, path, 16 * 1024 * 1024));

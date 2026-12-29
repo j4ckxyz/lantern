@@ -194,4 +194,4 @@ def test_the_installer_leaves_your_files_alone():
                             line)]
     assert sorted(writes) == sorted(["install -d -m 0755 -o lantern -g lantern /etc/lantern",
                                      "install -d -m 0755 -o lantern -g lantern /etc/lantern/themes /etc/lantern/fonts "
-                                     "/etc/lantern/widgets"])
+                                     "/etc/lantern/widgets /etc/lantern/apps"])

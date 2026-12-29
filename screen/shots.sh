@@ -66,6 +66,21 @@ for ago in range(29, 0, -1):
 rows[-1][2] = 1278
 (home / "widget-days.json").write_text(json.dumps({"file-followers": {"followers": {"from": "", "days": rows}}}))
 EOF
+# Mini apps for the home screen: two of the examples, and a lamp that keeps its own values.
+mkdir -p "$home/apps"
+cp examples/apps/ask-hermes.json examples/apps/counter.json "$home/apps/"
+cat >"$home/apps/bedroom.json" <<'EOF'
+{
+  "title": "Bedroom", "icon": "bulb", "style": { "accent": "#ffc861" },
+  "data": { "state": "on", "brightness": 145 },
+  "layout": [
+    { "type": "stat", "icon": "bulb", "value": "{state}", "caption": "Bedroom light" },
+    { "type": "slider", "label": "Brightness", "value": "{brightness}", "min": 0, "max": 255, "step": 5,
+      "do": { "set": { "brightness": "{value}" } } },
+    { "type": "button", "label": "On or off", "icon": "power", "on": "{state}", "do": { "set": { "state": "off" } } }
+  ]
+}
+EOF
 export SHOTS_HOME=$home
 LANTERN_HOME=$home "$py" -m lantern run --dev --port "$port" >"$home/service.log" 2>&1 &
 pids+=($!)

@@ -7,6 +7,37 @@ the Touch Display 2) and a text display in Python ("the small display"). What wa
 taken out below. Where a section from before that day still names one, or gives a count of Vitest or
 Playwright tests, it is a record of that day, not of anything in the repository now.
 
+## The home screen and mini apps (29 December 2026)
+
+The desk begins on a home screen now: widgets, then apps, of which Hermes is one ([apps.md](apps.md)). Sections
+below this one call it the lock screen, as it was, and say a tap there opened the chat; it goes to the apps now.
+
+**On a laptop**, the stand-in Hermes, the real service, a stand-in Home Assistant and the screen drawing to memory,
+with touches and the pad's keys written to it as it ran, and the pictures looked at:
+
+| Check | Result |
+|---|---|
+| At 320x240 with a page for each widget, and at 240x320 with cards | Begins on the widgets. Swipes go on to the apps and stop there. Hermes, a lamp, a counter, three questions for Hermes and Settings each open and go back |
+| The lamp, with the stand-in Home Assistant | The button switched it, three clicks of the knob set its brightness, and the knob's press switched it back |
+| The counter, by knob | Two presses made it 2, on the screen at once |
+| A question's button | Sent the message, and opened Hermes with it |
+| An approval | Came to the front. The whole hold allowed; a tap, a short hold and a turn while pressed did not; the middle key did not put it away |
+| Resting | Left alone, the desk goes back to the widget it was on, from the apps and from Hermes. From dim a swipe turns the page and a tap only wakes; from off both only wake |
+| `tests/test_apps.py` | Broken files, what a control may do, values kept, a file edited while its app is open, Home Assistant answering slowly, refusing the token, redirecting (not followed) or not there, the token never reaching a screen |
+
+**On the Pi** (the one below, with the pad), installed with `install.sh --update --bundle`. Touches and keys were
+written into the devices' event files and the pictures read back from the panel's memory: nobody was pressing.
+
+| Check | Result |
+|---|---|
+| The home screen, in the light theme | Drawn: the widgets, then Hermes, Quick asks, Counter and Settings. Swipes, taps, the knob and the pad's left and middle keys all moved as they should |
+| The counter, by touch | Counted to 2, and `apps.json` had it, 0600 and the service's own |
+| Opening an app, timed from the key | The first change after 53 ms, 12 frames in 213 ms, the longest gap 38 ms |
+| Memory | 32 MB for the screen |
+
+Not run: a real Home Assistant (so no real lamp), a mini app's question to the real Hermes, the one button and
+a keyboard on the home screen outside the unit tests, and a mini app that fetches from the web on the desk.
+
 ## The desk itself: pages, a keypad with a knob, and movement (29 December 2026)
 
 **On the Pi.** A Raspberry Pi 4 (2 GB) with the 2.8-inch ILI9341 panel, its resistive touch and a USB pad

@@ -295,7 +295,7 @@ def _voice_check() -> None:
 
 
 def cmd_spotify(args: argparse.Namespace) -> int:
-    """Sign the desk in to Spotify, for what is playing on the lock screen and nothing else."""
+    """Sign the desk in to Spotify, for what is playing on the home screen and nothing else."""
     from . import music
 
     home = config.home()
@@ -304,7 +304,7 @@ def cmd_spotify(args: argparse.Namespace) -> int:
         if saved.get("refresh_token"):
             on = config.load_settings(home).get("now_playing") is True
             say("Signed in to Spotify, to see what is playing and nothing else.")
-            say("The lock screen shows it." if on else "The lock screen does not show it: now_playing is off.")
+            say("The home screen shows it." if on else "The home screen does not show it: now_playing is off.")
             return 0
         say(music.SIGN_IN_AGAIN if saved.get("ended") else "Not signed in to Spotify. To sign in: lantern spotify")
         return 1
@@ -329,7 +329,7 @@ def cmd_spotify(args: argparse.Namespace) -> int:
     home.mkdir(parents=True, exist_ok=True)
     music.save(home, values)
     say(f"Saved, readable only by this account ({music.store_path(home)}). It lasts six months.")
-    say("The lock screen shows what is playing. Anyone in the room can see it; to turn it off: "
+    say("The home screen shows what is playing. Anyone in the room can see it; to turn it off: "
         "lantern config set now_playing=false")
     _music_check()
     return 0
@@ -340,6 +340,42 @@ def _music_check() -> None:
     if _service_running():
         with contextlib.suppress(LanternError), connect() as h:
             h.request("music.check")
+
+
+def cmd_home_assistant(args: argparse.Namespace) -> int:
+    """Give the desk's mini apps your Home Assistant. The token is read from the terminal (not shown) or
+    standard input, never from the command line."""
+    from . import homeassistant, net
+
+    net.install()  # a Tailscale name resolves even where MagicDNS is turned off
+    home = config.home()
+    if args.clear:
+        homeassistant.forget(home)
+        say("The desk has forgotten Home Assistant. Delete its token there too: your profile, Security.")
+        return 0
+    if args.status or args.entities is not None:
+        there = homeassistant.HomeAssistant.saved(home)
+        if args.entities is not None:
+            for row in there.entities():
+                if args.entities.lower() in f"{row['id']} {row['name']}".lower():
+                    say(f"{row['id']:45} {row['state'][:14]:15} {row['name']}")
+            return 0
+        there.check()
+        say(f"Home Assistant answers at {there.url}, and takes the desk's token.")
+        return 0
+    url = homeassistant.clean_url(args.url or input("Home Assistant's address: "))
+    if sys.stdin.isatty():
+        say("Make a token in Home Assistant: your name at the foot of the sidebar, Security, Long-lived access tokens.")
+        token = getpass.getpass("Token (not shown as you type or paste it): ")
+    else:
+        token = sys.stdin.readline()
+    there = homeassistant.HomeAssistant(url, homeassistant.clean_token(token))
+    there.check()
+    home.mkdir(parents=True, exist_ok=True)
+    homeassistant.save(home, there.url, there.token)
+    say(f"Saved, readable only by this account ({homeassistant.store_path(home)}).")
+    say("To see what it has: lantern home-assistant --entities light")
+    return 0
 
 
 def cmd_stt_model(args: argparse.Namespace) -> int:
@@ -543,9 +579,9 @@ def cmd_config(args: argparse.Namespace) -> int:
         return _looks(str(current.get("colours") or "lantern"), items[0] if action == "look" and items else "",
                       action == "look", as_json)
     if action == "check":
-        from .widgets import file_problems
+        from . import apps, widgets
 
-        wrong = file_problems(config.widgets_dir())
+        wrong = widgets.file_problems(config.widgets_dir()) + apps.file_problems(config.apps_dir())
         if as_json:
             say(json.dumps({"path": str(path), "usable": usable, "problems": problems, "widgets": wrong, "set": values}, indent=2))
         elif not problems:
@@ -862,7 +898,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--clear", action="store_true", help="forget the key, and turn voice messages off")
     p.set_defaults(fn=cmd_stt_key)
 
-    p = sub.add_parser("spotify", help="show what is playing on Spotify on the lock screen: sign in once, with your "
+    p = sub.add_parser("home-assistant", help="give the desk's mini apps your Home Assistant (docs/apps.md)")
+    p.add_argument("url", nargs="?", help="such as http://homeassistant.example.ts.net:8123")
+    p.add_argument("--status", action="store_true", help="whether it answers")
+    p.add_argument("--entities", nargs="?", const="", metavar="WORD", help="list what it has, or what has WORD in it")
+    p.add_argument("--clear", action="store_true", help="forget the address and the token")
+    p.set_defaults(fn=cmd_home_assistant)
+
+    p = sub.add_parser("spotify", help="show what is playing on Spotify on the home screen: sign in once, with your "
                        "Spotify app's Client ID")
     p.add_argument("--client-id", metavar="ID", help="your Spotify app's Client ID (default: the last one, or it asks)")
     p.add_argument("--status", action="store_true", help="say whether the desk is signed in")

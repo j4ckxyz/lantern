@@ -3,7 +3,7 @@
 How to work on Lantern. `README.md` is the overview for people; `PLAN.md` is the plan and its
 milestones; `docs/local-api.md` is the contract between the screen and the service;
 `docs/configuration.md` is every setting, for a person or an agent setting a desk up; `docs/widgets.md` is
-how to make a widget from a file; `docs/plugins.md` is a proposal for plugins, not built; `docs/cards.md` is a design for cards Hermes lays out in a reply, not built.
+how to make a widget from a file, and `docs/apps.md` a mini app; `docs/plugins.md` is a proposal for plugins, not built; `docs/cards.md` is a design for cards Hermes lays out in a reply, not built.
 
 ## What this is
 
@@ -42,9 +42,11 @@ type included, is drawn in `screen/` and nowhere else.
 | `src/lantern/pairing.py` | Setting the desk up from a phone: a one-time page on the local network with a QR code and a short code |
 | `src/lantern/mcp.py` | The desk as an MCP server for Hermes (Streamable HTTP, tools only, bearer token). `look_at_screen` answers with a picture, and only when settings.toml allows it |
 | `src/lantern/deskhost.py` | Adding the desk to Hermes's MCP servers as soon as it is signed in, and what the tools do |
-| `src/lantern/widgets.py` | Lock-screen widgets as checked JSON, Hermes's and the owner's (`widgets/*.json`, `docs/widgets.md`), fetching the ones that get their own data, and the numbers kept by day |
+| `src/lantern/widgets.py` | Home-screen widgets as checked JSON, Hermes's and the owner's (`widgets/*.json`, `docs/widgets.md`), fetching the ones that get their own data, and the numbers kept by day |
 | `src/lantern/parts.py` | The parts of a `custom` widget, which Hermes lays out itself: the fields each takes, its limits, the values it may name (`DESK_VALUES` is all it may say about this computer) and the help Hermes reads. Drawn by `screen/src/parts.rs`; a test keeps the icons in step |
-| `src/lantern/music.py` | What is playing on Spotify, for the lock screen: `lantern spotify`'s sign-in (`spotify.json`, 0600, one read-only permission) and asking Spotify, only while the lock screen shows |
+| `src/lantern/apps.py` | Mini apps, the owner's (`apps/*.json`, `docs/apps.md`): data, never programs. The open one kept up to date, and what its buttons and sliders do, checked here. The screen only says which control was worked; Hermes never hears of them |
+| `src/lantern/homeassistant.py` | The owner's Home Assistant for mini apps: its address and token (`home-assistant.json`, 0600), one state read, one service called, never a lock or an alarm |
+| `src/lantern/music.py` | What is playing on Spotify, for the home screen: `lantern spotify`'s sign-in (`spotify.json`, 0600, one read-only permission) and asking Spotify, only while the home screen shows |
 | `src/lantern/theme.py` | Looks (the desk's own, and files in `/etc/lantern/themes/`) and the colours Hermes may choose over them, all checked for contrast and for black edges |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
 | `src/lantern/stt.py` | Voice messages to text through OpenRouter: silence trimmed, WAV, one kept-alive HTTPS connection. Only the service calls it, with the key in `openrouter-key` (0600); nothing here logs the key, the audio or the words |
@@ -55,7 +57,7 @@ type included, is drawn in `screen/` and nowhere else.
 | `src/lantern/talk.py`, `mic.py`, `link.py` | `lantern talk`: finding the USB microphone, recording with `arecord`, and a small client of the local API |
 | `src/lantern/keypad.py` | `sudo lantern keypad`: gives a USB pad with three keys and a knob (1189:8890) keys of its own. `screen/src/evdev.rs` reads it, and `keypad*` in settings.toml says what its keys do |
 | `src/lantern/fontstore.py` | Typefaces Hermes may add: Google Fonts families, checked |
-| `screen/` | The screen, in Rust with Slint. `screen/README.md` lists its parts; `make screen-test` checks it and `make screen-shots` runs its screenshot tour; `screen/device/` is its installer, unit and helpers |
+| `screen/` | The screen, in Rust with Slint. It begins on the home screen (`home.rs`: widgets, then apps), and Hermes is one of its apps. The protocol calls that view `lock`, its older name. `screen/README.md` lists its parts; `make screen-test` checks it and `make screen-shots` runs its screenshot tour; `screen/device/` is its installer, unit and helpers |
 | `device/` | `install.sh`, `build-bundle.sh`, `touch.sh` and `overlays/` (the touch layer), `console.sh` (keeps the text console off the panel), `systemd/`, `system/` |
 | `tests/` | The Python suite, against the fake Hermes and a pretend screen on the bridge |
 
@@ -89,7 +91,8 @@ it with `-o faulthandler_timeout=20`.
    docstring.
 2. **The screen never holds a credential** and never reaches the network except through the
    service. Every remote fetch goes through `links.py`, which refuses private and tailnet
-   addresses.
+   addresses. The one exception is `homeassistant.py`: the address its owner typed over SSH, with no
+   redirects, and never one from a file or from Hermes.
 3. **Agent output is untrusted.** The screen turns Markdown into a closed set of blocks and
    shows HTML as text; nothing opens or runs.
 4. **Approvals from the desk are "once" or "deny"**, enforced in the service, not only the screen.

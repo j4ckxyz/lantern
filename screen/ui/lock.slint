@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The lock screen: a large clock and the widgets Hermes keeps up to date.
+// The home screen: a clock and the widgets, then the apps, a page of icons at a time (home.rs).
 // bind.rs arranges the widgets in rows: two to a row on a roomy screen (a wide one alone), one to
 // a row on the small panel's landscape, and only as many rows as fit.
 import { Palette, Metrics, Motion } from "theme.slint";
-import { MusicData, WidgetData, WidgetRow } from "types.slint";
+import { AppTile, MusicData, WidgetData, WidgetRow } from "types.slint";
 import { Avatar } from "parts.slint";
-import { WidgetParts } from "widget-parts.slint";
+import { Icon, WidgetParts } from "widget-parts.slint";
 
 component WidgetCard inherits Rectangle {
     in property <WidgetData> w;
@@ -192,6 +192,8 @@ component Clock inherits VerticalLayout {
     in property <string> name;
     // The wake word as it is said, or "" while it is off.
     in property <string> phrase;
+    // How to get to the apps
+    in property <string> hint;
     in property <bool> centred;
     property <bool> mini: Metrics.layout == "mini";
     property <length> clock-size: mini ? 52px : 72px;
@@ -228,14 +230,14 @@ component Clock inherits VerticalLayout {
         padding-top: 4px;
         spacing: root.mini ? 6px : 8px;
         alignment: root.centred ? center : start;
-        Avatar {
+        if root.phrase != "": Avatar {
             size: root.mini ? 20px : 26px;
             source: root.avatar;
             has-image: root.has-avatar;
             initial: root.initial;
         }
         Text {
-            text: root.phrase != "" ? "Say \"" + root.phrase + "\" to talk to " + root.name : "Touch or type to talk to " + root.name;
+            text: root.phrase != "" ? "Say \"" + root.phrase + "\" to talk to " + root.name : root.hint;
             color: Palette.text-2;
             font-size: root.mini ? 11px : Metrics.fs-meta;
             wrap: word-wrap;
@@ -391,32 +393,98 @@ component WidgetPage inherits Rectangle {
     }
 }
 
-// The lock screen one widget at a time (the widget_pages setting): the time stays where it is, and
-// a swipe changes the page. What is playing comes first.
+// An app's icon and name.
+component Tile inherits Rectangle {
+    in property <AppTile> app;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> initial;
+    in property <bool> focused;
+    in property <bool> pressed;
+    in property <bool> large;
+    property <length> mark: self.height * (large ? 0.4 : 0.44);
+    border-radius: large ? 16px : 12px;
+    background: pressed ? Palette.surface-3 : focused ? Palette.surface-2 : Palette.surface;
+    border-width: focused ? 2px : 1px;
+    border-color: focused ? Palette.accent : Palette.line;
+    animate background, border-color { duration: 120ms * Motion.local; }
+    if root.app.face: Avatar {
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.14;
+        size: root.mark * 1.12;
+        source: root.avatar;
+        has-image: root.has-avatar;
+        initial: root.initial;
+    }
+    if !root.app.face: Icon {
+        x: (parent.width - self.width) / 2;
+        y: parent.height * 0.17;
+        width: root.mark;
+        height: root.mark;
+        stroke-width: root.large ? 2px : 1.8px;
+        commands: root.app.icon;
+        stroke: root.app.has-ink ? root.app.ink : Palette.accent;
+    }
+    Text {
+        x: 4px;
+        y: parent.height * (root.large ? 0.7 : 0.69);
+        width: parent.width - 8px;
+        text: root.app.label;
+        color: Palette.text;
+        font-size: root.large ? max(13px, root.height * 0.12) : max(11px, root.height * 0.15);
+        font-weight: 600;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    if root.app.news: Rectangle {
+        x: parent.width - self.width - 8px;
+        y: 8px;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: Palette.accent;
+    }
+}
+
+// The home screen's pages, side by side: with the widget_pages setting the time stays where it is and
+// what is playing comes first, then a page for each widget. After them come the apps. Without the
+// setting, one page before these has the clock and the widgets as cards, and only the apps are here.
 component PagesView inherits Rectangle {
     in property <string> time;
     in property <string> day;
     in property <string> date;
     in property <[WidgetData]> pages;
+    in property <bool> has-music;
     in property <MusicData> music;
+    in property <[AppTile]> apps;
+    // The app in focus, and the one under a finger (-1: none)
+    in property <int> app-at;
+    in property <int> app-down;
+    in property <image> avatar;
+    in property <bool> has-avatar;
+    in property <string> initial;
     in property <length> side;
-    in property <string> name;
+    in property <length> panel-x;
+    in property <length> panel-y;
     in property <int> page;
     in property <int> bump;
     in property <length> drag;
     property <length> pad: Metrics.layout == "mini" ? 8px : 18px;
-    property <int> first: music.shown ? 1 : 0;
-    out property <int> count: pages.length + first;
+    property <int> first: has-music ? 1 : 0;
+    // As home.rs's per_page has it
+    property <int> across: apps.length <= 4 ? 2 : 3;
+    property <int> each: across * across;
+    property <length> gap: side * 0.035;
+    property <length> cell: (side - (across - 1) * gap) / across;
+    property <int> before: pages.length + first;
+    property <int> count: before + ceil(apps.length / each);
     property <int> at: clamp(page, 0, max(0, count - 1));
     property <bool> tall: Metrics.portrait;
-    // The pages lie side by side and move together: with a finger, then on to the page it chose.
-    // Past the first and the last there is less give.
+    // They move together: with a finger, then on to the page it chose. Past the first and the last
+    // there is less give.
     property <bool> end: (drag > 0px && at == 0) || (drag < 0px && at == count - 1);
     property <length> along: -at * (side + pad) + drag * (end ? 0.25 : 1) - bump * 14px;
     animate along { duration: (root.drag != 0px ? 0ms : root.bump != 0 ? 90ms : 240ms) * Motion.screen; easing: ease-out; }
-    // The panel sits at the right, or at the foot in portrait, as the artwork does without pages.
-    property <length> panel-x: tall ? (self.width - side) / 2 : self.width - side - pad;
-    property <length> panel-y: tall ? self.height - side - pad : (self.height - side) / 2;
 
     SmallClock {
         x: root.pad;
@@ -426,7 +494,7 @@ component PagesView inherits Rectangle {
         date: root.date;
     }
     // With no artwork the card has the mark on it.
-    if root.music.has-art && root.at == 0: SpotifyMark {
+    if root.has-music && root.music.has-art && root.at == 0: SpotifyMark {
         x: root.tall ? root.width - root.pad - self.width : root.pad;
         y: root.tall ? root.pad : root.height - root.panel-y - 40px;
     }
@@ -456,7 +524,7 @@ component PagesView inherits Rectangle {
         width: root.side;
         height: root.side;
         clip: true;
-        if root.music.shown: Rectangle {
+        if root.has-music: Rectangle {
             x: root.along;
             width: root.side;
             height: root.side;
@@ -478,16 +546,19 @@ component PagesView inherits Rectangle {
             height: root.side;
             w: w;
         }
-        if root.count == 0: Rectangle {
-            border-radius: 12px;
-            background: Palette.surface;
-            Text {
-                width: parent.width - 28px;
-                text: "No widgets yet. Add a file to the widgets folder, or ask " + root.name + " for one.";
-                color: Palette.text-2;
-                font-size: Metrics.fs-small;
-                wrap: word-wrap;
-            }
+        for app[i] in root.apps: Tile {
+            property <int> place: mod(i, root.each);
+            x: (root.before + floor(i / root.each)) * (root.side + root.pad) + root.along + mod(self.place, root.across) * (root.cell + root.gap);
+            y: floor(self.place / root.across) * (root.cell + root.gap);
+            width: root.cell;
+            height: root.cell;
+            app: app;
+            avatar: root.avatar;
+            has-avatar: root.has-avatar;
+            initial: root.initial;
+            large: root.across == 2;
+            focused: i == root.app-at;
+            pressed: i == root.app-down;
         }
     }
 }
@@ -504,41 +575,65 @@ export component LockView inherits Rectangle {
     in property <string> name;
     // The wake word as it is said, or "" while it is off.
     in property <string> phrase;
+    in property <string> hint;
     in property <image> light;
     // One widget at a time, swiped between
     in property <bool> paged;
     in property <[WidgetData]> pages;
+    in property <[AppTile]> apps;
+    in property <int> app-at: -1;
+    in property <int> app-down: -1;
     in property <length> page-side;
     in property <int> page;
     in property <int> bump;
     in property <length> drag;
     property <bool> mini: Metrics.layout == "mini";
     property <bool> tall: Metrics.portrait;
+    property <length> pad: mini ? 8px : 18px;
+    // The page sits at the right, or at the foot in portrait, as the artwork does without pages.
+    out property <length> panel-x: tall ? (self.width - page-side) / 2 : self.width - page-side - pad;
+    out property <length> panel-y: tall ? self.height - page-side - pad : (self.height - page-side) / 2;
+    // Without a page for each widget, the clock and the cards are the first page, as wide as the
+    // screen, and make way for the apps.
+    property <bool> on-cards: !paged && page == 0;
+    property <length> cards-x: paged ? -root.width : on-cards ? (drag > 0px ? drag * 0.25 : drag) - (bump < 0 ? bump * 14px : 0px) : page == 1 && drag > 0px ? drag - root.width : -root.width;
+    animate cards-x { duration: (root.drag != 0px ? 0ms : root.bump != 0 ? 90ms : 240ms) * Motion.screen; easing: ease-out; }
+    property <bool> cards: !paged && cards-x > -root.width;
 
-    if root.paged: PagesView {
-        width: 100%;
-        height: 100%;
+    if root.paged || root.cards-x < 0px: PagesView {
+        x: root.paged ? 0px : root.cards-x + root.width;
+        width: root.width;
+        height: root.height;
         time: root.time;
         day: root.day;
         date: root.date;
         pages: root.pages;
+        has-music: root.paged && root.music.shown;
         music: root.music;
+        apps: root.apps;
+        app-at: root.app-at;
+        app-down: root.app-down;
+        avatar: root.avatar;
+        has-avatar: root.has-avatar;
+        initial: root.initial;
         side: root.page-side;
-        name: root.name;
-        page: root.page;
-        bump: root.bump;
-        drag: root.drag;
+        panel-x: root.panel-x;
+        panel-y: root.panel-y;
+        page: root.paged ? root.page : root.page - 1;
+        bump: root.on-cards ? 0 : root.bump;
+        drag: root.paged || (!root.on-cards && !(root.page == 1 && root.drag > 0px)) ? root.drag : 0px;
     }
     // The idle light, behind the clock.
-    if !root.paged: Image {
-        x: 0;
+    if root.cards: Image {
+        x: root.cards-x;
         y: 0;
         width: root.width;
         height: root.height;
         source: root.light;
         image-fit: fill;
     }
-    if !root.paged && root.music.has-art: CoverView {
+    if root.cards && root.music.has-art: CoverView {
+        x: root.cards-x;
         width: 100%;
         height: 100%;
         m: root.music;
@@ -546,7 +641,10 @@ export component LockView inherits Rectangle {
         day: root.day;
         date: root.date;
     }
-    if !root.paged && !root.music.has-art && !root.tall: HorizontalLayout {
+    if root.cards && !root.music.has-art && !root.tall: HorizontalLayout {
+        x: root.cards-x;
+        width: root.width;
+        height: root.height;
         padding-left: root.mini ? 16px : 28px;
         padding-right: root.mini ? 8px : 18px;
         padding-top: root.mini ? 8px : 18px;
@@ -562,6 +660,7 @@ export component LockView inherits Rectangle {
             initial: root.initial;
             name: root.name;
             phrase: root.phrase;
+            hint: root.hint;
         }
         VerticalLayout {
             alignment: center;
@@ -572,7 +671,10 @@ export component LockView inherits Rectangle {
             }
         }
     }
-    if !root.paged && !root.music.has-art && root.tall: VerticalLayout {
+    if root.cards && !root.music.has-art && root.tall: VerticalLayout {
+        x: root.cards-x;
+        width: root.width;
+        height: root.height;
         padding-left: root.mini ? 10px : 18px;
         padding-right: root.mini ? 10px : 18px;
         padding-top: root.mini ? 18px : 28px;
@@ -589,6 +691,7 @@ export component LockView inherits Rectangle {
             initial: root.initial;
             name: root.name;
             phrase: root.phrase;
+            hint: root.hint;
         }
         Widgets {
             rows: root.widgets;

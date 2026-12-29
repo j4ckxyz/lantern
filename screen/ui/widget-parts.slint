@@ -8,7 +8,21 @@ export global Charts {
     pure callback line([float], length, length) -> string;
 }
 
-component Icon inherits Path {
+// A mini app's controls (screen/src/applet.rs): which has the focus, a slider while it is being moved,
+// and what a finger does to them.
+export global Working {
+    in property <int> focus: -1;
+    // The focused slider moves with the knob
+    in property <bool> held;
+    // The slider being moved, where it is (0 to 1) and what it says: ahead of what the service knows
+    in property <int> moving: -1;
+    in property <float> moving-to;
+    in property <string> moving-says;
+    callback press(int);
+    callback slide(/* control */ int, /* along */ float, /* let go */ bool);
+}
+
+export component Icon inherits Path {
     viewbox-width: 24;
     viewbox-height: 24;
     stroke-width: 1.5px;
@@ -207,6 +221,105 @@ component Part inherits VerticalLayout {
             source: root.p.image;
             image-rendering: pixelated;
             image-fit: fill;
+        }
+    }
+    if root.p.kind == "button": Rectangle {
+        height: root.p.height * 1px;
+        property <bool> focused: Working.focus == root.p.control;
+        property <bool> strong: root.p.on || root.p.tone == "accent";
+        property <color> words: root.p.on ? (Palette.dark ? #000000 : #ffffff) : root.p.tone == "accent" && !root.has-ink ? Palette.accent : root.tone(Palette.text);
+        border-radius: min(self.height / 2, 14px * max(1, root.big));
+        background: ta.pressed ? Palette.surface-3 : root.p.on ? root.accent : root.p.tone == "accent" ? root.accent.with-alpha(0.16) : Palette.surface-2;
+        border-width: focused ? 2px : 1px;
+        border-color: focused ? Palette.text : strong ? transparent : Palette.line;
+        animate background { duration: 120ms * Motion.local; }
+        HorizontalLayout {
+            alignment: center;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 7px;
+            if root.p.icon != "": Icon {
+                y: (parent.height - self.height) / 2;
+                width: root.p.size * 1.15px;
+                height: self.width;
+                stroke-width: 1.8px;
+                commands: root.p.icon;
+                stroke: words;
+            }
+            Text {
+                text: root.p.text;
+                color: words;
+                font-size: root.p.size * 1px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        ta := TouchArea {
+            clicked => {
+                Working.press(root.p.control);
+            }
+        }
+    }
+    if root.p.kind == "slider": slider := VerticalLayout {
+        property <bool> focused: Working.focus == root.p.control;
+        property <bool> live: Working.moving == root.p.control;
+        property <float> along: live ? Working.moving-to : root.p.value;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.p.text;
+                color: Palette.text;
+                font-size: root.meta;
+                font-weight: 500;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: slider.live ? Working.moving-says : root.p.unit;
+                color: Palette.text-2;
+                font-size: root.meta;
+                font-weight: 600;
+                horizontal-stretch: 0;
+            }
+        }
+        track := Rectangle {
+            height: root.p.size * 1px;
+            border-radius: min(self.height / 2, 14px * max(1, root.big));
+            clip: true;
+            background: Palette.surface-2;
+            border-width: slider.focused ? 2px : 1px;
+            border-color: slider.focused ? (Working.held ? root.accent : Palette.text) : Palette.line;
+            Rectangle {
+                x: 0;
+                width: parent.width * slider.along;
+                background: root.tone(root.accent).with-alpha(slider-ta.pressed || (slider.focused && Working.held) ? 1 : 0.8);
+            }
+            // The edge to take hold of.
+            Rectangle {
+                x: clamp(parent.width * slider.along - 7px, 5px, parent.width - 9px);
+                width: 3px;
+                height: parent.height * 0.5;
+                border-radius: 1.5px;
+                background: Palette.dark ? #ffffff : #14162a;
+                opacity: 0.85;
+            }
+            slider-ta := TouchArea {
+                function at(done: bool) {
+                    Working.slide(root.p.control, clamp(self.mouse-x / self.width, 0, 1), done);
+                }
+                moved => {
+                    self.at(false);
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.at(false);
+                    } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        self.at(true);
+                    }
+                }
+            }
         }
     }
     if root.p.kind == "divider": Rectangle {

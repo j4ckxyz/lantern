@@ -1,4 +1,4 @@
-"""Widgets from files (docs/widgets.md), numbers kept by day, and the lock screen's pages."""
+"""Widgets from files (docs/widgets.md), numbers kept by day, and the home screen's pages."""
 
 from __future__ import annotations
 

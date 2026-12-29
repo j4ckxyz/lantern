@@ -224,14 +224,14 @@ impl Tour {
                 |app, _| app.borrow_mut().fire("send", json!({"text": "The long version, please.", "length": "full"})),
             ),
             step("a long reply", |a| idle(a) && a.model.view.messages.len() >= 8, 500, shot("long")),
-            step("", |_| true, 0, send("Set up my lock screen.")),
+            step("", |_| true, 0, send("Set up my home screen.")),
             step(
                 "widgets",
                 |a| idle(a) && !a.model.widgets.is_empty(),
                 300,
                 |app, _| app.borrow_mut().set_locked(true),
             ),
-            step("the lock screen", |_| true, 800, shot("lock")),
+            step("the home screen", |_| true, 800, shot("lock")),
             step(
                 "",
                 |_| true,
@@ -243,7 +243,7 @@ impl Tour {
                 },
             ),
             step("the light theme", |a| a.model.setting_str("theme", "dark") == "light", 900, shot("light")),
-            // The lock screen as pages, light then dark: a widget from a file, then Hermes's.
+            // The home screen as pages, light then dark: a widget from a file, then Hermes's.
             step(
                 "",
                 |_| true,
@@ -281,7 +281,20 @@ impl Tour {
             ),
             step("pages, dark", |a| a.model.setting_str("theme", "light") == "dark", 900, shot("page")),
             step("", |_| true, 0, |app, _| (0..9).for_each(|_| app.borrow_mut().act(Key::PageNext))),
-            step("the last page", |_| true, 800, shot("page-last")),
+            // Past the widgets, the apps; and one of them, open.
+            step("the apps", |_| true, 800, shot("apps")),
+            step(
+                "",
+                |_| true,
+                0,
+                |app, _| {
+                    if widget_file().is_some() {
+                        app.borrow_mut().open_app("bedroom");
+                    }
+                },
+            ),
+            step("a mini app", |a| widget_file().is_none() || a.applet_open(), 800, shot("app")),
+            step("", |_| true, 0, |app, _| app.borrow_mut().set_locked(true)),
             step(
                 "",
                 |_| true,
