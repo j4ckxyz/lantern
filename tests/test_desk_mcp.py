@@ -226,10 +226,10 @@ def test_asked_on_the_desk_hermes_uses_its_tools_and_the_turn_shows_them_plainly
         async with desk_ctx(short_tmp) as (fake, service, screen):
             await screen.wait("mcp", where=lambda e: e["mcp"]["state"] == "connected")
             start = len(screen.events)
-            await screen.op("send", text="Put my inbox on the lock screen, and change the colours")
+            await screen.op("send", text="Put my inbox on the home screen, and change the colours")
             await screen.wait("turn.end", after=start)
             labels = [t["label"] for e in screen.events[start:] if e["type"] == "turn.activity" for t in e["tools"]]
-            assert "Setting up the lock screen" in labels and "Changing the desk's colours" in labels
+            assert "Setting up the home screen" in labels and "Changing the desk's colours" in labels
             widgets = [e["widgets"] for e in screen.events[start:] if e["type"] == "widgets"][-1]
             assert [w["id"] for w in widgets] == ["home", "tokyo", "inbox", "nyc", "mail"]
             assert [e["theme"] for e in screen.events[start:] if e["type"] == "theme"][-1]["preset"] == "forest"

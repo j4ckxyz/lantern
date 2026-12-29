@@ -17,6 +17,7 @@ screen sees it:
 
 from __future__ import annotations
 
+import itertools
 import re
 import time
 from datetime import date, datetime
@@ -35,10 +36,13 @@ TONES = ("normal", "muted", "accent", "good", "warn", "bad")
 TEXT_SIZES = ("small", "normal", "large")
 CHARTS = ("line", "bars")
 TRENDS = ("up", "down", "flat")
+CHART_OVER = ("readings", "days")  # a single number's chart: its latest readings, or its last on each day
+TODAY = "_today"       # {followers_today}: how much the number called followers has changed today
 # Drawn by the native screen (icon_path in screen/src/parts.rs); a test keeps the two in step.
 ICONS = ("alert", "battery", "bell", "bin", "bolt", "book", "calendar", "car", "chart", "check", "clock", "cloud",
          "cpu", "cross", "disk", "drop", "heart", "home", "info", "mail", "memory", "moon", "music", "parcel", "person",
-         "pin", "rain", "snow", "star", "sun", "thermometer", "train", "wifi")
+         "pin", "rain", "snow", "star", "sun", "thermometer", "train",
+         "bulb", "chat", "minus", "play", "plus", "power", "sliders", "wifi")
 # Everything a widget may say about this computer. Nothing that names it, places it on a network
 # or reads a file someone chose: add to this list with care.
 DESK_VALUES = {
@@ -52,8 +56,9 @@ DESK_VALUES = {
     "desk.temperature": "processor temperature, Celsius",
     "desk.uptime": "time since it started, as words",
 }
+# In braces a name may be longer, as it may end in _today.
 VALUE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
-_NAMED = re.compile(r"\{([a-z][a-z0-9_]{0,23}|desk\.[a-z_]{1,24})(?::([0-4]))?\}")
+_NAMED = re.compile(r"\{([a-z][a-z0-9_]{0,29}|desk\.[a-z_]{1,24})(?::([0-4]))?\}")
 
 
 class WidgetError(LanternError):
@@ -217,6 +222,19 @@ def read_field(answer: Any, spec: Any, pick: Callable[[Any, str], Any]) -> Any:
     return out
 
 
+def is_on(value: Any) -> bool:
+    """Whether a value says that something is on: a light's state, a yes, a number that is not 0."""
+    if is_number(value):
+        return value != 0
+    return isinstance(value, str) and value.strip().lower() in ("on", "yes", "true", "open", "playing", "home")
+
+
+def controls(layout: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """A mini app's buttons and sliders, in the order the screen numbers them."""
+    return [p for part in layout for p in [part, *(q for column in part.get("columns", []) for q in column)]
+            if p["type"] in _CONTROLS]
+
+
 def show(value: Any, places: Optional[int] = None) -> str:
     """A value as a person reads it: 1,234 and 7.5, not 1234.0 or 7.4999."""
     if is_number(value):
@@ -233,7 +251,7 @@ _FIELDS = {
     "text": {"text", "tone", "size", "icon"},
     "stat": {"value", "unit", "caption", "trend", "tone", "icon", "warn_at", "bad_at"},
     "progress": {"value", "max", "label", "note", "tone", "warn_at", "bad_at"},
-    "chart": {"values", "kind", "low", "high", "caption", "tone"},
+    "chart": {"values", "kind", "low", "high", "caption", "tone", "over"},
     "list": {"items", "empty"},
     "pixels": {"cols", "rows", "colours", "cells"},
     "clock": {"zone", "caption"},
@@ -242,6 +260,13 @@ _FIELDS = {
     "columns": {"columns"},
 }
 PART_TYPES = tuple(_FIELDS)
+# What a person can work, in a mini app only (apps.py): never on a widget, which anyone passing can touch.
+_CONTROLS = {
+    "button": {"label", "icon", "tone", "on", "do"},
+    "slider": {"value", "min", "max", "step", "label", "unit", "tone", "do"},
+}
+# Checks what a control does: (its do, where it is, whether it is a slider) -> the same, checked
+Doing = Callable[[Any, str, bool], Dict[str, Any]]
 
 
 def _names(value: Any) -> Set[str]:
@@ -273,30 +298,32 @@ def _number_or_name(value: Any, field: str) -> Any:
     raise WidgetError(f"{field} must be a number, or a value's name in braces such as \"{{temp}}\".")
 
 
-def check_layout(raw: Any) -> List[Dict[str, Any]]:
-    """A layout as Hermes sent it, checked. Raises WidgetError saying which part is wrong, and how."""
+def check_layout(raw: Any, doing: Optional[Doing] = None) -> List[Dict[str, Any]]:
+    """A layout as Hermes sent it, checked. Raises WidgetError saying which part is wrong, and how.
+    With ``doing`` it is a mini app's, and may have buttons and sliders."""
     if not isinstance(raw, list) or not raw:
         raise WidgetError("layout must be a list of parts, such as [{\"type\": \"stat\", \"value\": \"{temp}\"}].")
     if len(raw) > MAX_PARTS:
         raise WidgetError(f"layout holds at most {MAX_PARTS} parts.")
-    layout = [_part(p, f"layout[{i}]") for i, p in enumerate(raw)]
+    layout = [_part(p, f"layout[{i}]", doing=doing) for i, p in enumerate(raw)]
     unknown = sorted(n for n in names_used(layout) if n.startswith("desk.") and n not in DESK_VALUES)
     if unknown:
         raise WidgetError(f"The desk has no value {unknown[0]!r}. It has: {', '.join(DESK_VALUES)}.")
     return layout
 
 
-def _part(raw: Any, at: str, inside: bool = False) -> Dict[str, Any]:
+def _part(raw: Any, at: str, inside: bool = False, doing: Optional[Doing] = None) -> Dict[str, Any]:
+    known = {**_FIELDS, **_CONTROLS} if doing else _FIELDS
     if not isinstance(raw, dict):
         raise WidgetError(f"{at} must be an object with a type.")
     kind = raw.get("type")
-    if kind not in _FIELDS:
-        raise WidgetError(f"{at}.type must be one of {', '.join(PART_TYPES)}.")
+    if kind not in known:
+        raise WidgetError(f"{at}.type must be one of {', '.join(known)}.")
     if inside and kind in ("columns", "list"):
         raise WidgetError(f"{at}: a {kind} part cannot go inside columns.")
-    extra = sorted(str(k) for k in set(raw) - _FIELDS[kind] - {"type"})
+    extra = sorted(str(k) for k in set(raw) - known[kind] - {"type"})
     if extra:
-        takes = ", ".join(sorted(_FIELDS[kind])) or "nothing else"
+        takes = ", ".join(sorted(known[kind])) or "nothing else"
         raise WidgetError(f"{at}: a {kind} part has no {extra[0][:40]!r}. It takes: {takes}.")
     out: Dict[str, Any] = {"type": kind}
 
@@ -319,9 +346,9 @@ def _part(raw: Any, at: str, inside: bool = False) -> Dict[str, Any]:
             if raw.get(key) is not None:
                 out[key] = _number_or_name(raw[key], f"{at}.{key}")
 
-    if "tone" in _FIELDS[kind]:
+    if "tone" in known[kind]:
         choice("tone", TONES)
-    if "icon" in _FIELDS[kind]:
+    if "icon" in known[kind]:
         choice("icon", ICONS)
     if kind == "text":
         words("text", 280, required=True)
@@ -356,6 +383,9 @@ def _part(raw: Any, at: str, inside: bool = False) -> Dict[str, Any]:
         else:
             raise WidgetError(f"{at}.values must be a list of numbers, or a value's name in braces such as \"{{temps}}\".")
         choice("kind", CHARTS)
+        choice("over", CHART_OVER)
+        if "over" in out and not isinstance(out["values"], str):
+            raise WidgetError(f"{at}.over is for a chart of one number, named in braces.")
         numbers("low", "high")
         words("caption", 80)
     elif kind == "list":
@@ -387,7 +417,22 @@ def _part(raw: Any, at: str, inside: bool = False) -> Dict[str, Any]:
         for i, column in enumerate(columns):
             if not isinstance(column, list) or not 1 <= len(column) <= MAX_COLUMN_PARTS:
                 raise WidgetError(f"{at}.columns[{i}] must be a list of 1 to {MAX_COLUMN_PARTS} parts.")
-            out["columns"].append([_part(p, f"{at}.columns[{i}][{j}]", inside=True) for j, p in enumerate(column)])
+            out["columns"].append([_part(p, f"{at}.columns[{i}][{j}]", inside=True, doing=doing)
+                                   for j, p in enumerate(column)])
+    elif kind == "button" and doing:
+        words("label", 24, required=True)
+        if raw.get("on") is not None:
+            out["on"] = _number_or_name(raw["on"], f"{at}.on")
+        out["do"] = doing(raw.get("do"), f"{at}.do", False)
+    elif kind == "slider" and doing:
+        out["value"] = _number_or_name(raw.get("value"), f"{at}.value")
+        for key, plain in (("min", 0), ("max", 100), ("step", 1)):
+            out[key] = number(raw.get(key, plain), f"{at}.{key}", -1e6, 1e6)
+        if out["max"] <= out["min"] or not 0 < out["step"] <= out["max"] - out["min"]:
+            raise WidgetError(f"{at}: max must be more than min, and step more than 0 and no more than the way between them.")
+        words("label", 40)
+        words("unit", 8)
+        out["do"] = doing(raw.get("do"), f"{at}.do", True)
     return out
 
 
@@ -428,8 +473,15 @@ def charted(layout: List[Dict[str, Any]]) -> Set[str]:
     return {name for p in parts if p["type"] == "chart" for name in [_whole(p["values"])] if name}
 
 
+def by_day(layout: List[Dict[str, Any]]) -> Set[str]:
+    """The numbers whose value on each day is kept: those charted over days, or whose change today shows."""
+    parts = [p for part in layout for p in [part, *(q for column in part.get("columns", []) for q in column)]]
+    days = {_whole(p["values"]) or "" for p in parts if p["type"] == "chart" and p.get("over") == "days"}
+    return (days | {n[:-len(TODAY)] for n in names_used(layout) if n.endswith(TODAY)}) - {""}
+
+
 def resolve(layout: List[Dict[str, Any]], values: Dict[str, Any], history: Dict[str, List[float]],
-            now: Optional[float] = None) -> List[Dict[str, Any]]:
+            now: Optional[float] = None, days: Optional[Dict[str, List[float]]] = None) -> List[Dict[str, Any]]:
     """What the screen draws: the layout with every value filled in, and nothing left to work out."""
     now = time.time() if now is None else now
 
@@ -479,7 +531,8 @@ def resolve(layout: List[Dict[str, Any]], values: Dict[str, Any], history: Dict[
         elif kind == "chart":
             points = value_of(part["values"])
             if not isinstance(points, list):
-                points = history.get(_whole(part["values"]) or "", [])
+                kept = (days or {}) if part.get("over") == "days" else history
+                points = kept.get(_whole(part["values"]) or "", [])
             points = [float(v) for v in points if is_number(v)]
             low, high = numeric(part.get("low")), numeric(part.get("high"))
             if points:
@@ -504,8 +557,17 @@ def resolve(layout: List[Dict[str, Any]], values: Dict[str, Any], history: Dict[
                        if isinstance(until, str) else "–")
         elif kind == "columns":
             out["columns"] = [[one(p) for p in column] for column in part["columns"]]
+        elif kind == "button":
+            out.update(label=fill(part["label"]), tone=part.get("tone", "normal"), control=next(count))
+            if "on" in part:
+                out["on"] = is_on(value_of(part["on"]))
+        elif kind == "slider":
+            value = numeric(part["value"])
+            out.update({k: part[k] for k in ("min", "max", "step")}, control=next(count), tone=part.get("tone", "accent"),
+                       value=part["min"] if value is None else max(part["min"], min(part["max"], value)))
         return out
 
+    count = itertools.count()
     return [one(p) for p in layout]
 
 
@@ -515,7 +577,7 @@ CUSTOM_HELP = (
     "text {text, size: small|normal|large}; "
     "stat {value, unit, caption, trend: up|down|flat} (a big number or word); "
     "progress {value, max (1 unless you say), label, note} (a bar); "
-    "chart {values: up to 48 numbers, kind: line|bars, low, high, caption}; "
+    "chart {values: up to 48 numbers, kind: line|bars, low, high, caption, over: readings|days}; "
     "list {items: up to 6 of {text, detail, meta}, empty}; "
     "pixels {cols, rows, colours, cells} (a tiny picture, as for image); "
     "clock {zone, caption}; "
@@ -529,7 +591,8 @@ CUSTOM_HELP = (
     "widget's data {name: text, number, list of numbers, or list of {text, detail, meta}}. Change those with "
     "update_widget_data, or have the desk fetch them: source.fields maps each name to a path, or to {path, text, "
     "detail, meta} for a list of things or {path, number} for a chart (paths inside one item). A chart whose value "
-    "is a single number draws how it changed since the desk started, up to 48 readings. "
+    "is a single number draws how it changed since the desk started, up to 48 readings, or with over: days its last "
+    "value on each day the desk has seen, up to 30. {name_today} is how much the number called name has changed today, such as +6. "
     "About this computer, with no data or source: " + ", ".join("{" + n + "}" for n in DESK_VALUES) + ". "
     "Example: {\"id\": \"tank\", \"type\": \"custom\", \"title\": \"Fish tank\", \"layout\": [{\"type\": \"columns\", "
     "\"columns\": [[{\"type\": \"stat\", \"icon\": \"thermometer\", \"value\": \"{temp:1}\", \"unit\": \"°C\", \"warn_at\": 27}], "

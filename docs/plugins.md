@@ -1,5 +1,8 @@
 # Plugins: a design, not built yet
 
+> Much of what this was for has since been built without plugins, as files that are data and never run:
+> [widgets](widgets.md) and [mini apps](apps.md).
+
 Lantern has no plugins. This is a proposal for how they could work, so it can be agreed before
 any code is written. Nothing here changes how the desk behaves today.
 
@@ -7,14 +10,14 @@ any code is written. Nothing here changes how the desk behaves today.
 
 Most things people want a desk plugin for are already better done in Hermes, which the desk
 reaches: a skill, a cron job, or an MCP server gives every one of your devices the feature, and
-Hermes can already put widgets on the lock screen, change the colours and show notices through
+Hermes can already put widgets on the home screen, change the colours and show notices through
 the desk's own MCP tools ([configuration.md](configuration.md#hermes)). What is left for the desk
 itself is small:
 
 1. **Quick prompts**: a message you send often ("What's on today?", "Summarise my email") on a
    key, the menu or the one button's long press.
 2. **Widgets the desk fetches by itself**, without Hermes: a public JSON feed shown on the lock
-   screen.
+   screen. (Built since, as one JSON file for each widget: [widgets.md](widgets.md).)
 3. **Things only the desk can do**: a sound when a reply arrives, a GPIO light that follows the
    state, a second button.
 
@@ -42,7 +45,7 @@ every_s = 600
 
 That covers 1 and 2 with no new risk: prompts are messages you could type, and widgets go
 through the same limits as today's (no private or tailnet addresses, size and time caps, the
-lock screen's slots).
+home screen's slots).
 
 **Phase 2, only if something needs it: code, kept apart.** A plugin with a program runs under a
 systemd unit of its own (`DynamicUser=yes`, no access to `/var/lib/lantern`, no network unless

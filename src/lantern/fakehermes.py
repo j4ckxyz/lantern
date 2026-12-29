@@ -79,7 +79,7 @@ CATALOG = {
     "categories": [], "skills": {}, "skill_count": 0,
 }
 
-# What the fake puts on the desk's lock screen when asked (the shapes src/lantern/widgets.py checks).
+# What the fake puts on the desk's home screen when asked (the shapes src/lantern/widgets.py checks).
 DEMO_WIDGETS = [
     {"id": "home", "type": "weather", "title": "Manchester", "latitude": 53.48, "longitude": -2.24, "units": "C"},
     {"id": "tokyo", "type": "clock", "title": "Tokyo", "zone": "Asia/Tokyo"},
@@ -908,10 +908,10 @@ class FakeHermes:
                 {"qid": "q1", "question": "Tea or coffee?", "choices": ["Tea", "Coffee"]},
                 {"qid": "q2", "question": "Anything to go with it?"}]})
             reply = "Noted: " + json.dumps(answer.get("answers"), sort_keys=True)
-        elif ("lock screen" in low or "colours" in low) and any(self.mcp_servers.values()):
+        elif ("home screen" in low or "lock screen" in low or "colours" in low) and any(self.mcp_servers.values()):
             # Like the model would: use the desk's own MCP tools, which change its screen.
             calls = [("desk_status", {})]
-            if "lock screen" in low:
+            if ("home screen" in low or "lock screen" in low):
                 calls.append(("set_widgets", {"widgets": DEMO_WIDGETS}))
             if "colours" in low:
                 calls.append(("set_theme", {"preset": "forest"}))
@@ -922,8 +922,8 @@ class FakeHermes:
                 await asyncio.sleep(0.5)
                 await self._event(ws, "tool.complete", {"tool_id": f"d{n}", "name": name, "duration_s": 0.3,
                                                         "error": bool(result.get("isError"))}, runtime)
-            reply = ("Done. Your lock screen has the weather in Manchester, Tokyo and New York, your inbox and the "
-                     "latest email." if "lock screen" in low else "Done: forest green, from your desk's own presets.")
+            reply = ("Done. Your home screen has the weather in Manchester, Tokyo and New York, your inbox and the "
+                     "latest email." if ("home screen" in low or "lock screen" in low) else "Done: forest green, from your desk's own presets.")
         elif "error" in low:
             await self._stream(ws, runtime, "Let me try that", turn_id, repeat_one=False)
             await self._event(ws, "message.complete", {"text": "", "status": "error",

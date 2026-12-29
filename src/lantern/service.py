@@ -37,6 +37,7 @@ from .deskhost import DeskHost
 from .dashboard import SpeechFallback, Hermes
 from .errors import LanternError, NeedsSignIn, NotReady
 from .links import Blocked, Fetcher
+from .apps import Apps
 from .music import Music
 from .reading import Reading
 from .stt import BYTES_PER_SECOND, MAX_SECONDS, OpenRouter, SttError, to_wav, trim_silence
@@ -195,6 +196,7 @@ class Service:
         self.desk.control, self.desk.details = self.desk_control, self.desk_details
         self.desk.screen_widgets = lambda: next((c.widgets for c in self.clients if c.widgets), None)
         self.music = Music(self.home, self.broadcast, self._music_wanted)
+        self.apps = Apps(self.home, self.broadcast, self._ask_for_app, lambda: self.desk.widgets.desk_values)
         self._hermes_tasks: Set["asyncio.Future[Any]"] = set()  # chats Hermes asked for, waiting on its reply
         self._captures: Dict[str, Tuple[_Client, "asyncio.Future[Dict[str, Any]]"]] = {}
         self._captured_at = -1e9  # when Hermes last asked to see the screen (monotonic)
@@ -245,6 +247,7 @@ class Service:
             await self.desk.start()
 
     async def stop(self) -> None:
+        self.apps.close()
         self._stopping = True
         self._wake.set()
         for task in (self._settings_task, self._quiet_task, *self._hermes_tasks):
@@ -418,6 +421,8 @@ class Service:
                     await self.reload_settings()
             elif self._look_seen is not None:
                 self._refresh_look(self._look_seen[0])  # its file edited
+            self.desk.widgets.check_files()
+            self.apps.check_files()
 
     def _look_name(self, values: Optional[Dict[str, Any]] = None) -> str:
         """The look settings.toml names (its colours setting)."""
@@ -513,6 +518,12 @@ class Service:
             with contextlib.suppress(Exception):
                 await self.conversation.open(profile, None)
 
+    async def _ask_for_app(self, text: str, client: Optional[_Client]) -> None:
+        """A button of a mini app asks Hermes something: as if it were typed on the desk."""
+        self._ready()
+        self.conversation.used()
+        await self.conversation.send(text, style=self._reply_style(), **self._reply_fit(client))
+
     # -- what clients see -----------------------------------------------------------------
 
     def snapshot(self) -> Dict[str, Any]:
@@ -528,12 +539,12 @@ class Service:
             "pairing": self.pairing.public() if self.pairing and self.pairing.state in ("waiting", "working") else None,
             "features": self.features(),
             "widgets": self.desk.widgets.public(), "theme": self.desk.theme, "mcp": dict(self.desk.status),
-            "music": self.music.public(),
+            "music": self.music.public(), "apps": self.apps.public(),
             "hermes": {"reactions_seen": self.reactions_seen},
         }
 
     def _music_wanted(self) -> bool:
-        """Whether to ask Spotify what is playing: only while a lock screen shows it."""
+        """Whether to ask Spotify what is playing: only while a home screen shows it."""
         return self.settings.get("now_playing") is True and self.desk.screen == "lock" and bool(self.clients)
 
     def broadcast(self, msg: Dict[str, Any]) -> None:
@@ -597,6 +608,7 @@ class Service:
                 log.exception("a client failed")
         finally:
             self.clients.discard(client)
+            self.apps.close(client)
             pump.cancel()
             if self._voice is not None and self._voice.client is client and not self._voice.ending:
                 self._voice_cancel(self._voice.id)  # recording for a screen that went away
@@ -844,7 +856,9 @@ class Service:
         if self.state != READY or (self.pairing is not None and self.pairing.state in ("waiting", "working")):
             raise LanternError("The desk is being set up, so it shows nothing to Hermes.")
         if self.desk.screen == "lock":
-            raise LanternError("The desk is locked. Hermes never sees the lock screen.")
+            raise LanternError("The desk is on its home screen, which Hermes never sees.")
+        if self.desk.screen == "app":
+            raise LanternError("The desk is showing one of its owner's apps, which Hermes never sees.")
         now = time.monotonic()
         if now - self._captured_at < CAPTURE_EVERY_S:
             wait = int(CAPTURE_EVERY_S - (now - self._captured_at)) + 1
@@ -954,7 +968,7 @@ class Service:
                 return {}
             return await self.conversation.run_command(text)
         if op == "screen":
-            self.desk.screen = "lock" if msg.get("view") == "lock" else "chat"
+            self.desk.screen = msg["view"] if msg.get("view") in ("lock", "app") else "chat"
             self.music.check()
             return None
         if op == "capture.able":
@@ -981,6 +995,14 @@ class Service:
                 client.widgets = {key: [v for v in msg.get(key) or [] if isinstance(v, str)][:32]
                                   for key in ("draws", "shown", "cut")}
             return None
+        if op == "app.open":
+            return {"app": self.apps.open(str(msg.get("id") or ""), client)}
+        if op == "app.close":
+            self.apps.close(client)
+            return None
+        if op == "app.do":
+            return await self.apps.do(str(msg.get("id") or ""), str(msg.get("rev") or ""), msg.get("control"),
+                                      msg.get("value"), client)
         if op == "widgets.clear":
             self.desk.widgets.set_all([])
             return None

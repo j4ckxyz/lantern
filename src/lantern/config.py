@@ -4,7 +4,7 @@ The desk's state lives under one directory: ``$LANTERN_HOME``, else ``/var/lib/l
 service runs as the ``lantern`` system user on the device, else ``~/.config/lantern``.
 
     config.json       the Hermes address and this device's name
-    spotify.json      the sign-in for what is playing on the lock screen; mode 0600, and only
+    spotify.json      the sign-in for what is playing on the home screen; mode 0600, and only
                       the service and ``lantern spotify`` read it
     credentials.json  the signed-in session (and, if chosen, the password); mode 0600
     openrouter-key    the key for turning speech into text (voice messages); mode 0600, and only
@@ -78,7 +78,7 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "font": "",  # the screen's typeface; empty: Lantern's own
     "mic": "",  # an ALSA capture device for voice messages; empty: the first USB microphone
     "touch_calibration": None,  # six numbers, from calibrating on the screen
-    # The desk offers itself to Hermes as an MCP server, so Hermes can set lock-screen widgets and
+    # The desk offers itself to Hermes as an MCP server, so Hermes can set home-screen widgets and
     # the desk's colours. Turning it off removes the desk from Hermes's MCP servers.
     "hermes_tools": True,
     # Messages typed or spoken on the desk ask Hermes for short (but complete) answers; the chat
@@ -86,11 +86,13 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "short_replies": True,
     # The word budget that note gives Hermes; 0 works it out from the screen that sent the message.
     "short_reply_words": 0,
-    # The lock screen (clock and widgets) after this long without use; 0 never.
+    # The home screen (clock and widgets) after this long without use; 0 never.
     "lock_after_s": 120,
-    # What is playing on Spotify, on the lock screen, once `lantern spotify` has
+    # What is playing on Spotify, on the home screen, once `lantern spotify` has
     # signed the desk in. Until then this does nothing.
     "now_playing": True,
+    # The home screen one widget at a time, large, swiped between; off, small cards beside the clock.
+    "widget_pages": False,
     # Without touch: the key that is the one button ("" for the usual ones: the button on the
     # header, a mouse's left button, a small pad's keys).
     "button": "",
@@ -100,6 +102,14 @@ SETTINGS_DEFAULTS: Dict[str, Any] = {
     "button_press": "next",
     "button_double": "none",
     "button_hold": "talk",
+    # A small USB pad with three keys and a knob: what it sends ("": F13 to F18, from `lantern keypad`), and what each
+    # key does. The knob always moves and its press always chooses.
+    "keypad": "",
+    "keypad_left": "back",
+    "keypad_middle": "home",
+    "keypad_right": "talk",
+    # Movement on the screen: pages sliding, sheets fading in. reduced: changes are cuts.
+    "motion": "full",
 }
 
 def home() -> Path:
@@ -164,10 +174,14 @@ _CHOICES = {
     "button_press": ("next", "ok", "back", "menu", "none"),
     "button_double": ("none", "ok", "next", "back", "menu"),
     "button_hold": ("talk", "ok", "next", "back", "menu", "none"),
+    "keypad_left": ("back", "home", "talk", "menu", "ok", "next", "none"),
+    "keypad_middle": ("home", "back", "talk", "menu", "ok", "next", "none"),
+    "keypad_right": ("talk", "home", "back", "menu", "ok", "next", "none"),
+    "motion": ("full", "reduced"),
     "display_keys": ("", "off"),
     "display_keymap": ("", "gb", "us"),
 }
-_BOOLS = ("now_playing", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
+_BOOLS = ("now_playing", "widget_pages", "read_aloud", "conversations", "hermes_tools", "short_replies", "hermes_screenshots",
           "off_during_quiet")
 _UNIT = {"speech_volume": (0.0, 1.0), "speech_speed": (0.7, 1.6), "brightness": (0.05, 1.0),
          "wake_sensitivity": (0.05, 0.95)}
@@ -230,10 +244,10 @@ RETIRED = ("sounds", "sound_volume", "button_approval", "display_rotate", "displ
 # What Hermes may change through the desk's tools (deskhost.py): how the desk looks, sounds and
 # rests, and how it shows chats. Everything else is the owner's alone, for the reason given, which
 # is what Hermes is told if it tries (docs/configuration.md, "What Hermes may change").
-HERMES_SETTINGS = ("text_size", "theme", "colours", "accent", "font", "speech_volume",
+HERMES_SETTINGS = ("widget_pages", "text_size", "theme", "colours", "accent", "font", "speech_volume",
                    "speech_speed", "read_aloud", "brightness", "dim_after_s", "off_after_s", "quiet_start", "quiet_end",
                    "off_during_quiet", "touch_keyboard", "default_profile", "new_chat_after_s", "conversations", "short_replies",
-                   "short_reply_words", "button_press", "button_double", "button_hold")
+                   "short_reply_words", "motion", "button_press", "button_double", "button_hold")
 _HARDWARE = "It is how the desk's hardware is set up, so it is changed on the desk itself."
 OWNER_ONLY: Dict[str, str] = {
     "lock_after_s": "The lock is the owner's: Hermes can lock the desk, but never keep it from locking.",
@@ -241,6 +255,7 @@ OWNER_ONLY: Dict[str, str] = {
     "hermes_tools": "Which tools Hermes has is the owner's to decide.",
     "hermes_screenshots": "Whether Hermes may see the screen is the owner's to decide, in settings.toml only.",
     "button": "It decides how approvals are answered, which is the owner's alone.",
+    "keypad": _HARDWARE, "keypad_left": _HARDWARE, "keypad_middle": _HARDWARE, "keypad_right": _HARDWARE,
     "stt_model": "Where voice messages are sent is the owner's to decide.",
     "stt_providers": "Where voice messages are sent is the owner's to decide.",
     "stt_language": "Where voice messages are sent is the owner's to decide.",
@@ -291,6 +306,8 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "font": ("screen", "The screen's typeface: a font family installed on the desk, or one in fonts/ "
                        "beside this file. Empty: Lantern's own"),
     "brightness": ("screen", "How bright the backlight is, on a panel whose backlight has levels"),
+    "motion": ("screen", "Movement on the screen: pages that slide and sheets that fade in. reduced: each "
+                         "change is a cut"),
     "touch_keyboard": ("screen", "When the screen offers a keyboard of its own to a touch"),
     "default_profile": ("chats", "The bot (a Hermes profile) the desk talks to"),
     "new_chat_after_s": ("chats", "Seconds with nothing new in the open chat before the desk shows a fresh one "
@@ -301,13 +318,15 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                                "chat itself, shared with the phone and computer, is not changed"),
     "short_reply_words": ("chats", "The most words a short answer should have. 0: as many as the screen "
                                    "shows at once (about 55 on the 2.8 inch panel)"),
-    "now_playing": ("sleep", "Show what is playing on Spotify on the lock screen, where anyone in "
+    "now_playing": ("sleep", "Show what is playing on Spotify on the home screen, where anyone in "
                              "the room can see it. Needs lantern spotify once"),
-    "dim_after_s": ("sleep", "Seconds with nothing new before the screen rests on its lock screen (the "
+    "widget_pages": ("sleep", "Show the home screen's widgets one at a time, each as large as fits, and swipe "
+                              "between them. Off: small cards beside the clock"),
+    "dim_after_s": ("sleep", "Seconds with nothing new before the screen rests on its home screen (the "
                              "clock and widgets), if lock_after_s is not sooner. 0: never"),
     "off_after_s": ("sleep", "Seconds with nothing new before the screen switches off. 0: never"),
-    "lock_after_s": ("sleep", "Seconds without use before the screen shows its lock screen (the clock and "
-                              "widgets): at this or dim_after_s, whichever is sooner. 0: never"),
+    "lock_after_s": ("sleep", "Seconds without use before the screen goes back to its home screen (the clock "
+                              "and widgets): at this or dim_after_s, whichever is sooner. 0: never"),
     "quiet_start": ("sleep", "When quiet hours begin: the screen goes off at dim_after_s, and a "
                              "message in a chat it is not showing does not wake it"),
     "quiet_end": ("sleep", "When quiet hours end. They may run past midnight"),
@@ -339,6 +358,13 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
                               "waiting for a second"),
     "button_hold": ("keys", "What a long hold does, as for a press, or talk: push to talk. One gesture must move "
                             "on and one must choose; Allow once always takes a whole hold"),
+    "keypad": ("keys", "What a small USB pad with three keys and a knob sends: its left, middle and right "
+                       "keys, then the knob turned anticlockwise, turned clockwise and pressed. Empty: f13 to "
+                       "f18, which sudo lantern keypad gives it"),
+    "keypad_left": ("keys", "What the pad's left key does. home goes to the widgets, and from them to the "
+                            "apps, talk is push to talk while it is held, and the rest are as for the button"),
+    "keypad_middle": ("keys", "What the pad's middle key does, as for the left"),
+    "keypad_right": ("keys", "What the pad's right key does, as for the left"),
     "touch_calibration": ("display", "Six numbers lining the touch panel up with the picture, from Line up "
                                      "the stylus in the screen's menu. [] or not set: not calibrated"),
     "display_fb": ("display", "Which framebuffer is the panel: a driver's name such as fb_ili9341, or a "
@@ -353,7 +379,7 @@ SETTINGS_INFO: Dict[str, Tuple[str, str]] = {
     "hermes_tools": ("hermes", "Offer the desk to Hermes as an MCP server, so Hermes can set the lock "
                                "screen's widgets and the desk's colours"),
     "hermes_screenshots": ("hermes", "Let Hermes see a picture of the screen when it asks (look_at_screen). "
-                                     "Never of the lock screen, while the desk is set up, resting or off, or while "
+                                     "Never of the home screen or an app, while the desk is set up, resting or off, or while "
                                      "you type; the screen says so each time. Only this file can turn it on"),
 }
 
@@ -377,6 +403,23 @@ def button_ok(name: str) -> bool:
     name = name.strip().lower()
     code = int(name) if name.isascii() and name.isdigit() else KEY_NAMES.get(name, 0)
     return not name or (0 < code < 0x300 and code not in _TYPING)
+
+
+# Names the ``keypad`` setting takes besides KEY_NAMES and a key's number: keys that type are fine on a
+# pad, since a pad never types.
+PAD_KEY_NAMES: Dict[str, int] = {
+    **KEY_NAMES, "volumedown": 114, "volumeup": 115, "wheelup": 0x300, "wheeldown": 0x301,
+    "up": 103, "down": 108, "left": 105, "right": 106, "enter": 28, "space": 57, "esc": 1, "tab": 15,
+    "backspace": 14, "pageup": 104, "pagedown": 109, "stop": 166, "brightnessup": 225, "brightnessdown": 224,
+    **{c: 16 + i for i, c in enumerate("qwertyuiop")}, **{c: 30 + i for i, c in enumerate("asdfghjkl")},
+    **{c: 44 + i for i, c in enumerate("zxcvbnm")}, **{c: 2 + i for i, c in enumerate("1234567890")},
+}
+
+
+def keypad_ok(value: str) -> bool:
+    """Whether the ``keypad`` setting can be ``value``: empty, or six different keys."""
+    names = value.lower().split()
+    return not names or (len(names) == 6 and len(set(names)) == 6 and all(n in PAD_KEY_NAMES for n in names))
 
 
 GESTURES = ("button_press", "button_double", "button_hold")
@@ -432,6 +475,7 @@ def allowed(key: str) -> str:
         "button": 'a key that never types: "f13" to "f24", "f1" to "f12", "pause", "scrolllock", "insert", '
                   '"menu", "home", "end", "printscreen", "compose", "playpause", "mute", "ok", "select", '
                   '"voice", a key\'s number, or ""',
+        "keypad": 'six keys, such as "a b c volumedown volumeup mute", or ""',
         "touch_calibration": "six numbers, or []",
         "stt_model": 'an OpenRouter model, such as "openai/whisper-large-v3-turbo"',
         "stt_providers": 'a list of OpenRouter providers, such as ["groq", "deepinfra"], or []',
@@ -506,6 +550,10 @@ def check_setting(key: str, value: Any, clamp: bool = False) -> Any:
         if not button_ok(value):
             raise bad
         return value.strip().lower()
+    if key == "keypad":
+        if not keypad_ok(value):
+            raise bad
+        return " ".join(value.lower().split())
     if key == "accent":
         if value in ACCENTS:
             return value
@@ -578,12 +626,14 @@ LABELS: Dict[str, str] = {
     "text_size": "Text size", "theme": "Theme", "colours": "Look", "accent": "Highlight colour", "font": "Typeface",
     "brightness": "Brightness", "touch_keyboard": "On-screen keyboard", "default_profile": "Bot",
     "new_chat_after_s": "New chat after", "conversations": "Many chats", "short_replies": "Short answers",
-    "short_reply_words": "Words in a short answer", "now_playing": "Spotify when locked", "dim_after_s": "Rest after", "off_after_s": "Off after",
-    "lock_after_s": "Lock after", "quiet_start": "Quiet from", "quiet_end": "Quiet until",
+    "short_reply_words": "Words in a short answer", "now_playing": "Spotify on the home screen", "widget_pages": "Widgets as pages", "dim_after_s": "Rest after", "off_after_s": "Off after",
+    "lock_after_s": "Home screen after", "quiet_start": "Quiet from", "quiet_end": "Quiet until",
     "off_during_quiet": "Off all through quiet hours", "read_aloud": "Read replies aloud",
     "speech_volume": "Reading volume", "speech_speed": "Reading speed", "mic": "Microphone", "stt_model": "Speech to text model", "stt_providers": "Speech to text providers",
     "stt_language": "Language you speak", "button": "The one button",
     "button_press": "Button: a press", "button_double": "Button: two presses", "button_hold": "Button: a hold",
+    "keypad": "Keypad's keys", "keypad_left": "Keypad: left key", "keypad_middle": "Keypad: middle key",
+    "keypad_right": "Keypad: right key", "motion": "Movement",
     "touch_calibration": "Touch calibration", "display_fb": "Panel",
     "display_touch": "Touch panel", "display_keys": "Keyboards",
     "display_keymap": "Keyboard layout", "display_backlight": "Backlight",
@@ -596,13 +646,16 @@ _CHOICE_LABELS: Dict[str, Dict[Any, str]] = {
     "theme": {"auto": "Auto (light by day)"},
     **{key: {"ok": "OK", "next": "Next", "back": "Back", "menu": "The menu", "talk": "Talk", "none": "Nothing"}
        for key in ("button_press", "button_double", "button_hold")},
+    **{key: {"home": "Widgets, then apps", "back": "Back", "talk": "Hold to talk", "menu": "The menu", "ok": "OK",
+             "next": "Next", "none": "Nothing"} for key in ("keypad_left", "keypad_middle", "keypad_right")},
+    "motion": {"full": "Full", "reduced": "Reduced"},
     "touch_keyboard": {"auto": "When no keyboard is plugged in", "always": "Always"},
     "display_keys": {"": "Every one plugged in", "off": "None"},
     "display_keymap": {"": "The Pi's own", "gb": "British (gb)", "us": "American (us)"},
 }
 _EMPTY: Dict[str, str] = {
     "font": "Lantern's own", "mic": "The first USB microphone",
-    "button": "The usual ones", "stt_language": "Found by itself", "display_fb": "Found by itself",
+    "button": "The usual ones", "keypad": "F13 to F18", "stt_language": "Found by itself", "display_fb": "Found by itself",
     "display_touch": "Found by itself", "display_backlight": "The panel's own",
 }
 
@@ -714,6 +767,16 @@ def config_dir(base: Optional[Path] = None) -> Path:
 
 def settings_path(base: Optional[Path] = None) -> Path:
     return config_dir(base) / SETTINGS_FILE
+
+
+def widgets_dir(base: Optional[Path] = None) -> Path:
+    """Where the owner's widgets are kept as files, beside settings.toml: /etc/lantern/widgets."""
+    return config_dir(base) / "widgets"
+
+
+def apps_dir(base: Optional[Path] = None) -> Path:
+    """Where the owner's mini apps are kept as files, beside settings.toml: /etc/lantern/apps."""
+    return config_dir(base) / "apps"
 
 
 def themes_dir(base: Optional[Path] = None) -> Path:

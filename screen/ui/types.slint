@@ -34,6 +34,8 @@ export struct MessageData {
     // Hermes is still writing this one
     live: bool,
     error: string,
+    // It has just arrived: it fades in
+    fresh: bool,
 }
 
 export struct ChoiceData {
@@ -96,6 +98,22 @@ export struct PartData {
     size: float,
     lines: int,
     height: float,
+    // A mini app's button or slider: its number, and whether what a button works is on
+    control: int,
+    on: bool,
+}
+
+// An app on the home screen.
+export struct AppTile {
+    id: string,
+    label: string,
+    // An icon's outline, or Hermes's picture
+    icon: string,
+    face: bool,
+    ink: color,
+    has-ink: bool,
+    // Something new there
+    news: bool,
 }
 
 export struct PartCell {
@@ -137,20 +155,20 @@ export struct WidgetData {
     cut: bool,
 }
 
-// What is playing on Spotify, for the lock screen.
+// What is playing on Spotify, for the home screen.
 export struct MusicData {
     shown: bool,
     title: string,
     // The artists, or the podcast
     by: string,
     art: image,
-    // The artwork takes the lock screen; without it, the words show in a card
+    // The artwork takes the home screen; without it, the words show in a card
     has-art: bool,
     art-loaded: bool,
     art-size: length,
 }
 
-// One row of the lock screen: one widget, or two side by side.
+// One row of the home screen: one widget, or two side by side.
 export struct WidgetRow {
     a: WidgetData,
     b: WidgetData,

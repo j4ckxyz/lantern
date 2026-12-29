@@ -1,5 +1,5 @@
 """Hermes looking at the screen (look_at_screen): only when the person turns it on in
-settings.toml, never of the lock screen, while setting up, resting or half typed, at most one
+settings.toml, never of the home screen, while setting up, resting or half typed, at most one
 picture every 10 s, and the screen says so each time."""
 
 from __future__ import annotations
@@ -47,13 +47,13 @@ def test_hermes_sees_the_screen_only_when_allowed(run, short_tmp, desk_ctx, capl
             await screen.wait("notice", after=start, where=lambda e: e["text"] == "Hermes looked at the screen.")
             assert any("Hermes looked at the screen" in r.getMessage() for r in caplog.records)
 
-            # At most one every 10 seconds, and never of the lock screen.
+            # At most one every 10 seconds, and never of the home screen.
             again = await fake.mcp_call("look_at_screen", {})
             assert again["isError"] and "every 10 seconds" in _text(again)
             service._captured_at = -1e9
             await screen.op("screen", view="lock")
             locked = await fake.mcp_call("look_at_screen", {})
-            assert locked["isError"] and "lock screen" in _text(locked)
+            assert locked["isError"] and "home screen" in _text(locked)
             await screen.op("screen", view="chat")
 
             # Turned off again in the file: refused straight away.

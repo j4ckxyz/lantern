@@ -1,14 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The parts of a custom widget, each with one fixed drawing (screen/src/parts.rs fills them in and
 // works out their sizes). Hermes chooses the parts and their words, never how they are drawn.
-import { Palette, Metrics } from "theme.slint";
+import { Palette, Metrics, Motion } from "theme.slint";
 import { PartData, PartRow } from "types.slint";
 
 export global Charts {
     pure callback line([float], length, length) -> string;
 }
 
-component Icon inherits Path {
+// A mini app's controls (screen/src/applet.rs): which has the focus, a slider while it is being moved,
+// and what a finger does to them.
+export global Working {
+    in property <int> focus: -1;
+    // The focused slider moves with the knob
+    in property <bool> held;
+    // The slider being moved, where it is (0 to 1) and what it says: ahead of what the service knows
+    in property <int> moving: -1;
+    in property <float> moving-to;
+    in property <string> moving-says;
+    callback press(int);
+    callback slide(/* control */ int, /* along */ float, /* let go */ bool);
+}
+
+export component Icon inherits Path {
     viewbox-width: 24;
     viewbox-height: 24;
     stroke-width: 1.5px;
@@ -19,8 +33,10 @@ component Part inherits VerticalLayout {
     in property <PartData> p;
     in property <color> ink;
     in property <bool> has-ink;
+    in property <float> big;
     property <bool> mini: Metrics.layout == "mini";
-    property <length> meta: mini ? 11px : 12px;
+    property <length> meta: big > 0 ? 14px * big : mini ? 11px : 12px;
+    property <length> line: big > 0 ? 24px * big : mini ? 20px : 26px;
     property <color> accent: has-ink ? ink : Palette.accent;
     // "normal" is the text's own colour, or the widget's accent on its numbers
     pure function tone(plain: color) -> color {
@@ -43,7 +59,7 @@ component Part inherits VerticalLayout {
             text: root.p.text;
             color: root.tone(Palette.text);
             font-size: root.p.size * 1px;
-            font-weight: root.p.size >= 16 ? 600 : 400;
+            font-weight: root.p.size >= 16 * max(1, root.big) ? 600 : 400;
             wrap: root.p.lines > 1 ? word-wrap : no-wrap;
             overflow: elide;
             height: root.p.lines * ceil(root.p.size * 1.25) * 1px;
@@ -87,7 +103,7 @@ component Part inherits VerticalLayout {
         if root.p.trend != "": Text {
             text: root.p.trend;
             color: Palette.text-2;
-            font-size: root.mini ? 12px : 15px;
+            font-size: root.big > 0 ? 22px * root.big : root.mini ? 12px : 15px;
             vertical-alignment: center;
             horizontal-stretch: 0;
         }
@@ -115,13 +131,15 @@ component Part inherits VerticalLayout {
             }
         }
         Rectangle {
-            height: 6px;
-            border-radius: 3px;
+            height: root.big > 0 ? 10px * root.big : 6px;
+            border-radius: self.height / 2;
             background: Palette.surface-3;
             Rectangle {
                 x: 0;
-                width: parent.width * root.p.value;
-                border-radius: 3px;
+                property <float> value: root.p.value;
+                animate value { duration: 400ms * Motion.local; easing: ease-out; }
+                width: parent.width * self.value;
+                border-radius: self.height / 2;
                 background: root.tone(root.accent);
             }
         }
@@ -160,7 +178,7 @@ component Part inherits VerticalLayout {
     }
     if root.p.kind == "list": VerticalLayout {
         for item[i] in root.p.items: Rectangle {
-            height: root.mini ? 20px : 26px;
+            height: root.line;
             if i > 0: Rectangle {
                 y: 0;
                 height: 1px;
@@ -171,7 +189,7 @@ component Part inherits VerticalLayout {
                 Text {
                     text: item.text;
                     color: Palette.text;
-                    font-size: Metrics.fs-small;
+                    font-size: root.big > 0 ? 15px * root.big : Metrics.fs-small;
                     font-weight: 500;
                     overflow: elide;
                     vertical-alignment: center;
@@ -205,6 +223,105 @@ component Part inherits VerticalLayout {
             image-fit: fill;
         }
     }
+    if root.p.kind == "button": Rectangle {
+        height: root.p.height * 1px;
+        property <bool> focused: Working.focus == root.p.control;
+        property <bool> strong: root.p.on || root.p.tone == "accent";
+        property <color> words: root.p.on ? (Palette.dark ? #000000 : #ffffff) : root.p.tone == "accent" && !root.has-ink ? Palette.accent : root.tone(Palette.text);
+        border-radius: min(self.height / 2, 14px * max(1, root.big));
+        background: ta.pressed ? Palette.surface-3 : root.p.on ? root.accent : root.p.tone == "accent" ? root.accent.with-alpha(0.16) : Palette.surface-2;
+        border-width: focused ? 2px : 1px;
+        border-color: focused ? Palette.text : strong ? transparent : Palette.line;
+        animate background { duration: 120ms * Motion.local; }
+        HorizontalLayout {
+            alignment: center;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 7px;
+            if root.p.icon != "": Icon {
+                y: (parent.height - self.height) / 2;
+                width: root.p.size * 1.15px;
+                height: self.width;
+                stroke-width: 1.8px;
+                commands: root.p.icon;
+                stroke: words;
+            }
+            Text {
+                text: root.p.text;
+                color: words;
+                font-size: root.p.size * 1px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        ta := TouchArea {
+            clicked => {
+                Working.press(root.p.control);
+            }
+        }
+    }
+    if root.p.kind == "slider": slider := VerticalLayout {
+        property <bool> focused: Working.focus == root.p.control;
+        property <bool> live: Working.moving == root.p.control;
+        property <float> along: live ? Working.moving-to : root.p.value;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.p.text;
+                color: Palette.text;
+                font-size: root.meta;
+                font-weight: 500;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: slider.live ? Working.moving-says : root.p.unit;
+                color: Palette.text-2;
+                font-size: root.meta;
+                font-weight: 600;
+                horizontal-stretch: 0;
+            }
+        }
+        track := Rectangle {
+            height: root.p.size * 1px;
+            border-radius: min(self.height / 2, 14px * max(1, root.big));
+            clip: true;
+            background: Palette.surface-2;
+            border-width: slider.focused ? 2px : 1px;
+            border-color: slider.focused ? (Working.held ? root.accent : Palette.text) : Palette.line;
+            Rectangle {
+                x: 0;
+                width: parent.width * slider.along;
+                background: root.tone(root.accent).with-alpha(slider-ta.pressed || (slider.focused && Working.held) ? 1 : 0.8);
+            }
+            // The edge to take hold of.
+            Rectangle {
+                x: clamp(parent.width * slider.along - 7px, 5px, parent.width - 9px);
+                width: 3px;
+                height: parent.height * 0.5;
+                border-radius: 1.5px;
+                background: Palette.dark ? #ffffff : #14162a;
+                opacity: 0.85;
+            }
+            slider-ta := TouchArea {
+                function at(done: bool) {
+                    Working.slide(root.p.control, clamp(self.mouse-x / self.width, 0, 1), done);
+                }
+                moved => {
+                    self.at(false);
+                }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.at(false);
+                    } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        self.at(true);
+                    }
+                }
+            }
+        }
+    }
     if root.p.kind == "divider": Rectangle {
         height: 5px;
         Rectangle {
@@ -226,9 +343,11 @@ export component WidgetParts inherits VerticalLayout {
     in property <[PartRow]> rows;
     in property <color> ink;
     in property <bool> has-ink;
+    // With the screen to itself: how large (parts.rs's Space), and spread down it
+    in property <float> big;
     property <length> gap: Metrics.layout == "mini" ? 4px : 7px;
     spacing: gap;
-    alignment: start;
+    alignment: big > 0 && rows.length > 1 ? space-between : start;
     for r in root.rows: HorizontalLayout {
         spacing: 8px;
         for c in r.cells: VerticalLayout {
@@ -242,6 +361,7 @@ export component WidgetParts inherits VerticalLayout {
                 p: p;
                 ink: root.ink;
                 has-ink: root.has-ink;
+                big: root.big;
             }
         }
     }

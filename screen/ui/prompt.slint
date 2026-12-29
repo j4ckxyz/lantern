@@ -19,6 +19,13 @@ export component PromptCard inherits Rectangle {
     property <bool> holding;
     property <bool> approval: p.kind == "approval";
 
+    // It fades in, and answers nothing until it is armed.
+    property <float> there: 0;
+    animate there { duration: 200ms * Motion.local; easing: ease-out; }
+    init => {
+        self.there = 1;
+    }
+    opacity: self.there;
     background: Palette.surface;
     border-radius: Metrics.radius + 2px;
     border-width: 1px;

@@ -1,4 +1,4 @@
-"""What is playing on Spotify: the sign-in, asking, and what reaches the lock screen."""
+"""What is playing on Spotify: the sign-in, asking, and what reaches the home screen."""
 
 from __future__ import annotations
 

@@ -13,6 +13,23 @@ use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, 
 pub struct Space {
     pub mini: bool,
     pub width: f32,
+    /// A widget with the screen to itself: how large, 1 being the small panel's. 0 for a card.
+    pub big: f32,
+    /// On a page: shorter charts, so that everything fits.
+    pub tight: bool,
+    /// Room to spare, for each button and slider to be taller by.
+    pub grow: f32,
+}
+
+impl Space {
+    /// The size of captions, units and labels.
+    pub fn meta(&self) -> f32 {
+        match (self.big > 0.0, self.mini) {
+            (true, _) => 14.0 * self.big,
+            (false, true) => 11.0,
+            (false, false) => 12.0,
+        }
+    }
 }
 
 const COLUMN_GAP: f32 = 8.0;
@@ -54,6 +71,13 @@ pub fn icon_path(name: &str) -> Option<&'static str> {
         "sun" => "M8 12 A4 4 0 1 1 16 12 A4 4 0 1 1 8 12 M12 2 L12 4 M12 20 L12 22 M2 12 L4 12 M20 12 L22 12 M5 5 L6.4 6.4 M17.6 17.6 L19 19 M5 19 L6.4 17.6 M17.6 6.4 L19 5",
         "thermometer" => "M9 14 L9 5 A3 3 0 0 1 15 5 L15 14 A5 5 0 1 1 9 14 Z M12 9 L12 17",
         "train" => "M5 3 L19 3 L19 17 L5 17 Z M5 11 L19 11 M8 14 L8.1 14 M16 14 L16.1 14 M8 17 L5 22 M16 17 L19 22",
+        "bulb" => "M9 18 L15 18 M10 21 L14 21 M9 18 L9 15 A7 7 0 1 1 15 15 L15 18",
+        "chat" => "M4 4 L20 4 L20 16 L11 16 L6 20 L6 16 L4 16 Z M8 8.5 L16 8.5 M8 12 L13 12",
+        "minus" => "M5 12 L19 12",
+        "play" => "M7 4 L20 12 L7 20 Z",
+        "plus" => "M12 5 L12 19 M5 12 L19 12",
+        "power" => "M12 3 L12 12 M7 6 A8 8 0 1 0 17 6",
+        "sliders" => "M3 7 L13 7 M19 7 L21 7 M3 17 L5 17 M11 17 L21 17 M13 7 A3 3 0 1 1 19 7 A3 3 0 1 1 13 7 M5 17 A3 3 0 1 1 11 17 A3 3 0 1 1 5 17",
         "wifi" => "M2 9 A15 15 0 0 1 22 9 M5.5 13 A10 10 0 0 1 18.5 13 M9 16.5 A5 5 0 0 1 15 16.5 M12 20 L12 20.1",
         _ => return None,
     })
@@ -90,7 +114,8 @@ fn lines(text: &str, size: f32, width: f32) -> f32 {
 /// A part with its size and its height worked out, or None for one this screen cannot draw.
 fn part(p: &Value, s: Space) -> Option<PartData> {
     let kind = p.get("type").and_then(Value::as_str)?;
-    let meta = if s.mini { 11.0 } else { 12.0 };
+    let meta = s.meta();
+    let big = s.big > 0.0;
     let mut out = PartData {
         kind: kind.into(),
         tone: words(p, "tone"),
@@ -103,6 +128,9 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
         "text" => {
             out.text = words(p, "text");
             let size = match (p.get("size").and_then(Value::as_str), s.mini) {
+                (Some("small"), _) if big => meta,
+                (Some("large"), _) if big => 22.0 * s.big,
+                _ if big => 15.0 * s.big,
                 (Some("small"), true) => 11.0,
                 (Some("small"), false) => 12.0,
                 (Some("large"), true) => 16.0,
@@ -126,9 +154,16 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
             }
             .into();
             // The largest size its value fits on one line at.
-            let sizes: &[f32] = if s.mini { &[20.0, 17.0, 15.0, 13.0, 11.0] } else { &[28.0, 24.0, 20.0, 16.0, 13.0] };
+            let large = [54.0, 46.0, 38.0, 30.0, 24.0, 18.0].map(|n| n * s.big);
+            let sizes: &[f32] = if big {
+                &large
+            } else if s.mini {
+                &[20.0, 17.0, 15.0, 13.0, 11.0]
+            } else {
+                &[28.0, 24.0, 20.0, 16.0, 13.0]
+            };
             let extra = if out.unit.is_empty() { 0.0 } else { wide(&out.unit, meta) + 4.0 }
-                + if out.trend.is_empty() { 0.0 } else { 16.0 };
+                + if out.trend.is_empty() { 0.0 } else { 16.0_f32.max(26.0 * s.big) };
             let fits = |size: &&f32| {
                 let icon = if out.icon.is_empty() { 0.0 } else { (*size * 0.8).max(13.0) + 5.0 };
                 wide(&out.text, **size) * 1.1 + extra + icon <= s.width
@@ -141,7 +176,7 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
             out.text = words(p, "label");
             out.unit = words(p, "note");
             let label = if out.text.is_empty() && out.unit.is_empty() { 0.0 } else { (meta * 1.25_f32).ceil() + 3.0 };
-            out.height = label + 6.0;
+            out.height = label + if big { 10.0 * s.big } else { 6.0 };
         }
         "chart" => {
             let points: Vec<f32> = p
@@ -153,7 +188,13 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
                 .collect();
             out.bars = p.get("kind").and_then(Value::as_str) == Some("bars");
             out.points = ModelRc::new(VecModel::from(points));
-            out.size = if s.mini { 30.0 } else { 44.0 };
+            out.size = if big {
+                (if s.tight { 32.0 } else { 50.0 }) * s.big
+            } else if s.mini {
+                30.0
+            } else {
+                44.0
+            };
             out.height = out.size + if caption > 0.0 { caption + 2.0 } else { 0.0 };
         }
         "list" => {
@@ -175,20 +216,61 @@ fn part(p: &Value, s: Space) -> Option<PartData> {
         }
         "pixels" => {
             let (image, cols, rows) = picture(p)?;
-            let scale = (PICTURE / rows as f32).min(s.width / cols as f32).floor().clamp(1.0, 8.0);
+            let tall = if big { 120.0 * s.big } else { PICTURE };
+            let scale = (tall / rows as f32).min(s.width / cols as f32).floor().clamp(1.0, 8.0);
             out.image = image;
             out.size = cols as f32 * scale;
             out.height = rows as f32 * scale;
         }
         "divider" => out.height = 5.0,
+        "button" => {
+            out.text = words(p, "label");
+            out.control = p.get("control").and_then(Value::as_i64)? as i32;
+            out.on = p.get("on").and_then(Value::as_bool) == Some(true);
+            let icon = if out.icon.is_empty() { 0.0 } else { 26.0 };
+            out.size = 15.0 * s.big.max(1.0) * if big { s.big.clamp(0.87, 1.0) } else { 1.0 };
+            while out.size > 10.0 && wide(&out.text, out.size) + icon + 20.0 > s.width {
+                out.size -= 1.0;
+            }
+            out.height = control_height(s);
+        }
+        "slider" => {
+            let number = |k: &str, or: f64| p.get(k).and_then(Value::as_f64).unwrap_or(or);
+            let (min, max, value) = (number("min", 0.0), number("max", 100.0), number("value", 0.0));
+            out.text = words(p, "label");
+            out.unit = crate::applet::reading(value, min, max, words(p, "unit").as_str()).into();
+            out.control = p.get("control").and_then(Value::as_i64)? as i32;
+            out.value = ((value - min) / (max - min)).clamp(0.0, 1.0) as f32;
+            out.size = control_height(s);
+            out.height = out.size + (meta * 1.25).ceil() + 3.0;
+        }
         _ => return None,
     }
     Some(out)
 }
 
+/// A button, or a slider's track: never too small for a finger on a resistive panel.
+fn control_height(s: Space) -> f32 {
+    (42.0 * s.big).max(32.0).round() + s.grow
+}
+
+/// The numbers of the controls among these rows.
+pub fn controls(rows: &[PartRow]) -> Vec<usize> {
+    let cells = rows.iter().flat_map(|r| r.cells.iter().collect::<Vec<_>>());
+    let parts = cells.flat_map(|c| c.parts.iter().collect::<Vec<_>>());
+    parts.filter(|p| p.kind == "button" || p.kind == "slider").map(|p| p.control as usize).collect()
+}
+
+/// How many of these rows have a control in them.
+pub fn rows_of_controls(rows: &[PartRow]) -> usize {
+    rows.iter().filter(|r| !controls(std::slice::from_ref(*r)).is_empty()).count()
+}
+
 /// One line of a list.
 pub fn line_height(s: Space) -> f32 {
-    if s.mini {
+    if s.big > 0.0 {
+        24.0 * s.big
+    } else if s.mini {
         20.0
     } else {
         26.0
@@ -318,7 +400,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const S: Space = Space { mini: true, width: 136.0 };
+    const S: Space = Space { mini: true, width: 136.0, big: 0.0, tight: false, grow: 0.0 };
 
     fn all(v: Value) -> Vec<PartRow> {
         rows(v.as_array().unwrap(), S)

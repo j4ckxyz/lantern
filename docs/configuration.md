@@ -19,7 +19,7 @@ should read [The settings file](#the-settings-file) and then
 | The Hermes address, and the desk's name | `lantern setup <address> [--name Desk]` |
 | Who the desk is signed in as | `lantern signin`, `lantern signout` |
 | Voice messages: the OpenRouter key | `lantern stt-key` (it asks; never on the command line) |
-| What is playing on Spotify, on the lock screen | `lantern spotify` once ([more](#spotify-on-the-lock-screen)); off with `lantern config set now_playing=false` |
+| What is playing on Spotify, on the home screen | `lantern spotify` once ([more](#spotify-on-the-home-screen)); off with `lantern config set now_playing=false` |
 | Lining touch up with the picture | **Line up the stylus** in the screen's menu |
 | Whether Hermes may see the screen | `hermes_screenshots = true` in the file ([off unless you turn it on](#letting-hermes-see-the-screen)) |
 | What Hermes may change for you, and what it never can | [What Hermes may change](#what-hermes-may-change) |
@@ -86,16 +86,16 @@ defaults, your files go over it, and an update replaces only its own layer.
 | Layer | Where | Changed by | An update |
 |---|---|---|---|
 | **The desk's own** | Inside the release: every setting's default, the looks (`looks/*.toml`), Terminus | each update | replaces it |
-| **Yours** | `/etc/lantern/`: `settings.toml`, `themes/`, `fonts/` | you, an agent with a shell, `lantern config`, the screens (settings only) | never changes it ([below](#a-new-layout)) |
+| **Yours** | `/etc/lantern/`: `settings.toml`, `themes/`, `fonts/`, `widgets/`, `apps/` | you, an agent with a shell, `lantern config`, the screens (settings only) | never changes it ([below](#a-new-layout)) |
 | **Hermes's** | `/var/lib/lantern/theme.json`, `widgets.json` | Hermes, through the desk's tools, every value checked | keeps it |
-| **Secrets** | `/var/lib/lantern/credentials.json`, `openrouter-key`, `spotify.json` (mode 0600, folder 0700) | `lantern signin`, `lantern stt-key`, `lantern spotify` | keeps it |
+| **Secrets** | `/var/lib/lantern/credentials.json`, `openrouter-key`, `spotify.json`, `home-assistant.json` (mode 0600, folder 0700) | `lantern signin`, `lantern stt-key`, `lantern spotify`, `lantern home-assistant` | keeps it |
 
 A file of yours with the same name as one of the desk's own replaces it (`themes/ocean.toml`
 replaces the shipped ocean); `lantern config looks` says which is which.
 
 **What can change what.** Only you can change a setting: at the touch screen, or over SSH with
 `lantern config` or an editor. Hermes reaches the desk only through its tools, which set colours,
-lock-screen widgets and short notices, each checked; they cannot change a setting (when the lock
+home-screen widgets and short notices, each checked; they cannot change a setting (when the home
 screen comes on, whether Hermes may use the desk, who the desk talks to), read the chats or reach
 a secret. The one thing they can read is a picture of the screen, and only once you
 [turn that on](#letting-hermes-see-the-screen) in the file. Nothing in `/etc/lantern` is secret, so a key pasted there by mistake is refused and
@@ -253,7 +253,7 @@ Colours are `#rrggbb`. The desk works out text colours itself, and checks every 
 Hermes's: a file it cannot use leaves the desk's own look, and `lantern config check` says why.
 Edits show within a few seconds. A file named like one of the desk's own looks replaces it.
 
-**Widgets of their own colour.** A look can give lock-screen widgets colours of their own, by a
+**Widgets of their own colour.** A look can give home-screen widgets colours of their own, by a
 widget's id or by its type (`clock`, `weather`, `stat`, `text`, `list`, `progress`, `image`, `system`, `custom`): an `accent`
 for its title and big number, and a `background` for its card, which must stay dark enough for
 its words to read (in the light theme it becomes a hint of that colour).
@@ -270,13 +270,18 @@ accent = "#7ad7ff"
 Hermes can do the same for one widget (its `style`, when it sets it) or for many (`widgets` in
 `set_theme`). A widget's own style goes over its id's, which goes over its type's.
 
+**Widgets of your own.** A small JSON file in `/etc/lantern/widgets/` is a widget: a number from a public web
+address, how it changes day by day, a list, a countdown. It needs no Hermes, and Hermes can neither see nor change
+it. [widgets.md](widgets.md) is the guide, and `lantern config check` checks the files. `widget_pages` shows
+widgets one at a time, large, to swipe between.
+
 **Widgets Hermes designs.** Ask Hermes for a widget the ready-made types do not cover and it lays one out itself, as
 a `custom` widget, through the desk's own tools: no change to Lantern, and nothing to install. It picks from fixed
 parts (words, a big number, a bar, a chart, a list, a tiny picture, a clock, a countdown, columns) and names the
 values that go in them. Those are pushed by Hermes, fetched by the desk from a public JSON address, or read from this
 computer, which offers only its processor, memory, storage, temperature and uptime. A widget is data, checked before
 it is shown: it cannot run anything, read a file, reach your network or carry a link, and Hermes is told if it does
-not fit. The lock screen can be read by anyone in the room.
+not fit. The home screen can be read by anyone in the room.
 
 **Hermes can choose colours too**, through the desk's tools (`hermes_tools`). They go over the
 look, and the last one chosen wins: Hermes's colours (its widgets' too) stay until you choose or
@@ -325,6 +330,7 @@ How the desk looks.
 | `accent` | "amber", "green", "blue" or "white", or a colour like "#3fb6ff" that reads on black | `"amber"` | The highlight colour, when the look does not set one |
 | `font` | a font family's name, such as "Atkinson Hyperlegible", or "" | `""` | The screen's typeface: a font family installed on the desk, or one in fonts/ beside this file. Empty: Lantern's own |
 | `brightness` | a number from 0.05 to 1 | `0.8` | How bright the backlight is, on a panel whose backlight has levels |
+| `motion` | "full" or "reduced" | `"full"` | Movement on the screen: pages that slide and sheets that fade in. reduced: each change is a cut |
 | `touch_keyboard` | "auto" or "always" | `"auto"` | When the screen offers a keyboard of its own to a touch |
 
 ### `[chats]`
@@ -345,19 +351,20 @@ Resting, switching off and quiet hours.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `now_playing` | true or false | `true` | Show what is playing on Spotify on the lock screen, where anyone in the room can see it. Needs lantern spotify once ([more](#spotify-on-the-lock-screen)) |
-| `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the screen rests on its lock screen (the clock and widgets), if lock_after_s is not sooner. 0: never |
+| `now_playing` | true or false | `true` | Show what is playing on Spotify on the home screen, where anyone in the room can see it. Needs lantern spotify once ([more](#spotify-on-the-home-screen)) |
+| `widget_pages` | true or false | `false` | Show the home screen's widgets one at a time, each as large as fits, and swipe between them. Off: small cards beside the clock ([more](widgets.md)) |
+| `dim_after_s` | seconds, from 0 to 86400 | `120` | Seconds with nothing new before the screen rests on its home screen (the clock and widgets), if lock_after_s is not sooner. 0: never |
 | `off_after_s` | seconds, from 0 to 86400 | `600` | Seconds with nothing new before the screen switches off. 0: never |
-| `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the screen shows its lock screen (the clock and widgets): at this or dim_after_s, whichever is sooner. 0: never |
+| `lock_after_s` | seconds, from 0 to 86400 | `120` | Seconds without use before the screen shows its home screen (the clock and widgets): at this or dim_after_s, whichever is sooner. 0: never |
 | `quiet_start` | a time, "HH:MM" | `"23:00"` | When quiet hours begin: the screen goes off at dim_after_s, and a message in a chat it is not showing does not wake it |
 | `quiet_end` | a time, "HH:MM" | `"07:00"` | When quiet hours end. They may run past midnight |
 | `off_during_quiet` | true or false | `false` | Keep the screen off for the whole of quiet hours, even with a question waiting: nothing from Hermes lights it, and a touch, key or press lights it for 30 seconds |
 
-#### Spotify on the lock screen
+#### Spotify on the home screen
 
-The lock screen can show what you are playing on Spotify: the artwork alone, as
+The home screen can show what you are playing on Spotify: the artwork alone, as
 large as fits, with a small clock and Spotify's mark. It takes the place of Hermes's widgets, which
-come back when the music stops. With no artwork, or if it won't load, the title and the artist show
+come back when the music stops. With `widget_pages` it is the first page instead, and the widgets are a swipe away. With no artwork, or if it won't load, the title and the artist show
 in a card above the widgets instead. The desk asks Spotify itself, about every ten seconds and only while the lock
 screen shows, so it costs nothing on OpenRouter and does not involve Hermes.
 
@@ -371,7 +378,7 @@ app does for both (its redirect address is `http://127.0.0.1:43827/spotify/callb
 - **What the desk holds.** A sign-in for one permission, `user-read-currently-playing`. It sees
   what is playing. It cannot control playback, or read your playlists, library or account. If
   Spotify ever gives it more than that, `lantern spotify` says so and asks before keeping it.
-- **Who can see it.** Anyone who can see the desk, as the lock screen has no password. To turn it
+- **Who can see it.** Anyone who can see the desk, as the home screen has no password. To turn it
   off: "Spotify when locked" in the menu, or `lantern config set now_playing=false`. To forget the
   sign-in: `lantern spotify --clear`. Hermes can do neither.
 - **How long it lasts.** Spotify ends every sign-in after six months; `lantern spotify` makes a new
@@ -481,6 +488,10 @@ A button or a keyboard, for a screen without touch.
 | `button_press` | "next", "ok", "back", "menu" or "none" | `"next"` | What a press of the button does. ok chooses, next moves on, back goes back, menu opens the menu, none does nothing |
 | `button_double` | "none", "ok", "next", "back" or "menu" | `"none"` | What two quick presses do, as for a press. none: a press acts at once, not waiting for a second |
 | `button_hold` | "talk", "ok", "next", "back", "menu" or "none" | `"talk"` | What a long hold does, as for a press, or talk: push to talk. One gesture must move on and one must choose; Allow once always takes a whole hold |
+| `keypad` | six keys, such as "a b c volumedown volumeup mute", or "" | `""` | What a small USB pad with three keys and a knob sends: its left, middle and right keys, then the knob turned anticlockwise, turned clockwise and pressed. Empty: f13 to f18, which sudo lantern keypad gives it |
+| `keypad_left` | "back", "home", "talk", "menu", "ok", "next" or "none" | `"back"` | What the pad's left key does. home goes to the home screen's widgets and back to the chat, talk is push to talk while it is held, and the rest are as for the button |
+| `keypad_middle` | "home", "back", "talk", "menu", "ok", "next" or "none" | `"home"` | What the pad's middle key does, as for the left |
+| `keypad_right` | "talk", "home", "back", "menu", "ok", "next" or "none" | `"talk"` | What the pad's right key does, as for the left |
 
 #### The one button's gestures
 
@@ -488,14 +499,14 @@ The one button ([native-ui.md](native-ui.md)) has three gestures: a press, two
 quick presses (the second within 0.3 s of letting go of the first), and a hold (0.4 s). Each does
 one of five things, and what that means depends on where you are:
 
-| | Chat | Lock screen | Menu and chats | A question | An approval |
-|---|---|---|---|---|---|
-| `ok` | The menu | Opens it | Chooses | Answers | Answers; Allow once then waits for a hold |
-| `next` | The menu | Opens it | The next row | The next choice | The next choice |
-| `back` | Stops the reply; on a new chat, the earlier one | Opens it | Back a step | Nothing | Deny |
-| `menu` | The menu | Opens it, then the menu | The next row | The next choice | The next choice |
-| `talk` (hold only) | Push to talk | Push to talk | Chooses | The answering hold | The answering hold |
-| `none` | Nothing | Nothing | Nothing | Nothing | Nothing |
+| | Chat | Home screen | A mini app | Menu and chats | A question | An approval |
+|---|---|---|---|---|---|---|
+| `ok` | The menu | Opens the app in focus; on a widget, goes to its app or to the apps | Works the control in focus | Chooses | Answers | Answers; Allow once then waits for a hold |
+| `next` | The menu | The next page or app, and round | The next control | The next row | The next choice | The next choice |
+| `back` | Stops the reply; on a new chat, the earlier one; otherwise the home screen | From the apps to the widgets | Back to the home screen | Back a step | Nothing | Deny |
+| `menu` | The menu | Settings | Settings | The next row | The next choice | The next choice |
+| `talk` (hold only) | Push to talk | Push to talk; on an app other than Hermes, opens it | Works the control in focus | Chooses | The answering hold | The answering hold |
+| `none` | Nothing | Nothing | Nothing | Nothing | Nothing | Nothing |
 
 A picture shown whole closes with any of them but `none`. As it comes, a press moves on and a hold talks (and chooses in a list). For a pad where a press
 cancels, two presses are OK and a hold opens the menu:
@@ -527,6 +538,52 @@ Space and Enter, with nothing typed, keep a tap (the picture just sent) and a ho
 talk), whatever the button does. A one-key USB pad usually shows up as a whole keyboard: set it to
 send a key that never types, such as F13, and put that in `button`.
 
+#### A keypad with a knob
+
+A small USB pad with three keys and a knob (sold as a macro keypad; `lsusb` shows `1189:8890`) works
+the whole desk. Plug it in and give its controls keys of their own, once: they are kept in the pad.
+
+```sh
+sudo lantern keypad
+```
+
+As they are sold, every control may send the same letter, and nothing on the desk can tell them apart
+until this is done. It writes over what the pad sent before, which cannot be read back. A pad never
+types on the desk, whatever it sends.
+
+It also sets the lights under the keys, which run through their colours as sold, to stay dark until a
+key is pressed and then light it. To change only the lights:
+
+```sh
+sudo lantern keypad --lights press     # or rainbow, or off
+```
+
+Those three are all the pad can do by itself. It chooses the colours, and the desk cannot light one key
+or show something with them: that would take other firmware in the pad.
+
+| | Home screen | A mini app | Hermes | Menu and chats | An approval |
+|---|---|---|---|---|---|
+| Turn the knob | Along the widgets, then from app to app | Its slider, or from control to control ([more](apps.md#getting-around)) | Scrolls | Moves | Moves between Deny and Allow once |
+| Press the knob | Opens the app in focus; on a widget, goes to its app or to the apps | Works its button, or the control in focus | The menu | Chooses | Answers Deny; Allow once needs the whole hold |
+| Left key (`back`) | From the apps to the widgets | Back to the home screen | Stops the reply, or goes to the home screen | Back a step | Deny |
+| Middle key (`home`) | From the widgets to the apps, and back | The widgets | The widgets | The widgets | Nothing |
+| Right key (`talk`) | Hold to talk to Hermes | Hold to talk to Hermes | Hold to talk | Hold: chooses | The answering hold |
+
+The rules are the button's: the first touch of a resting desk only wakes it, but a turn of the knob on
+a dimmed home screen also moves along it, as a swipe does; an approval starts on Deny; and nothing but
+a hold of one whole second allows. The knob does nothing while it, or a key, is held down, so pressing
+it cannot also move the choice.
+
+For a pad that already sends keys of its own, `keypad` names all six: the left, middle and right keys,
+then the knob turned anticlockwise, turned clockwise and pressed. Letters and digits are fine there,
+and `wheelup` and `wheeldown` for a knob that scrolls:
+
+```toml
+[keys]
+keypad = "a b c volumedown volumeup mute"
+keypad_right = "menu"
+```
+
 ### `[display]`
 
 The panel. Read as the screen starts: sudo systemctl restart lantern-screen.
@@ -546,8 +603,8 @@ What the desk offers Hermes.
 
 | Setting | Takes | Default | What it does |
 |---|---|---|---|
-| `hermes_tools` | true or false | `true` | Offer the desk to Hermes as an MCP server, so Hermes can set the lock screen's widgets and the desk's colours |
-| `hermes_screenshots` (file only) | true or false | `false` | Let Hermes see a picture of the screen when it asks (look_at_screen). Never of the lock screen, while the desk is set up, resting or off, or while you type; the screen says so each time. Only this file can turn it on |
+| `hermes_tools` | true or false | `true` | Offer the desk to Hermes as an MCP server, so Hermes can set the home screen's widgets and the desk's colours |
+| `hermes_screenshots` (file only) | true or false | `false` | Let Hermes see a picture of the screen when it asks (look_at_screen). Never of the home screen, while the desk is set up, resting or off, or while you type; the screen says so each time. Only this file can turn it on |
 
 ### Letting Hermes see the screen
 
@@ -557,7 +614,7 @@ turn it on, and only the file can: not the screen's Settings, and nothing Hermes
 
 Even when it is on, the desk says no:
 
-- on the lock screen, which is yours, not Hermes's;
+- on the home screen or in one of your apps, which are yours, not Hermes's;
 - while the desk is being set up, or shows a pairing code;
 - while the screen is resting or dark (nobody is looking, so there is nothing to check);
 - while something is typed and not sent, or a voice message is being recorded;
@@ -578,13 +635,13 @@ typing, to do what you could do on the desk's keyboard:
 
 | Ask for | Hermes's tool | What happens |
 |---|---|---|
-| "Lock the desk", "turn the screen off" | `lock_screen` | The lock screen (or, with `screen_off`, a dark screen) at once. Only you end it, with a touch or a key: no tool unlocks the desk. A question or an approval for you still shows |
+| "Lock the desk", "turn the screen off" | `lock_screen` | The home screen (or, with `screen_off`, a dark screen) at once. Only you end it, with a touch or a key: no tool takes it away. A question or an approval for you still shows |
 | "A new chat", "go back to yesterday's chat" | `new_chat`, `list_chats`, `open_chat` | As Ctrl+N and Ctrl+O. It waits for the reply Hermes is writing, so that reply is not cut off |
 | "Bigger text", "the light theme", "the ember look", "dim it after a minute" | `change_settings` | The settings below, checked as `lantern config set` checks them, written to `settings.toml` like any other change. The answer gives each value before, so "put it back" sets exactly that again |
 | "Talk a bit faster", "try another voice" | `change_settings`, `list_voices`, `change_voice` | The speed is the desk's own setting. The voice is Hermes's (`tts` in its config.yaml): the desk changes only that one value, to a voice on its own short list for the speech model you chose |
 | "A different font" | `list_fonts`, `install_font` | A typeface from [a few trusted places](#looks-colours-and-typefaces), then the setting that shows it |
 | "Back to how it was out of the box" | `restore_defaults` | Named settings, or all of them, back to the desk's own defaults: their lines in `settings.toml` are commented out, so the shipped values apply again. All of them also drops the colours Hermes chose. This undoes your own choices too |
-| Widgets, colours, a notice | `put_widget`, `set_theme`, `show_notice` and the rest | As before: [looks](#looks-colours-and-typefaces) and the lock screen's widgets |
+| Widgets, colours, a notice | `put_widget`, `set_theme`, `show_notice` and the rest | As before: [looks](#looks-colours-and-typefaces) and the home screen's widgets |
 
 Each change shows on the screen for a few seconds ("Hermes changed text size, theme.") and in
 the service's log. `desk_status` tells Hermes each setting it may change, what it takes, its
@@ -592,7 +649,8 @@ value now and its default.
 
 The settings Hermes may change: `text_size`, `theme`, `colours`, `accent`, `font`,
 `speech_volume`, `speech_speed`, `read_aloud`, `brightness`, `dim_after_s`, `off_after_s`,
-`quiet_start`, `quiet_end`, `off_during_quiet`, `touch_keyboard`, `default_profile`, `new_chat_after_s`,
+`quiet_start`, `quiet_end`, `off_during_quiet`, `widget_pages`, `motion`, `touch_keyboard`, `default_profile`,
+`new_chat_after_s`,
 `conversations`, `short_replies`, `short_reply_words`, and what the button's
 gestures do (`button_press`, `button_double`, `button_hold`). It can also add a
 typeface from a few trusted places (`list_fonts`, `install_font`; [typefaces](#looks-colours-and-typefaces)).
@@ -643,12 +701,15 @@ The sign-in, the OpenRouter key and the Spotify sign-in are the only secrets, an
   `lantern stt-key --clear` removes it.
 - **The Spotify sign-in** (optional) is made by `lantern spotify` and kept in `spotify.json`
   (0600). It can see what is playing and nothing else. `lantern spotify --clear` removes it.
+- **Your Home Assistant's address and token** (optional, for [mini apps](apps.md)) go in with
+  `lantern home-assistant` and are kept in `home-assistant.json` (0600). The token is sent to that address and
+  nowhere else. `lantern home-assistant --clear` removes them.
 
 None is ever in `settings.toml` or `config.json`, never crosses the local API to a screen, and
 is never logged. `lantern config` cannot read or change any of them.
 
-**The lock.** The lock screen (`lock_after_s`) is a
-clock and widgets, not a password. Everything on this page needs a shell on the desk as its admin, so what protects it is
+**The home screen is not a lock.** The desk goes to it after `lock_after_s`, and it has no password: anyone
+at the desk can open Hermes, or [an app and press its buttons](apps.md#who-can-use-it). Everything on this page needs a shell on the desk as its admin, so what protects it is
 SSH: keep SSH to your own keys, and consider `install.sh --lock-ssh`, which leaves only
 Tailscale SSH.
 
@@ -670,15 +731,18 @@ at the directory below.
 | `/etc/lantern/settings.toml` | [Every setting](#every-setting). Mode 0644 | you, an agent, `lantern config`, `lantern bot`, `lantern stt-model`, the screen |
 | `/etc/lantern/themes/` | [Looks](#looks-colours-and-typefaces), one `NAME.toml` each | you, an agent |
 | `/etc/lantern/fonts/` | [Typefaces](#looks-colours-and-typefaces), a folder for each family | you, an agent, Hermes |
+| `/etc/lantern/widgets/` | [Your own widgets](widgets.md), one `NAME.json` each | you, an agent |
+| `/etc/lantern/apps/` | [Your own mini apps](apps.md), one `NAME.json` each | you, an agent |
 | `config.json` | The Hermes address and the desk's name | `lantern setup` |
 | `credentials.json` | The signed-in session and, if you chose to keep it, the password. Mode 0600 | `lantern setup`, `lantern signin`, `lantern signout`, the screen's sign-in |
 | `openrouter-key` | The key for voice messages. Mode 0600; only the service reads it | `lantern stt-key` |
 | `spotify.json` | The Spotify app's Client ID and the desk's sign-in, for what is playing. Mode 0600; only the service reads it | `lantern spotify` |
 | `state.json` | Which chat was open, so a restart comes back to it | the service |
-| `theme.json`, `widgets.json` | The colours (over the look) and lock-screen widgets Hermes chose through its tools | Hermes, the screen's Reset, choosing or editing a look |
+| `theme.json`, `widgets.json` | The colours (over the look) and home-screen widgets Hermes chose through its tools | Hermes, the screen's Reset, choosing or editing a look |
+| `widget-days.json` | The numbers widgets chart over days: each one's first and last value on each of the last 30 days | the service |
 | `lantern.sock` | The local socket the `lantern` command talks to. Mode 0600 | the service |
 
-All but the first three are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
+All but the first four are in `/var/lib/lantern` on the desk (owned by `lantern`, mode 0700),
 `$LANTERN_HOME` when that is set, else `~/.config/lantern`. Every file is written whole and then
 swapped in, so a power cut never leaves half a file.
 

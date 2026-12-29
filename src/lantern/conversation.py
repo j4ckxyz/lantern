@@ -113,10 +113,10 @@ def _utf16_suffix(text: str, skip_units: int) -> str:
 # Hermes names an MCP server's tools mcp_<server>_<tool>, so the desk's own read like this.
 _DESK_TOOLS = {
     "desk_status": "Looking at the desk",
-    "set_widgets": "Setting up the lock screen",
-    "put_widget": "Adding to the lock screen",
-    "update_widget_data": "Updating the lock screen",
-    "remove_widget": "Taking a widget off the lock screen",
+    "set_widgets": "Setting up the home screen",
+    "put_widget": "Adding to the home screen",
+    "update_widget_data": "Updating the home screen",
+    "remove_widget": "Taking a widget off the home screen",
     "set_theme": "Changing the desk's colours",
     "reset_theme": "Putting the desk's colours back",
     "show_notice": "Showing a note on the desk",

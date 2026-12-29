@@ -121,6 +121,19 @@ export component Thinking inherits HorizontalLayout {
 }
 
 // The menu's three dots.
+// The way back: to the home screen, from an app or from Hermes.
+export component Back inherits Path {
+    in property <length> size: 14px;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: "M15 4 L7 12 L15 20";
+    stroke: Palette.text-2;
+    stroke-width: 2px;
+    fill: transparent;
+}
+
 export component More inherits Rectangle {
     in property <color> tint: Palette.text-2;
     width: 18px;
@@ -234,6 +247,7 @@ export component Pill inherits Rectangle {
     Rectangle {
         border-radius: self.height / 2;
         background: root.primary ? (ta.pressed ? Palette.accent : Palette.accent-fill) : (ta.pressed ? Palette.surface-3 : Palette.surface-2);
+        animate background { duration: 100ms * Motion.local; }
         border-width: root.primary ? 0px : 1px;
         border-color: Palette.line-strong;
         clip: true;

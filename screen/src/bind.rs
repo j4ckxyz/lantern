@@ -4,7 +4,10 @@
 //! Everything here runs on the UI thread. The link and picture threads hand their results over
 //! with `slint::invoke_from_event_loop`.
 
+use crate::applet::{self, Applet};
 use crate::button::{self, Button, Context, Gestures};
+use crate::evdev::Control;
+use crate::home::{self, Home};
 use crate::keys::{self, Act, Key, Keys, Mods};
 use crate::light::{self, Lights, Mix, Rgb, Shape};
 use crate::link::{self, Endpoint, Ops};
@@ -20,8 +23,9 @@ use crate::touch::{self, Calibration};
 use crate::voice::{self, Phase, Recording};
 use crate::wake::{self, Listener};
 use crate::{
-    backlight::Backlight, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData, Metrics, Motion,
-    MusicData, PadKey, Palette, PartRow, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
+    backlight::Backlight, AppTile, AppWindow, BlockData, ChatRow, ChoiceData, MenuOption, MenuRow, MessageData,
+    Metrics, Motion, MusicData, PadKey, Palette, PartRow, PromptData, ToolData, WidgetData, WidgetLine, WidgetRow,
+    Working,
 };
 use serde_json::{json, Value};
 use slint::{
@@ -32,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// What the screen is, as the platform or window says.
@@ -42,8 +46,6 @@ pub struct Display {
     pub height: f32,
     pub scale: f32,
     pub depth16: bool,
-    /// Frames a second the panel affords: 30 or less means SPI, and light motion.
-    pub fps: u32,
 }
 
 impl Display {
@@ -58,7 +60,7 @@ impl Display {
     }
 
     pub fn light_motion(&self) -> bool {
-        self.fps <= 30
+        self.depth16 // an SPI panel
     }
 
     pub fn panel(&self) -> f32 {
@@ -103,6 +105,9 @@ enum Pending {
     Address,
     /// Signing in, with what was typed.
     SignIn,
+    /// Opening a mini app, and working one of its controls.
+    AppOpen,
+    AppDo,
     /// Only a failure matters: it is shown, in the service's words.
     Say,
 }
@@ -158,6 +163,8 @@ const CALIBRATE_FOR: Duration = Duration::from_secs(60);
 pub struct Controls {
     pub keyboard: bool,
     pub button: bool,
+    /// A pad with three keys and a knob.
+    pub pad: bool,
 }
 pub struct App {
     pub model: Model,
@@ -232,8 +239,37 @@ pub struct App {
     told_size: (i32, i32, bool),
     /// What the service last heard of the widgets on show.
     told_widgets: Value,
+    home: Home,
+    /// The mini app that is open, how it was last laid out, and whether it changed under a finger.
+    applet: Option<Applet>,
+    applet_stale: bool,
+    /// Where a slider is now, on its way to the service, and when the last one went.
+    slide: Option<(usize, f64)>,
+    slide_sent: Instant,
+    /// The settings were opened as an app: closing them goes home.
+    menu_alone: bool,
+    /// Hermes said something while nobody was looking at it.
+    news: bool,
+    /// Whether to begin on the home screen, until it has.
+    pub begin_home: bool,
+    /// The touch now on the panel woke the screen: it may turn a page, but not open anything.
+    woke: bool,
     /// The `button` setting's key, for the evdev reader.
     pub button_code: Arc<AtomicU32>,
+    /// What a pad sends, for the evdev reader (the `keypad` setting), and its key that is down.
+    pub pad_codes: Arc<Mutex<[u16; 6]>>,
+    pad_down: Option<Control>,
+    /// Nothing moves: for the screenshot tour.
+    still: bool,
+    /// The effects are running at the quicker rate.
+    effects_quick: bool,
+    /// The rows of the menu, a setting's page and the chats: changed in place, so that a move
+    /// through them redraws only what differs.
+    menu_model: Rc<VecModel<MenuRow>>,
+    option_model: Rc<VecModel<MenuOption>>,
+    chat_model: Rc<VecModel<ChatRow>>,
+    page_model: Rc<VecModel<WidgetData>>,
+    tile_model: Rc<VecModel<AppTile>>,
     /// Where ALSA lists the sound cards (`/proc/asound`).
     pub asound: std::path::PathBuf,
     backlight_failed: bool,
@@ -381,7 +417,25 @@ impl App {
             turn_since: None,
             told_size: (0, 0, false),
             told_widgets: Value::Null,
+            home: Home::default(),
+            applet: None,
+            applet_stale: false,
+            slide: None,
+            slide_sent: Instant::now(),
+            menu_alone: false,
+            news: false,
+            begin_home: true,
+            woke: false,
             button_code: Arc::new(AtomicU32::new(0)),
+            pad_codes: Arc::new(Mutex::new(crate::evdev::pad_codes(""))),
+            pad_down: None,
+            still: false,
+            effects_quick: false,
+            menu_model: Rc::default(),
+            option_model: Rc::default(),
+            chat_model: Rc::default(),
+            page_model: Rc::default(),
+            tile_model: Rc::default(),
             asound: std::path::PathBuf::from("/proc/asound"),
             backlight_failed: false,
             fonts: crate::fonts::Fonts::new(crate::config::dir().join("fonts")),
@@ -393,6 +447,11 @@ impl App {
         App::wire(&app, ui);
         {
             let mut a = app.borrow_mut();
+            ui.set_menu_rows(a.menu_model.clone().into());
+            ui.set_detail_options(a.option_model.clone().into());
+            ui.set_chats(a.chat_model.clone().into());
+            ui.set_pages(a.page_model.clone().into());
+            ui.set_apps(a.tile_model.clone().into());
             a.apply_layout();
             a.apply_theme();
             a.refresh_header();
@@ -467,13 +526,72 @@ impl App {
             }
         });
         let a = Rc::downgrade(app);
-        ui.on_unlock(move || {
+        ui.on_home_tapped(move |x, y| {
             if let Some(app) = a.upgrade() {
                 let mut app = app.borrow_mut();
-                if app.input().swallow {
-                    return;
+                if !app.woke {
+                    app.home_tapped(x, y);
                 }
-                app.set_locked(false);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_home_touched(move |x, y| {
+            if let Some(app) = a.upgrade() {
+                let app = app.borrow_mut();
+                let at = app.app_under(x, y).filter(|_| !app.woke);
+                app.ui().set_app_down(at.map_or(-1, |i| i as i32));
+            }
+        });
+        let a = ui.as_weak();
+        ui.on_home_left(move || {
+            if let Some(ui) = a.upgrade() {
+                ui.set_app_down(-1);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_go_home(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.act(Act::Home);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_applet_back(move || {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                app.applet_does(applet::Does::Close);
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.global::<Working>().on_press(move |n| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                if let Some(does) = app.applet.as_mut().map(|t| t.touch(n.max(0) as usize)) {
+                    app.applet_does(does);
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.global::<Working>().on_slide(move |n, along, done| {
+            if let Some(app) = a.upgrade() {
+                let mut app = app.borrow_mut();
+                app.activity();
+                let now = Instant::now();
+                if let Some(does) = app.applet.as_mut().map(|t| t.drag(n.max(0) as usize, f64::from(along), now)) {
+                    app.applet_does(does);
+                }
+                if done {
+                    app.slide_now();
+                }
+            }
+        });
+        let a = Rc::downgrade(app);
+        ui.on_swiped(move |forward| {
+            if let Some(app) = a.upgrade() {
+                app.borrow_mut().act(if forward { Act::PageNext } else { Act::PagePrevious });
             }
         });
         let a = Rc::downgrade(app);
@@ -690,13 +808,22 @@ impl App {
                 }
                 match kind.as_str() {
                     "turn.start" => a.asked.turn_started(),
-                    "turn.end" => a.asked.turn_ended(Instant::now()),
+                    "turn.end" => {
+                        a.asked.turn_ended(Instant::now());
+                        if a.view() != "chat" {
+                            a.news = true;
+                            a.refresh_apps();
+                        }
+                    }
                     _ => {}
                 }
                 let c = a.model.apply(&v);
                 if kind == "hello" {
-                    let view = if a.locked { "lock" } else { "chat" };
-                    a.ops.fire("screen", json!({ "view": view }));
+                    a.tell_view();
+                    if let Some(id) = a.applet.as_ref().map(|t| t.id.clone()) {
+                        a.op("app.open", json!({ "id": id }), Pending::AppOpen);
+                        // the service is new to it
+                    }
                     if crate::platform::with_frame(|_| ()).is_some() {
                         a.ops.fire("capture.able", json!({})); // a desktop window cannot picture itself
                     }
@@ -711,7 +838,7 @@ impl App {
                     a.sleep.hermes(now, minute, what, &s);
                     a.apply_sleep();
                     if kind == "prompt" {
-                        a.set_locked(false);
+                        a.bring_hermes();
                     }
                 }
                 c
@@ -744,6 +871,20 @@ impl App {
             }
         };
         a.changed(changed);
+        // The home screen is where the desk begins, once it is set up.
+        if a.begin_home && a.model.connected && !matches!(a.model.state.as_str(), "" | "setup" | "signin") {
+            a.begin_home = false;
+            if a.model.prompt.is_none() && a.pad.is_none() {
+                a.ui().set_begun(false);
+                a.set_locked(true);
+                let ui = a.ui().as_weak();
+                slint::Timer::single_shot(Duration::from_millis(300), move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.set_begun(true);
+                    }
+                });
+            }
+        }
         drop(a);
         App::ensure_effects(app);
     }
@@ -768,8 +909,11 @@ impl App {
         if c.header || c.link || c.prompt || c.turn {
             self.refresh_header();
         }
-        if c.widgets || c.music || c.settings || c.theme {
+        if c.widgets || c.music || c.settings || c.theme || c.apps {
             self.refresh_widgets();
+        }
+        if c.applet || ((c.settings || c.theme) && self.applet.is_some()) {
+            self.applet_changed(c.applet);
         }
         if c.settings {
             let saved = touch::matrix(self.model.settings.get("touch_calibration"));
@@ -781,6 +925,7 @@ impl App {
             }
             let code = crate::evdev::button_code(&self.model.setting_str("button", "")).unwrap_or(0);
             self.button_code.store(code as u32, Ordering::Relaxed);
+            *self.pad_codes.lock().unwrap() = crate::evdev::pad_codes(&self.model.setting_str("keypad", ""));
             self.tell_size();
             if self.chats.is_some() {
                 self.refresh_chats(); // its hint follows the button's gestures
@@ -886,9 +1031,10 @@ impl App {
         m.set_screen_width(self.display.width);
         let motion = ui.global::<Motion>();
         let light = self.display.light_motion();
-        motion.set_local(if light { 0.0 } else { 1.0 });
-        motion.set_screen(if light { 0.0 } else { 1.0 });
-        motion.set_tick(if light { 66 } else { 16 });
+        let moves = if self.still || self.model.setting_str("motion", "full") == "reduced" { 0.0 } else { 1.0 };
+        motion.set_local(moves);
+        motion.set_screen(moves);
+        motion.set_tick(if light { 33 } else { 16 });
         self.tell_size();
     }
 
@@ -1002,7 +1148,7 @@ impl App {
         l
     }
 
-    /// Draws the state light (and the lock screen's) if anything about it changed.
+    /// Draws the state light (and the home screen's) if anything about it changed.
     fn draw_lights(&mut self, force: bool) {
         let ui = self.ui();
         let d = self.display;
@@ -1320,6 +1466,7 @@ impl App {
             interim: m.interim,
             live,
             error: error.into(),
+            fresh: false,
         };
         (m.id.clone(), blocks, data)
     }
@@ -1352,6 +1499,7 @@ impl App {
         for (i, (id, blocks, mut data)) in wanted.into_iter().enumerate() {
             if i < self.rows.len() && self.rows[i].id == id {
                 let row = &mut self.rows[i];
+                data.fresh = row.data.fresh;
                 sync(&row.blocks, blocks);
                 data.blocks = ModelRc::from(row.blocks.clone());
                 if row.data != data {
@@ -1359,6 +1507,8 @@ impl App {
                     self.messages.set_row_data(i, data);
                 }
             } else {
+                // One in place of another (a reply, once whole, for the one being written) is not new.
+                data.fresh = self.rows.len() == i;
                 while self.rows.len() > i {
                     self.rows.pop();
                     self.messages.remove(self.messages.row_count() - 1);
@@ -1380,8 +1530,15 @@ impl App {
     // -- prompts -------------------------------------------------------------------------------
 
     fn context(&self) -> Option<Context> {
+        // With only one button, a hold on an app opens it; it talks everywhere else, and always from a
+        // pad, which has a key for each.
+        let one_button = self.pad_down.is_none();
         if self.locked {
-            return Some(Context::Lock);
+            let on_app = self.home.pointed && self.home.app().is_some_and(|i| i > 0);
+            return Some(if one_button && on_app { Context::Sheet } else { Context::Lock });
+        }
+        if self.applet.is_some() {
+            return Some(if one_button { Context::Sheet } else { Context::Lock });
         }
         if self.menu.is_some() || self.viewer.is_some() || self.chats.is_some() {
             return Some(Context::Sheet);
@@ -1492,8 +1649,9 @@ impl App {
         self.ops.fire(op, fields);
     }
 
-    // -- the lock screen and widgets ---------------------------------------------------------------
+    // -- the home screen and widgets ---------------------------------------------------------------
 
+    /// Shows the home screen over whatever is open, or takes it away.
     pub fn set_locked(&mut self, locked: bool) {
         if self.locked == locked {
             return;
@@ -1502,10 +1660,45 @@ impl App {
         self.ui().set_locked(locked);
         if locked {
             self.pad_drop(); // a message stays in its box; a password does not stay anywhere
-        }
-        self.ops.fire("screen", json!({"view": if locked { "lock" } else { "chat" }}));
-        if locked {
+            self.applet_close();
+            self.menu_close();
+            self.menu_alone = false;
             self.hush();
+            self.show_home(); // with the app that was open in focus
+        }
+        self.tell_view();
+    }
+
+    /// What the screen is showing, as the service knows it.
+    fn view(&self) -> &'static str {
+        match (self.locked, self.applet.is_some()) {
+            (true, _) => "lock",
+            (_, true) => "app",
+            _ => "chat",
+        }
+    }
+
+    fn tell_view(&mut self) {
+        let view = self.view();
+        self.ops.fire("screen", json!({ "view": view }));
+        if view == "chat" && self.news && !self.menu_alone {
+            self.news = false;
+            self.refresh_apps();
+        }
+    }
+
+    /// Hermes, whatever else was open.
+    fn bring_hermes(&mut self) {
+        if self.menu_alone {
+            self.menu_alone = false; // so that closing it does not go home
+            self.menu_close();
+        }
+        let app = self.applet.is_some();
+        self.applet_close();
+        if self.locked {
+            self.set_locked(false);
+        } else if app {
+            self.tell_view();
         }
     }
 
@@ -1516,7 +1709,7 @@ impl App {
         self.viewer_close();
     }
 
-    /// Hermes asked for the lock screen (its `lock_screen` tool), and with `off` the screen off.
+    /// Hermes asked for the home screen (its `lock_screen` tool), and with `off` the screen off.
     /// Only a person ends it: nothing that arrives meanwhile does, though a prompt still shows.
     fn hermes_lock(&mut self, off: bool) {
         if let Some(r) = self.voice.take() {
@@ -1551,18 +1744,350 @@ impl App {
             .map(|w| w.coloured(dark))
             .collect();
         let music = self.playing();
+        let paged = self.model.setting_bool("widget_pages", false);
+        self.ui().set_paged(paged);
+        let side = cover_side(d.width, d.height, mini);
+        self.ui().set_page_side(side);
+        let apps = self.refresh_apps();
+        if paged {
+            let pages: Vec<WidgetData> =
+                self.model.widgets.iter().filter_map(|w| page(w, mini, side)).map(|w| w.coloured(dark)).collect();
+            self.ui().set_music(music);
+            // Every page can be swiped to, so every widget shows.
+            self.tell_widgets(&pages.iter().collect::<Vec<_>>());
+            self.home.update(self.model.music.is_some(), pages.iter().map(|w| w.id.to_string()).collect(), apps);
+            self.show_home();
+            sync(&self.page_model, pages);
+            return;
+        }
         let taken = if music.shown { music_height(&music, mini) } else { 0.0 };
         self.ui().set_music(music);
         // What fits without a song playing: that is what Hermes can do something about.
-        self.tell_widgets(&arrange(widgets.clone(), mini, portrait, d.height, 0.0));
+        let fits = arrange(widgets.clone(), mini, portrait, d.height, 0.0);
+        let on: Vec<&WidgetData> = fits.iter().flat_map(|r| [Some(&r.a), r.pair.then_some(&r.b)]).flatten().collect();
+        self.tell_widgets(&on);
         let rows = arrange(widgets, mini, portrait, d.height, taken);
         self.ui().set_widgets(ModelRc::new(VecModel::from(rows)));
+        // The clock and the cards are one page.
+        self.home.update(false, vec![String::new()], apps);
+        self.show_home();
+    }
+
+    // -- the home screen's apps -------------------------------------------------------------------
+
+    /// The desk's own two apps and the owner's, on the home screen. How many there are.
+    fn refresh_apps(&mut self) -> usize {
+        let dark = self.dark();
+        let own = |id: &str, label: &str, icon: &str| AppTile {
+            id: id.into(),
+            label: label.into(),
+            icon: parts::icon_path(icon).unwrap_or("").into(),
+            ..Default::default()
+        };
+        let mut tiles = vec![AppTile { face: true, news: self.news, ..own("hermes", &self.model.name(), "chat") }];
+        for a in &self.model.apps {
+            let text = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("");
+            let (ink, has_ink) = ink_of(a, dark);
+            tiles.push(AppTile { ink, has_ink, ..own(text("id"), text("title"), text("icon")) });
+        }
+        tiles.push(own("settings", "Settings", "sliders"));
+        let n = tiles.len();
+        sync(&self.tile_model, tiles);
+        n
+    }
+
+    /// Puts the page that is up, and the app in focus, on the screen.
+    fn show_home(&mut self) {
+        let ui = self.ui();
+        ui.set_page(self.home.at() as i32);
+        ui.set_app_at(self.home.app().filter(|_| self.home.pointed).map_or(-1, |i| i as i32));
+    }
+
+    /// The app at a place on the home screen's page.
+    fn app_under(&self, x: f32, y: f32) -> Option<usize> {
+        let first = self.home.first_app()?;
+        home::app_at(x, y, self.ui().get_page_side(), first, self.tile_model.row_count())
+    }
+
+    /// A tap: on an app, it opens. A widget goes to the app its file names, or to all of them.
+    fn home_tapped(&mut self, x: f32, y: f32) {
+        self.activity();
+        if !self.locked {
+            return;
+        }
+        if self.home.app().is_some() {
+            if let Some(i) = self.app_under(x, y) {
+                self.home.pointed = false; // a finger needs no ring
+                self.open_tile(i);
+            }
+            return;
+        }
+        self.open_widget(false);
+    }
+
+    fn open_widget(&mut self, pointed: bool) {
+        let app = self.home.widget().and_then(|id| {
+            let w = self.model.widgets.iter().find(|w| w.get("id").and_then(Value::as_str) == Some(id))?;
+            let app = w.get("app").and_then(Value::as_str)?;
+            self.tile_model.iter().position(|t| t.id == app)
+        });
+        match app {
+            Some(i) => self.open_tile(i),
+            None => {
+                self.home.show_apps(pointed);
+                self.show_home();
+            }
+        }
+    }
+
+    /// What is in focus on the home screen: a knob's press, Enter.
+    fn home_open(&mut self) {
+        match self.home.app() {
+            Some(i) if self.home.pointed => self.open_tile(i),
+            Some(_) => {
+                self.home.pointed = true;
+                self.show_home();
+            }
+            None => self.open_widget(true),
+        }
+    }
+
+    fn open_tile(&mut self, i: usize) {
+        let Some(id) = self.tile_model.row_data(i).map(|t| t.id.to_string()) else { return };
+        if self.home.app().is_some() {
+            self.home.choose(i); // a knob goes on from the app that was opened, however it was
+        }
+        self.open_app(&id);
+    }
+
+    pub(crate) fn open_app(&mut self, id: &str) {
+        if id == "hermes" || self.model.prompt.is_some() {
+            return self.bring_hermes(); // what Hermes is waiting for comes first
+        }
+        if id == "settings" {
+            self.menu_alone = true;
+            self.menu_open();
+            self.set_locked(false);
+            return;
+        }
+        self.op("app.open", json!({ "id": id }), Pending::AppOpen);
+    }
+
+    /// The service opened a mini app, or could not.
+    fn app_opened(&mut self, app: Option<&Value>, error: &str) {
+        let Some(app) = app.filter(|a| a.is_object()) else {
+            link::log::info(&format!("app: {error}"));
+            if self.applet.is_some() {
+                self.set_locked(true);
+            }
+            return;
+        };
+        match self.applet.as_mut() {
+            Some(t) if app.get("id").and_then(Value::as_str) == Some(&t.id) => t.update(app),
+            _ => self.applet = Some(Applet::new(app)),
+        }
+        self.refresh_applet();
+        self.ui().set_applet_open(true);
+        if self.locked {
+            self.set_locked(false);
+        } else {
+            self.tell_view();
+        }
+    }
+
+    pub fn applet_open(&self) -> bool {
+        self.applet.is_some()
+    }
+
+    fn applet_close(&mut self) {
+        if self.applet.take().is_some() {
+            // It stays drawn as it was while the home screen comes down over it.
+            self.slide = None;
+            self.ui().set_applet_open(false);
+            self.ops.fire("app.close", json!({}));
+        }
+    }
+
+    /// The service sent the open app again.
+    fn applet_changed(&mut self, sent: bool) {
+        let Some(t) = self.applet.as_mut() else { return };
+        if sent {
+            match &self.model.applet {
+                Some(app) if app.get("id").and_then(Value::as_str) == Some(&t.id) => t.update(app),
+                Some(_) => return,
+                None => return self.set_locked(true), // its file has gone
+            }
+        }
+        if self.finger.told {
+            self.applet_stale = true; // not from under a finger
+        } else {
+            self.refresh_applet();
+        }
+    }
+
+    fn refresh_applet(&mut self) {
+        self.applet_stale = false;
+        let (d, dark, ui) = (self.display, self.dark(), self.ui());
+        let Some(t) = self.applet.as_mut() else { return };
+        let text = |k: &str| t.app.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let m = ui.global::<Metrics>();
+        let (title, trouble) = (text("title"), text("error"));
+        let note = if trouble.is_empty() { 0.0 } else { m.get_fs_meta() * 2.6 + 6.0 };
+        let (width, room) = (d.width - 2.0 * m.get_gutter(), d.height - m.get_bar() - 12.0 - note);
+        let made = t.app.get("parts").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut big = width.min(room) / 218.0;
+        let mut space = parts::Space { mini: d.layout() == "mini", width, big, tight: false, grow: 0.0 };
+        let mut rows = parts::rows(&made, space);
+        for smaller in [0.9, 0.8, 0.7] {
+            if parts::height(&rows, space) <= room {
+                break;
+            }
+            big = width.min(room) / 218.0 * smaller;
+            space = parts::Space { big, tight: true, ..space };
+            rows = parts::rows(&made, space);
+        }
+        // Room to spare goes to what is pressed: a finger on this panel likes a large target.
+        let (spare, n) = (room - parts::height(&rows, space), parts::rows_of_controls(&rows));
+        if spare > 0.0 && n > 0 {
+            space = parts::Space { grow: (spare * 0.7 / n as f32).min(22.0 * big).floor(), ..space };
+            rows = parts::rows(&made, space);
+        }
+        parts::trim(&mut rows, room, space);
+        t.shown(&parts::controls(&rows));
+        let (ink, has_ink) = ink_of(&t.app, dark);
+        ui.set_applet_title(title.into());
+        ui.set_applet_ink(ink);
+        ui.set_applet_has_ink(has_ink);
+        ui.set_applet_trouble(trouble.into());
+        ui.set_applet_big(big);
+        ui.set_applet_rows(ModelRc::new(VecModel::from(rows)));
+        self.show_controls();
+    }
+
+    /// Which control has the focus, and a slider that is being moved.
+    fn show_controls(&mut self) {
+        let ui = self.ui();
+        let Some(t) = &self.applet else { return };
+        let g = ui.global::<Working>();
+        g.set_focus(t.focus().map_or(-1, |n| n as i32));
+        g.set_held(t.held);
+        let moving = t.moving(Instant::now()).and_then(|(n, v)| t.reading(n, v).map(|r| (n, r)));
+        if let Some((_, (along, says))) = &moving {
+            g.set_moving_to(*along as f32);
+            g.set_moving_says(says.into());
+        }
+        g.set_moving(moving.map_or(-1, |(n, _)| n as i32));
+    }
+
+    fn applet_does(&mut self, does: applet::Does) {
+        match does {
+            applet::Does::Nothing => {}
+            applet::Does::Show => self.show_controls(),
+            applet::Does::Close => self.set_locked(true),
+            applet::Does::Press(n) => {
+                self.slide_now(); // what a slider was put at goes first
+                self.show_controls();
+                self.applet_op(n, None);
+            }
+            applet::Does::Slide(n, v) => {
+                self.show_controls();
+                // While it moves, a few a second; where it ends always goes.
+                const EVERY: Duration = Duration::from_millis(150);
+                let waiting = self.slide.replace((n, v)).is_some();
+                let since = self.slide_sent.elapsed();
+                if since >= EVERY {
+                    self.slide_now();
+                } else if !waiting {
+                    let me = self.me.clone();
+                    Timer::single_shot(EVERY - since, move || {
+                        if let Some(app) = me.upgrade() {
+                            app.borrow_mut().slide_now();
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn slide_now(&mut self) {
+        if let Some((n, v)) = self.slide.take() {
+            self.slide_sent = Instant::now();
+            self.applet_op(n, Some(v));
+        }
+    }
+
+    fn applet_op(&mut self, control: usize, value: Option<f64>) {
+        let Some(t) = &self.applet else { return };
+        let mut fields = json!({ "id": t.id, "rev": t.rev, "control": control });
+        if let Some(v) = value {
+            fields["value"] = json!(v);
+        }
+        self.op("app.do", fields, Pending::AppDo);
+    }
+
+    /// A step on or back, by a knob or a key: on the home screen, or in an app.
+    fn step(&mut self, by: i32) {
+        if self.applet.is_some() && !self.locked {
+            if let Some(does) = self.applet.as_mut().map(|t| t.turn(by, Instant::now())) {
+                self.applet_does(does);
+            }
+        } else if self.wake_home() {
+            if !self.home.step(by) {
+                self.bump(by);
+            }
+            self.show_home();
+        }
+    }
+
+    /// Something was done to the home screen. False if it was off, and that only woke it.
+    fn wake_home(&mut self) -> bool {
+        let off = self.sleep.screen == Screen::Off;
+        self.input();
+        self.locked && !off
+    }
+
+    /// Back a step from where `step` and opening lead.
+    fn leave(&mut self) {
+        if !self.locked {
+            if let Some(does) = self.applet.as_mut().map(Applet::back) {
+                self.applet_does(does);
+            }
+        } else if self.home.app().is_some() {
+            self.home.show_widgets();
+            self.show_home();
+        }
+    }
+
+    /// Turns the home screen's page, `by` 1 or -1. From off, it only wakes the screen.
+    fn page_turn(&mut self, by: i32) {
+        if self.locked && self.wake_home() {
+            if !self.home.turn(by) {
+                self.bump(by);
+            }
+            self.show_home();
+        }
+    }
+
+    /// Every change is a cut from here on, so a picture taken at any moment is of a settled screen.
+    pub fn hold_still(&mut self) {
+        self.still = true;
+        self.apply_layout();
+    }
+
+    /// The first or last page gives a little and comes back: there is nothing that way.
+    fn bump(&mut self, by: i32) {
+        self.ui().set_page_bump(by);
+        let ui = self.ui.clone();
+        Timer::single_shot(Duration::from_millis(90), move || {
+            if let Some(ui) = ui.upgrade() {
+                ui.set_page_bump(0);
+            }
+        });
     }
 
     /// Tells the service which widgets this screen can draw and which are showing, when that
-    /// changes, so Hermes hears of one that does not fit: it never sees the lock screen.
-    fn tell_widgets(&mut self, rows: &[WidgetRow]) {
-        let on: Vec<&WidgetData> = rows.iter().flat_map(|r| [Some(&r.a), r.pair.then_some(&r.b)]).flatten().collect();
+    /// changes, so Hermes hears of one that does not fit: it never sees the home screen.
+    fn tell_widgets(&mut self, on: &[&WidgetData]) {
         let ids = |cut: bool| on.iter().filter(|w| !cut || w.cut).map(|w| w.id.as_str()).collect::<Vec<_>>();
         let said = json!({"draws": WIDGET_TYPES, "shown": ids(false), "cut": ids(true)});
         if self.told_widgets != said {
@@ -1571,7 +2096,7 @@ impl App {
         }
     }
 
-    /// What is playing on Spotify, for the lock screen: the artwork alone, as large as fits and in
+    /// What is playing on Spotify, for the home screen: the artwork alone, as large as fits and in
     /// place of the widgets, or the words in a card when there is none or it would not load. The
     /// artwork is shown whole and unaltered but for its corners, as Spotify asks.
     fn playing(&mut self) -> MusicData {
@@ -1663,7 +2188,9 @@ impl App {
     /// owner allows it, that the desk is set up and that it is not locked; the screen knows the rest.
     fn capture_refusal(&self) -> Option<&'static str> {
         if self.locked {
-            Some("The desk is locked. Hermes never sees the lock screen.")
+            Some("The desk is on its home screen, which Hermes never sees.")
+        } else if self.applet.is_some() || self.menu_alone {
+            Some("The desk is showing one of its owner's apps.")
         } else if self.asleep() {
             Some("The desk's screen is resting.")
         } else if self.voice_busy() {
@@ -1737,7 +2264,14 @@ impl App {
         let (now, minute) = (self.now(), self.minute());
         let out = self.sleep.tick(now, minute, busy, &s);
         if out.lock && !busy && self.model.connected {
+            if self.home.app().is_some() {
+                self.home.show_widgets(); // at rest, it is the widgets that show
+                self.show_home();
+            }
             self.set_locked(true);
+        }
+        if self.applet.as_mut().is_some_and(|t| t.settled(Instant::now())) {
+            self.show_controls();
         }
         self.apply_sleep();
     }
@@ -1805,7 +2339,8 @@ impl App {
         if self.sleep.drawing() {
             crate::platform::set_drawing(true);
         } else {
-            Timer::single_shot(Duration::from_millis(250), || crate::platform::set_drawing(false));
+            // Once the veil has come all the way down.
+            Timer::single_shot(Duration::from_millis(500), || crate::platform::set_drawing(false));
         }
     }
 
@@ -1828,9 +2363,128 @@ impl App {
 
     /// The button went down or up; `keys`: it was Space or Enter, which keep their own gestures.
     fn button(&mut self, down: bool, keys: bool) {
+        let gestures = if keys { Gestures::KEYS } else { self.gestures() };
+        self.press(down, keys, gestures);
+    }
+
+    // -- a pad with three keys and a knob ------------------------------------------------------------
+
+    /// A pad's key or its knob. The keys and a press of the knob go through the button's own rules,
+    /// so what an approval takes is the same: a turn moves off Deny, then a whole hold allows.
+    pub fn keypad(&mut self, control: Control, down: bool) {
+        match control {
+            Control::TurnBack | Control::TurnOn if !down => {}
+            // Pressing a knob turns it a little: that must not change what the press is for.
+            Control::TurnBack | Control::TurnOn if self.button_down => {}
+            Control::TurnBack => self.knob(-1),
+            Control::TurnOn => self.knob(1),
+            _ if down => self.keypad_press(control),
+            _ if self.pad_down == Some(control) => {
+                self.press(false, false, Gestures::default());
+                self.pad_down = None;
+            }
+            _ => {}
+        }
+        self.kick();
+    }
+
+    fn keypad_press(&mut self, control: Control) {
+        if self.button_down {
+            return; // one at a time
+        }
+        let does = match control {
+            Control::Left => self.model.setting_str("keypad_left", "back"),
+            Control::Middle => self.model.setting_str("keypad_middle", "home"),
+            Control::Right => self.model.setting_str("keypad_right", "talk"),
+            _ => "ok".into(),
+        };
+        if self.asleep() {
+            self.input();
+            return;
+        }
+        self.activity();
+        if self.calibration.is_some() {
+            if does == "back" {
+                self.calibration = None;
+                self.refresh_calibration();
+            }
+            return;
+        }
+        if self.pad.is_some() && !self.locked {
+            if does == "back" {
+                self.pad_close();
+            }
+            return; // the on-screen keyboard has the screen
+        }
+        let chat = self.context() == Some(Context::Chat);
+        self.home.pointed = true;
+        match does.as_str() {
+            "home" => return self.home(),
+            "back" if self.voice_busy() => return self.voice_cancel(),
+            "back" if chat && self.speaking() => return self.hush(),
+            // Nothing to stop and nowhere to go back to: the home screen is what is behind Hermes.
+            "back" if chat && self.model.turn.is_none() && self.model.going_back().is_none() => {
+                return self.act(Act::Home)
+            }
+            _ => {}
+        }
+        if let Some(does) = button::Does::parse(&does) {
+            self.pad_down = Some(control);
+            self.press(true, false, Gestures::for_control(does));
+        }
+    }
+
+    /// The widgets, from anywhere; and from the widgets, the apps.
+    fn home(&mut self) {
+        if self.locked {
+            if self.home.app().is_some() {
+                self.home.show_widgets();
+            } else {
+                self.home.show_apps(true);
+            }
+            self.show_home();
+        } else if self.model.prompt.is_none() && !self.voice_busy() {
+            self.home.show_widgets();
+            self.show_home();
+            self.act(Act::Home);
+        }
+    }
+
+    /// The knob, a click: the home screen's pages, a list, a choice, or the conversation.
+    fn knob(&mut self, by: i32) {
+        let s = self.key_screen();
+        if s.locked {
+            return self.step(by);
+        }
+        if s.asleep {
+            self.input();
+            return;
+        }
+        self.activity();
+        if s.app {
+            return self.step(by);
+        }
+        if s.voice || s.editing || self.pad.is_some() || self.calibration.is_some() {
+            return;
+        }
+        if s.viewer {
+            self.act(Act::ViewerStep(by));
+        } else if s.menu {
+            self.act(Act::MenuMove(by));
+        } else if s.chats.is_some() {
+            self.act(Act::ChatsMove(by));
+        } else if s.prompt.is_some() {
+            // Stops at each end, so turning back always reaches Deny.
+            self.focus_to((self.button.focus() as i32 + by).max(0) as usize);
+        } else {
+            self.ui().invoke_nudge(by);
+        }
+    }
+
+    /// The button, Space or a pad's key went down or up, doing what `gestures` say.
+    fn press(&mut self, down: bool, keys: bool, gestures: Gestures) {
         let now = self.now();
         let Some(ctx) = self.context() else { return };
-        let gestures = if keys { Gestures::KEYS } else { self.gestures() };
         let actions = if down {
             self.button_down = true;
             let waking = self.input().swallow;
@@ -1858,7 +2512,37 @@ impl App {
 
     fn button_actions(&mut self, actions: Vec<button::Action>) {
         for action in actions {
+            let away = self.locked || self.applet.is_some();
             match action {
+                button::Action::Menu if away => {
+                    self.voice_drop();
+                    self.open_app("settings");
+                }
+                button::Action::Up if away => {
+                    self.voice_drop();
+                    self.leave();
+                }
+                button::Action::Next if self.locked => {
+                    self.voice_drop();
+                    self.home.next();
+                    self.show_home();
+                }
+                button::Action::Pick if self.locked => {
+                    self.voice_drop();
+                    self.home_open();
+                }
+                button::Action::Next if away => {
+                    if let Some(does) = self.applet.as_mut().map(|t| t.next(Instant::now())) {
+                        self.applet_does(does);
+                    }
+                }
+                button::Action::Pick if away => {
+                    self.voice_drop();
+                    let pad = self.pad_down.is_some();
+                    if let Some(does) = self.applet.as_mut().map(|t| if pad { t.press() } else { t.choose() }) {
+                        self.applet_does(does);
+                    }
+                }
                 button::Action::Ok => {
                     self.voice_drop();
                     if self.button.keys() {
@@ -1921,11 +2605,10 @@ impl App {
                         self.chats_pick();
                     }
                 }
-                button::Action::Unlock => {
-                    self.voice_drop();
-                    self.set_locked(false);
+                button::Action::TalkStart => {
+                    self.bring_hermes();
+                    self.voice_hold();
                 }
-                button::Action::TalkStart => self.voice_hold(),
                 button::Action::TalkEnd => self.voice_release(),
                 button::Action::Focus(_) => self.refresh_prompt(),
                 button::Action::Fill(f) => {
@@ -1956,10 +2639,14 @@ impl App {
 
     /// Starts the effects timer if something needs it.
     fn kick(&mut self) {
-        if self.effects.running() || !self.effects_needed() {
+        if !self.effects_needed() || (self.effects.running() && self.effects_quick == self.quick()) {
             return;
         }
-        let interval = Duration::from_millis(if self.display.light_motion() { 83 } else { 33 });
+        // What answers a finger (a hold filling, the voice's level) runs at the panel's rate; the
+        // light breathing is slower than anyone can see it step.
+        let quick = self.quick();
+        let interval = Duration::from_millis(if self.display.light_motion() && !quick { 66 } else { 33 });
+        self.effects_quick = quick;
         let weak = self.me.clone();
         self.effects.start(TimerMode::Repeated, interval, move || {
             if let Some(app) = weak.upgrade() {
@@ -1970,6 +2657,10 @@ impl App {
             }
         });
         self.effects_last = Instant::now();
+    }
+
+    fn quick(&self) -> bool {
+        self.button_down || self.voice_ui.state == "listening"
     }
 
     fn effects_needed(&self) -> bool {
@@ -2045,6 +2736,7 @@ impl App {
         keys::Screen {
             asleep: self.sleep.screen != Screen::On,
             locked: self.locked,
+            app: self.applet.is_some(),
             prompt: prompt.filter(|_| !free_text).map(|p| key_of(&p.id)),
             free_text,
             armed: self.armed(),
@@ -2110,9 +2802,32 @@ impl App {
                 self.input();
             }
             Act::Unlock => {
-                self.input();
-                self.set_locked(false);
+                // Whatever asks: from the home screen only, and never as it wakes the screen.
+                if self.locked && !self.input().swallow {
+                    self.bring_hermes();
+                }
             }
+            Act::Home => {
+                if !self.locked && self.model.prompt.is_none() && !self.voice_busy() {
+                    if self.chats.is_some() {
+                        self.chats_close();
+                    }
+                    self.overlays_close();
+                    self.set_locked(true);
+                }
+            }
+            Act::Move(by) => self.step(by),
+            Act::Open => {
+                self.home.pointed |= self.home.app().is_none();
+                if self.locked {
+                    self.home_open();
+                } else if let Some(does) = self.applet.as_mut().map(Applet::press) {
+                    self.applet_does(does);
+                }
+            }
+            Act::Leave => self.leave(),
+            Act::PageNext => self.page_turn(1),
+            Act::PagePrevious => self.page_turn(-1),
             Act::Stop => {
                 self.ops.fire("stop", json!({}));
             }
@@ -2241,7 +2956,10 @@ impl App {
             }
             touch::Event::Down(x, y) => {
                 self.finger = Finger::default();
-                if self.input().swallow {
+                // Pages stay in use while the screen rests, so the first swipe turns one.
+                let resting = self.sleep.screen == Screen::Dim && self.locked;
+                self.woke = self.input().swallow;
+                if self.woke && !resting {
                     return Vec::new(); // it woke the screen, and does nothing else until it lifts
                 }
                 if let Some(c) = self.calibration.as_mut() {
@@ -2288,6 +3006,15 @@ impl App {
                 let finger = std::mem::take(&mut self.finger);
                 if !finger.told {
                     return Vec::new();
+                }
+                if self.applet_stale {
+                    // What came while the finger was down, once the window has heard it lift.
+                    let me = self.me.clone();
+                    Timer::single_shot(Duration::from_millis(50), move || {
+                        if let Some(app) = me.upgrade() {
+                            app.borrow_mut().refresh_applet();
+                        }
+                    });
                 }
                 let position = LogicalPosition::new(finger.at.0, finger.at.1);
                 vec![WindowEvent::PointerReleased { position, button }, WindowEvent::PointerExited]
@@ -2704,6 +3431,15 @@ impl App {
                     self.say(&error, true, 8.0);
                 }
             }
+            Some(Pending::AppOpen) => self.app_opened(v.get("app").filter(|_| ok), &error),
+            Some(Pending::AppDo) => {
+                if ok && v.get("open").and_then(Value::as_str) == Some("hermes") {
+                    self.asked = Asked::Sent;
+                    self.bring_hermes();
+                } else if !ok && self.applet.is_some() {
+                    self.ui().set_applet_trouble(error.into());
+                }
+            }
             Some(Pending::Say) | None => {
                 if !ok && !req.is_empty() && !error.is_empty() {
                     self.say(&error, true, 8.0);
@@ -2742,6 +3478,14 @@ impl App {
 
     /// What the menu offers to do, above the settings.
     fn menu_actions(&mut self) -> Vec<(MenuDo, String)> {
+        if self.menu_alone {
+            // Opened from the home screen, it is the desk's settings and nothing of Hermes's.
+            let mut out = vec![(MenuDo::Back, "Home screen".to_string())];
+            if self.touchable {
+                out.push((MenuDo::Calibrate, "Line up the stylus".into()));
+            }
+            return out;
+        }
         let mut out = vec![(MenuDo::Back, "Back to the chat".to_string())];
         if !self.pictures().is_empty() {
             out.push((MenuDo::Picture, "See the picture".into()));
@@ -2754,7 +3498,7 @@ impl App {
         }
         out.push((MenuDo::Chats, "Earlier chats".into()));
         out.push((MenuDo::NewChat, "New chat".into()));
-        out.push((MenuDo::Lock, "Lock the screen".into()));
+        out.push((MenuDo::Lock, "Home screen".into()));
         if self.touchable {
             out.push((MenuDo::Calibrate, "Line up the stylus".into()));
         }
@@ -2795,12 +3539,16 @@ impl App {
         let actions = self.menu_actions();
         self.menu = Some(Menu::new(actions, self.controls.keyboard || self.pad_wanted()));
         self.op("settings.describe", json!({}), Pending::Describe);
+        self.ui().set_menu_alone(self.menu_alone);
         self.refresh_menu();
     }
 
     fn menu_close(&mut self) {
         if self.menu.take().is_some() {
             self.refresh_menu();
+            if std::mem::take(&mut self.menu_alone) {
+                self.set_locked(true);
+            }
         }
     }
 
@@ -2848,10 +3596,9 @@ impl App {
     fn refresh_menu(&mut self) {
         let ui = self.ui();
         let Some(m) = &self.menu else {
+            // Its rows stay as they were while it fades away.
             ui.set_menu_open(false);
             ui.set_menu_editing(false);
-            ui.set_menu_rows(ModelRc::default());
-            ui.set_detail_options(ModelRc::default());
             return;
         };
         let rows: Vec<MenuRow> = m
@@ -2871,7 +3618,7 @@ impl App {
                 }
             })
             .collect();
-        ui.set_menu_rows(ModelRc::new(VecModel::from(rows)));
+        sync(&self.menu_model, rows);
         ui.set_menu_at(m.at as i32);
         ui.set_menu_loading(!m.described);
         ui.set_menu_detail(m.page.is_some());
@@ -2880,6 +3627,7 @@ impl App {
             (Some(p), true) if p.editing => "Enter saves. Esc: back".to_string(),
             (Some(_), true) => "Esc: back".to_string(),
             (None, true) => "Esc closes".to_string(),
+            _ if self.controls.pad => "Turn, then press".to_string(),
             _ if button => self.gestures().list_hint("choose"),
             _ => String::new(),
         };
@@ -2907,14 +3655,11 @@ impl App {
                         note: note.clone().into(),
                     })
                     .collect();
-                ui.set_detail_options(ModelRc::new(VecModel::from(options)));
+                sync(&self.option_model, options);
                 ui.set_detail_at(p.at as i32);
                 ui.set_menu_editing(p.editing);
             }
-            None => {
-                ui.set_detail_options(ModelRc::default());
-                ui.set_menu_editing(false);
-            }
+            None => ui.set_menu_editing(false),
         }
         ui.set_menu_open(true);
     }
@@ -2947,7 +3692,7 @@ impl App {
         })
     }
 
-    /// Shows `url` whole (or the newest picture), over everything but the lock screen.
+    /// Shows `url` whole (or the newest picture), over everything but the home screen.
     pub(crate) fn viewer_open(&mut self, url: Option<String>) {
         let pictures = self.pictures();
         if pictures.is_empty() {
@@ -2977,7 +3722,13 @@ impl App {
         let ui = self.ui();
         let Some((pictures, at)) = self.viewer.clone() else {
             ui.set_viewer_open(false);
-            ui.set_viewer_image(Image::default());
+            // The picture goes once it has faded away, unless another is up by then.
+            let ui = ui.as_weak();
+            Timer::single_shot(Duration::from_millis(400), move || {
+                if let Some(ui) = ui.upgrade().filter(|ui| !ui.get_viewer_open()) {
+                    ui.set_viewer_image(Image::default());
+                }
+            });
             return;
         };
         let Some((url, alt)) = pictures.get(at).cloned() else { return };
@@ -3054,12 +3805,13 @@ impl App {
         let ui = self.ui();
         ui.set_chats_open(self.chats.is_some());
         let Some(c) = &self.chats else {
-            ui.set_chats(ModelRc::default());
             return;
         };
         ui.set_chats_loading(c.rows.is_none());
         let hint = if self.controls.keyboard {
             "Esc closes".to_string()
+        } else if self.controls.pad {
+            "Turn, then press".to_string()
         } else if self.controls.button {
             self.gestures().list_hint("open")
         } else {
@@ -3082,7 +3834,7 @@ impl App {
                 }
             })
             .collect();
-        ui.set_chats(ModelRc::new(VecModel::from(rows)));
+        sync(&self.chat_model, rows);
         ui.set_chats_at(c.at as i32);
     }
 
@@ -3111,6 +3863,15 @@ impl App {
                 (true, false) => "Type, or hold here to talk",
                 (false, true) => "Tap here to type",
                 _ => "Message Hermes",
+            }
+            .into(),
+        );
+        ui.set_home_hint(
+            match (touch, c.pad, c.button) {
+                (true, ..) => "Swipe for your apps",
+                (_, true, _) => "Turn the knob for your apps",
+                (_, _, true) => "Press the button for your apps",
+                _ => "Your apps are to the right",
             }
             .into(),
         );
@@ -3475,7 +4236,7 @@ impl App {
             self.chats_close();
         }
         self.overlays_close();
-        self.set_locked(false);
+        self.bring_hermes();
         // Hermes may be a long time coming to its first words: its owner need not wait for them.
         self.interrupting = self.talking_over() || (self.model.turn.is_some() && self.model.prompt.is_none());
         self.hush();
@@ -3692,7 +4453,13 @@ fn card_space(w: &Value, mini: bool, portrait: bool, width: f32) -> parts::Space
     };
     let (gap, padding) = if mini { (6.0, 18.0) } else { (10.0, 26.0) };
     let whole = (mini && !portrait) || w.get("size").and_then(Value::as_str) == Some("wide");
-    parts::Space { mini, width: (if whole { column } else { (column - gap) / 2.0 }) - padding }
+    parts::Space {
+        mini,
+        width: (if whole { column } else { (column - gap) / 2.0 }) - padding,
+        big: 0.0,
+        tight: false,
+        grow: 0.0,
+    }
 }
 
 /// About how tall a widget's card is, in logical pixels, to know how many fit.
@@ -3730,7 +4497,7 @@ fn music_columns(mini: bool) -> (usize, usize) {
     }
 }
 
-/// The artwork's side on the lock screen: what lock.slint's CoverView leaves beside the time, or
+/// The artwork's side on the home screen: what lock.slint's CoverView leaves beside the time, or
 /// under it in portrait.
 fn cover_side(width: f32, height: f32, mini: bool) -> f32 {
     let (pad, column, header) = if mini { (8.0, 78.0, 64.0) } else { (18.0, 150.0, 100.0) };
@@ -3769,7 +4536,7 @@ fn music_height(m: &MusicData, mini: bool) -> f32 {
     words.max(21.0) + if mini { 16.0 } else { 24.0 }
 }
 
-/// The lock screen's rows, as lock.css lays them out: two widgets a row (a wide one alone), or one
+/// The home screen's rows, as lock.css lays them out: two widgets a row (a wide one alone), or one
 /// a row on the small panel's landscape. Only the rows that fit; Hermes's order is kept.
 fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, taken: f32) -> Vec<WidgetRow> {
     let two = !mini || portrait;
@@ -3783,7 +4550,7 @@ fn arrange(widgets: Vec<WidgetData>, mini: bool, portrait: bool, height: f32, ta
     let room = if taken > 0.0 { room - taken - gap } else { room };
     let widgets = widgets.into_iter().map(|mut w| {
         if w.kind == "custom" && card_height(&w, mini) > room {
-            let space = parts::Space { mini, width: 0.0 };
+            let space = parts::Space { mini, width: 0.0, big: 0.0, tight: false, grow: 0.0 };
             let mut kept: Vec<PartRow> = w.parts.iter().collect();
             w.cut |= parts::trim(&mut kept, room - custom_extra(&w, mini), space);
             w.parts_height = parts::height(&kept, space);
@@ -3838,7 +4605,7 @@ fn reading(percent: Option<&Value>, total_gb: Option<f64>, narrow: bool) -> Opti
     })
 }
 
-/// One lock-screen widget, drawn by its type. A type the service accepts (`TYPES` in
+/// One home-screen widget, drawn by its type. A type the service accepts (`TYPES` in
 /// src/lantern/widgets.py) needs a case here, or it is not shown.
 fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetData> {
     let kind = w.get("type").and_then(Value::as_str)?.to_string();
@@ -3974,6 +4741,52 @@ fn widget(w: &Value, list_lines: usize, space: parts::Space) -> Option<WidgetDat
     Some(out)
 }
 
+/// A widget with the screen to itself, `side` square: the same words and numbers, each type laid out
+/// from the parts a `custom` widget has.
+fn page(w: &Value, mini: bool, side: f32) -> Option<WidgetData> {
+    let whole = page_as(w, mini, side, false)?;
+    if whole.cut {
+        page_as(w, mini, side, true) // shorter charts, before anything is left out
+    } else {
+        Some(whole)
+    }
+}
+
+fn page_as(w: &Value, mini: bool, side: f32, tight: bool) -> Option<WidgetData> {
+    let big = side / 218.0;
+    let space = parts::Space { mini, width: side - 28.0 * big, big, tight, grow: 0.0 };
+    let mut out = widget(w, 6, space)?;
+    if !matches!(w.get("type").and_then(Value::as_str), Some("custom" | "image")) {
+        let mut made: Vec<Value> = Vec::new();
+        if !out.big.is_empty() {
+            made.push(json!({"type": "stat", "value": out.big.as_str(), "unit": out.unit.as_str(),
+                "trend": match out.trend.as_str() { "↗" => "up", "↘" => "down", "→" => "flat", _ => "" }}));
+        }
+        if out.kind == "progress" {
+            made.push(json!({"type": "progress", "value": out.progress}));
+        }
+        if out.lines.row_count() > 0 {
+            let items: Vec<Value> =
+                out.lines.iter().map(|l| json!({"text": l.text.as_str(), "detail": l.detail.as_str()})).collect();
+            made.push(json!({"type": "list", "items": items}));
+        }
+        if !out.line.is_empty() && !out.dim {
+            made.push(json!({"type": "text", "text": out.line.as_str(), "tone": if made.is_empty() { "normal" } else { "muted" }}));
+            out.line = "".into();
+        }
+        out.kind = "custom".into();
+        out.parts = ModelRc::new(VecModel::from(parts::rows(&made, space)));
+        out.cut = false;
+    }
+    let notes = u8::from(!out.title.is_empty()) + u8::from(!out.line.is_empty());
+    let room = side - (28.0 + f32::from(notes) * 24.0) * big;
+    let mut rows: Vec<PartRow> = out.parts.iter().collect();
+    out.cut |= parts::trim(&mut rows, room, space);
+    out.parts_height = parts::height(&rows, space);
+    out.parts = ModelRc::new(VecModel::from(rows));
+    Some(out)
+}
+
 impl WidgetData {
     /// A widget's own colours for the theme:
     /// its background on the card in the dark theme and a hint of it in the light one; its accent
@@ -3995,6 +4808,16 @@ impl WidgetData {
             self.ink = mix(self.ink, black, 0.55);
         }
         self
+    }
+}
+
+/// The colour an app's file gives it (`style.accent`), deepened in the light theme so it still reads.
+fn ink_of(app: &Value, dark: bool) -> (Color, bool) {
+    let accent = app.pointer("/style/accent").and_then(Value::as_str).map(str::to_string);
+    match hex(&accent) {
+        Some(c) if dark => (c, true),
+        Some(c) => (mix(c, Color::from_rgb_u8(0, 0, 0), 0.55), true),
+        None => (Color::default(), false),
     }
 }
 
@@ -4097,7 +4920,7 @@ mod tests {
         super::card_space(w, true, portrait, if portrait { 240.0 } else { 320.0 })
     }
 
-    /// Hermes cannot see the lock screen, so what does not fit at 320x240 has to be said.
+    /// Hermes cannot see the home screen, so what does not fit at 320x240 has to be said.
     #[test]
     fn what_does_not_fit_the_small_panel_is_known() {
         let stat = |id: &str| json!({"id": id, "type": "stat", "title": id, "data": {"value": 4, "caption": "x"}});
@@ -4111,6 +4934,28 @@ mod tests {
         let four = shown(&[stat("a"), stat("b"), stat("c"), stat("d")]);
         assert!(four.len() < 4 && four.iter().all(|(_, cut)| !cut), "{four:?}");
         assert_eq!(shown(&[tall, stat("a")]), [("tall".to_string(), true)]);
+    }
+
+    #[test]
+    fn every_widget_type_has_a_page_that_fits() {
+        for name in super::WIDGET_TYPES {
+            let w = json!({"id": "a", "type": name, "title": "A", "zone": "UTC", "error": "x",
+                           "data": {"value": 1284, "caption": "x", "text": "y", "temperature": 4, "cpu": 3}});
+            assert!(super::page(&w, true, 218.0).is_some(), "no page for a {name} widget");
+        }
+        let parts = json!([{"type": "stat", "value": "1,284", "caption": "+6 today"},
+                           {"type": "chart", "points": [0, 0.4, 1], "caption": "Last 30 days"}]);
+        let w = super::page(&json!({"id": "b", "type": "custom", "title": "Followers", "parts": parts}), true, 218.0);
+        let w = w.unwrap();
+        assert!(!w.cut && w.parts.row_count() == 2);
+        let stat = w.parts.row_data(0).unwrap().cells.row_data(0).unwrap().parts.row_data(0).unwrap();
+        assert_eq!(stat.size, 54.0);
+        // A little too much: the chart gives way before anything is left out.
+        let words = "Some words that say what this is about, on two lines";
+        let parts = json!([{"type": "stat", "value": "1,284", "unit": "people", "trend": "up", "caption": "since Monday"},
+                           {"type": "text", "text": words}, {"type": "chart", "points": [0, 1]}]);
+        let w = super::page(&json!({"id": "b", "type": "custom", "title": "T", "parts": parts}), true, 218.0).unwrap();
+        assert!(!w.cut && w.parts.row_count() == 3);
     }
 
     /// Each line of a widget, as "text detail".

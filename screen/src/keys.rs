@@ -14,7 +14,10 @@
 //! - Ctrl+, opens the menu and its settings: Up and Down move, Enter (or Right) chooses, Esc (or
 //!   Left) goes back. While a value is typed there, keys go to it, and Esc stops typing.
 //! - A picture shown whole: Left and Right step through the chat's pictures; any other key closes.
-//! - While the screen sleeps a key only wakes it; on the lock screen a key only unlocks.
+//! - The home screen's pages turn by [`Act::PageNext`] and [`Act::PagePrevious`], from
+//!   a swipe or a keypad's knob; no key of a keyboard does.
+//! - While the screen sleeps a key only wakes it; on the home screen the arrows
+//!   move, Enter opens and typing opens Hermes.
 //!
 //! A key's release goes the way its press went, so a hold can never turn into something else part
 //! way. Nothing here logs which keys were pressed.
@@ -88,7 +91,10 @@ pub struct Mods {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Screen {
     pub asleep: bool,
+    /// The home screen shows.
     pub locked: bool,
+    /// A mini app is open.
+    pub app: bool,
     /// A prompt that is not only a question to type an answer to: `Some(id)`.
     pub prompt: Option<u64>,
     /// A prompt that takes typed words.
@@ -118,7 +124,20 @@ pub enum Act {
     /// Let the key through to the message box (typing, moving in what is typed).
     Pass,
     Wake,
+    /// Open Hermes from the home screen.
     Unlock,
+    /// The home screen, from Hermes.
+    Home,
+    /// The home screen's next page, or the one before. A swipe does these; like a touch, they never
+    /// reach what is under the home screen.
+    PageNext,
+    PagePrevious,
+    /// On (1) or back (-1) through the pages, then from app to app; in an app, through its controls.
+    Move(i32),
+    /// Open the app in focus, or work the control.
+    Open,
+    /// Back a step: from the apps to the widgets, from an app to the home screen.
+    Leave,
     Stop,
     Clear,
     /// Move the prompt's focus by this much.
@@ -229,8 +248,18 @@ fn decide(key: Key, mods: Mods, s: &Screen) -> (Began, Vec<Act>) {
     if s.asleep {
         return (Swallow, vec![Act::Wake]);
     }
-    if s.locked {
-        return (Swallow, vec![Act::Unlock]);
+    if s.locked || s.app {
+        return match key {
+            Key::Left | Key::Up | Key::BackTab => (Repeat(Act::Move(-1)), vec![Act::Move(-1)]),
+            Key::Right | Key::Down | Key::Tab => (Repeat(Act::Move(1)), vec![Act::Move(1)]),
+            Key::PageUp if s.locked => (Swallow, vec![Act::PagePrevious]),
+            Key::PageDown if s.locked => (Swallow, vec![Act::PageNext]),
+            Key::Enter => (Swallow, vec![Act::Open]),
+            Key::Char(' ') if s.app => (Swallow, vec![Act::Open]),
+            Key::Esc | Key::Backspace => (Swallow, vec![Act::Leave]),
+            _ if s.app => (Swallow, Vec::new()),
+            _ => (Swallow, vec![Act::Unlock]),
+        };
     }
     if s.voice {
         return match key {
@@ -318,6 +347,7 @@ fn decide(key: Key, mods: Mods, s: &Screen) -> (Began, Vec<Act>) {
         Key::Char(' ') | Key::Enter if !typing => (Space, vec![Act::SpaceDown]),
         Key::Esc if !s.draft_empty => (Swallow, vec![Act::Clear]),
         Key::Esc if s.working && !s.free_text => (Swallow, vec![Act::Stop]),
+        Key::Esc if !s.free_text => (Swallow, vec![Act::Home]),
         Key::Esc => (Swallow, Vec::new()),
         Key::Left if s.draft_empty && s.fresh => (Swallow, vec![Act::Earlier]),
         Key::Up => (Repeat(Act::Scroll(-1)), vec![Act::Scroll(-1)]),
@@ -379,13 +409,13 @@ mod tests {
     }
 
     #[test]
-    fn esc_clears_then_stops() {
+    fn esc_clears_then_stops_then_goes_home() {
         let mut k = Keys::default();
         let typed = Screen { draft_empty: false, working: true, ..chat() };
         assert_eq!(k.press(Key::Esc, NONE, false, &typed).0, vec![Act::Clear]);
         let working = Screen { working: true, ..chat() };
         assert_eq!(k.press(Key::Esc, NONE, false, &working).0, vec![Act::Stop]);
-        assert_eq!(k.press(Key::Esc, NONE, false, &chat()), (vec![], true));
+        assert_eq!(k.press(Key::Esc, NONE, false, &chat()), (vec![Act::Home], true));
     }
 
     #[test]
@@ -425,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn asleep_a_key_only_wakes_and_locked_only_unlocks() {
+    fn asleep_a_key_only_wakes_and_at_home_keys_move_and_open() {
         let mut k = Keys::default();
         let asleep = Screen { asleep: true, ..approval(4) };
         assert_eq!(k.press(Key::Enter, NONE, false, &asleep).0, vec![Act::Wake]);
@@ -433,6 +463,15 @@ mod tests {
         assert_eq!(k.release(Key::Enter, &approval(4)), (vec![], true));
         let locked = Screen { locked: true, ..chat() };
         assert_eq!(k.press(Key::Char('a'), NONE, false, &locked).0, vec![Act::Unlock]);
+        for (key, act) in
+            [(Key::Right, Act::Move(1)), (Key::Up, Act::Move(-1)), (Key::Enter, Act::Open), (Key::Esc, Act::Leave)]
+        {
+            assert_eq!(k.press(key, NONE, false, &locked).0, vec![act]);
+            k.release(key, &locked);
+        }
+        // In an app nothing typed reaches Hermes.
+        let app = Screen { app: true, ..chat() };
+        assert_eq!(k.press(Key::Char('b'), NONE, false, &app), (vec![], true));
         assert_eq!(k.release(Key::Char('a'), &chat()), (vec![], true));
         // The button always reaches the button's own rules, which know about waking.
         assert_eq!(k.press(Key::Button, NONE, false, &asleep).0, vec![Act::ButtonDown]);

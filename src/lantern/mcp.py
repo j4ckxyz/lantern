@@ -42,7 +42,7 @@ class Picture:
 INSTRUCTIONS = (
     "This is the owner's Lantern: a small desk device with a screen that talks to you. "
     "Messages typed or spoken on it end with a note in brackets, \"Sent from my Lantern desk\", saying how long to answer; follow it for that message only. "
-    "When the owner is away from the conversation the desk shows a lock screen: a clock and up to "
+    "When the owner is away from the conversation the desk shows a home screen: a clock and up to "
     "8 widgets you define as JSON with these tools (weather, clocks in other time zones, an inbox count, a "
     "short list, or a custom one you design yourself). When the owner wants a widget the ready-made types do not "
     "cover, design a custom one with put_widget: never change Lantern's code or its repository for a widget. Widgets can fetch their own data from a public JSON address, or you can push "
@@ -51,7 +51,7 @@ INSTRUCTIONS = (
     "the screen, start or open a chat, change its settings (text size, theme, look, sleep times and more) "
     "and put them back. Call desk_status first: it lists each setting you may change, its value and its "
     "default. The owner keeps a few things to themselves, and the desk refuses them whatever you send: "
-    "unlocking it, the lock's timing, answering approvals, which tools you have, where voice goes, its "
+    "leaving the home screen, its timing, their own apps, answering approvals, which tools you have, where voice goes, its "
     "hardware set-up, and its secrets. If the owner has allowed it, look_at_screen gives you a picture of "
     "what the desk shows.")
 
@@ -74,9 +74,9 @@ _WIDGET_HELP = (
     "Optional stale_after_s marks pushed data as out of date after that long. "
     "Optional style {accent, background} as '#rrggbb' gives the widget its own colours (a red weather card, "
     "say): accent colours its title and big number and must read on the card; background must stay dark. "
-    "The lock screen is about 320x240 pixels with half of that for widgets, so two or three small ones or one "
+    "The home screen is about 320x240 pixels with half of that for widgets, so two or three small ones or one "
     "custom one of three or four parts fit: the answer's on_screen says which are showing and which are cut short; "
-    "if one is, make it smaller. Anyone in the room can read the lock screen without unlocking it: never put "
+    "if one is, make it smaller. Anyone in the room can read the home screen: never put "
     "passwords, sign-in codes or keys on it (nor a key in a source's url), and put private messages there only if "
     "the owner asked for that.")
 
@@ -86,12 +86,12 @@ TOOLS: List[Dict[str, Any]] = [
                     "recently, and its screen. Call this before changing anything.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "set_widgets",
-     "description": "Replace every widget on the desk's lock screen (up to 8, in order). Each is an object as "
+     "description": "Replace every widget on the desk's home screen (up to 8, in order). Each is an object as "
                     "put_widget takes: read its description first. To add or change one, use put_widget.",
      "inputSchema": {"type": "object", "properties": {"widgets": {"type": "array", "items": {"type": "object"}}},
                      "required": ["widgets"]}},
     {"name": "put_widget",
-     "description": "Add one widget to the lock screen, or replace the one with the same id. " + _WIDGET_HELP,
+     "description": "Add one widget to the home screen, or replace the one with the same id. " + _WIDGET_HELP,
      "inputSchema": {"type": "object", "properties": {"widget": {"type": "object"}}, "required": ["widget"]}},
     {"name": "update_widget_data",
      "description": "Give an existing widget new values (merged into its data), for example a new unread count "
@@ -99,14 +99,14 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "data": {"type": "object"}},
                      "required": ["id", "data"]}},
     {"name": "remove_widget",
-     "description": "Take a widget off the lock screen.",
+     "description": "Take a widget off the home screen.",
      "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
     {"name": "set_theme",
      "description": "Change the desk's colours. Either preset (lantern, ember, forest, ocean, rose, mono) or "
                     "colours as '#rrggbb': accent (buttons and highlights; must read well on the background), "
                     "background (must stay near black), aura {idle, working, waiting} (the soft light behind "
                     "the panel in each state), widgets {a widget's id or type: {accent, background}} (colours "
-                    "for lock-screen widgets; a widget's own style goes over these). Text colours are worked "
+                    "for home-screen widgets; a widget's own style goes over these). Text colours are worked "
                     "out by the desk.",
      "inputSchema": {"type": "object", "properties": {
          "preset": {"type": "string", "enum": ["lantern", "ember", "forest", "ocean", "rose", "mono"]},
@@ -119,14 +119,14 @@ TOOLS: List[Dict[str, Any]] = [
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "look_at_screen",
      "description": "A picture (PNG) of what the desk's screen shows now, to check how something looks. Only "
-                    "if the owner has allowed it in the desk's settings; never of the lock screen, while the "
+                    "if the owner has allowed it in the desk's settings; never of the home screen or the owner's apps, while the "
                     "desk is being set up, resting or off, or while someone is typing. The desk tells the "
                     "owner each time. At most one every 10 seconds.",
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     {"name": "lock_screen",
-     "description": "Show the desk's lock screen now (the clock and your widgets), as if it had been left alone; "
+     "description": "Show the desk's home screen now (the clock and your widgets), as if it had been left alone; "
                     "screen_off: true switches the screen off instead. "
-                    "Only the owner can unlock it, by touching it or pressing a key: no tool unlocks it.",
+                    "Only the owner can leave it, by touch or a key: no tool does.",
      "inputSchema": {"type": "object", "properties": {"screen_off": {"type": "boolean"}}, "additionalProperties": False}},
     {"name": "change_settings",
      "description": "Change the desk's settings, as its owner could on the desk: changes is an object of setting "

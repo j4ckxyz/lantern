@@ -1,0 +1,13 @@
+{
+  "title": "Counter",
+  "icon": "plus",
+  "data": { "count": 0 },
+  "layout": [
+    { "type": "stat", "value": "{count}", "caption": "It keeps its number when the desk restarts" },
+    { "type": "columns", "columns": [
+      [{ "type": "button", "label": "Less", "icon": "minus", "do": { "add": { "count": -1 } } }],
+      [{ "type": "button", "label": "More", "icon": "plus", "tone": "accent", "do": { "add": { "count": 1 } } }]
+    ] },
+    { "type": "button", "label": "Start again", "do": { "set": { "count": 0 } } }
+  ]
+}

@@ -203,7 +203,7 @@ class DeskHost:
                                   f"It draws: {', '.join(said['draws'])}. Nothing was changed.")
 
     def _on_screen(self) -> Dict[str, Any]:
-        """What the lock screen makes of the widgets, for Hermes: it cannot look at the lock screen."""
+        """What the home screen makes of the widgets, for Hermes: it cannot look at the home screen."""
         said = self.screen_widgets()
         ids = [w["id"] for w in self.widgets.items]
         if said is None:
@@ -215,6 +215,8 @@ class DeskHost:
         if out["not_showing"] or out["cut_short"]:
             out["note"] = ("Widgets show in order until the screen is full. Put the most useful first, and use fewer "
                            "or shorter parts in the rest.")
+            if self.widgets.files:
+                out["note"] += " The owner's own widgets come before yours."
         return out
 
     def _call(self, name: str, args: Dict[str, Any]) -> Any:

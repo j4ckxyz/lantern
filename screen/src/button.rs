@@ -6,12 +6,12 @@
 //! (`button_press`, `button_double`, `button_hold`): one of these actions, which mean the
 //! following wherever the screen is:
 //!
-//! | | chat | lock | list, menu, picture | question | approval |
+//! | | chat | home, an app | list, menu, picture | question | approval |
 //! |---|---|---|---|---|---|
-//! | ok | the menu | opens | choose | answer | answer; Allow once waits for a hold |
-//! | next | the menu | opens | next row | next choice | next choice |
-//! | back | stop the reply, or the earlier chat | opens | back | nothing | Deny |
-//! | menu | the menu | opens, then the menu | next row | next choice | next choice |
+//! | ok | the menu | opens, works | choose | answer | answer; Allow once waits for a hold |
+//! | next | the menu | on | next row | next choice | next choice |
+//! | back | stop the reply, or the earlier chat | back | back | nothing | Deny |
+//! | menu | the menu | the settings | next row | next choice | next choice |
 //! | talk (hold only) | push to talk | push to talk | choose | the answering hold | the answering hold |
 //!
 //! Allow once is never one gesture. An approval starts on Deny; something must move the focus
@@ -35,6 +35,7 @@ const FILL_FROM_S: f64 = 0.15;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Context {
     Chat,
+    /// The home screen, or a mini app.
     Lock,
     /// The menu, the chats, or a picture shown whole.
     Sheet,
@@ -100,6 +101,17 @@ impl Gestures {
     pub const BUTTON: Gestures = Gestures { press: Does::Next, double: Does::Nothing, hold: Does::Talk };
     /// Space and Enter with nothing typed: a tap is OK (the picture just sent), a hold talks.
     pub const KEYS: Gestures = Gestures { press: Does::Ok, double: Does::Nothing, hold: Does::Talk };
+
+    /// A pad's key, or its knob pressed, by what it does (`keypad_left` and the others). However long
+    /// it is held it does the one thing, but OK, whose hold is the answering hold and push to talk,
+    /// and Talk, which does nothing until it is held.
+    pub fn for_control(does: Does) -> Gestures {
+        match does {
+            Does::Ok => Gestures::KEYS,
+            Does::Talk => Gestures { press: Does::Nothing, double: Does::Nothing, hold: Does::Talk },
+            d => Gestures { press: d, double: Does::Nothing, hold: d },
+        }
+    }
 
     /// From the settings. A value that is not one of the actions is its default, and gestures
     /// that would leave the button stuck are the defaults (the service refuses both, so this is
@@ -206,8 +218,6 @@ pub enum Action {
     Menu,
     /// Back in the chat: stop the reply, or go back to the earlier chat.
     Back,
-    /// Open the lock screen.
-    Unlock,
     TalkStart,
     TalkEnd,
     /// Move the prompt's focus to this answer.
@@ -433,9 +443,11 @@ impl Button {
                 Does::Talk | Does::Nothing => Vec::new(),
             },
             Context::Lock => match does {
-                Does::Menu => vec![Action::Unlock, Action::Menu],
+                Does::Ok => vec![Action::Pick],
+                Does::Next => vec![Action::Next],
+                Does::Back => vec![Action::Up],
+                Does::Menu => vec![Action::Menu],
                 Does::Talk | Does::Nothing => Vec::new(),
-                _ => vec![Action::Unlock],
             },
             Context::Sheet => match does {
                 Does::Ok | Does::Talk => vec![Action::Pick],
@@ -512,6 +524,25 @@ mod tests {
         out.extend(wait(b, ctx, at + 0.08, at + 0.2));
         out.extend(run_g(b, g, ctx, at + 0.2, at + 0.28));
         out
+    }
+
+    #[test]
+    fn no_key_of_a_pad_allows_without_the_whole_hold() {
+        for does in [Does::Ok, Does::Next, Does::Back, Does::Menu, Does::Talk, Does::Nothing] {
+            let g = Gestures::for_control(does);
+            let mut b = Button::default();
+            b.set_focus(APPROVAL, 1); // the knob moved to Allow once
+            assert!(answers(&run_g(&mut b, g, APPROVAL, 0.0, 0.1)).is_empty(), "{does:?}: a tap");
+            b.set_focus(APPROVAL, 1);
+            assert!(answers(&run_g(&mut b, g, APPROVAL, 1.0, 1.9)).is_empty(), "{does:?}: let go early");
+        }
+        // The knob pressed for the whole second does; so does a tap on Deny, denying.
+        let mut b = Button::default();
+        b.set_focus(APPROVAL, 1);
+        assert_eq!(answers(&run_g(&mut b, Gestures::for_control(Does::Ok), APPROVAL, 0.0, 1.2)), [1]);
+        let mut b = Button::default();
+        assert_eq!(answers(&run_g(&mut b, Gestures::for_control(Does::Ok), APPROVAL, 0.0, 0.1)), [0]);
+        assert_eq!(run_g(&mut b, Gestures::for_control(Does::Back), APPROVAL, 1.0, 1.1), [Action::Deny]);
     }
 
     fn answers(actions: &[Action]) -> Vec<usize> {
@@ -644,10 +675,10 @@ mod tests {
         assert_eq!(wait(&mut b, Context::Sheet, 5.1, 5.5), vec![Action::Up]);
         assert_eq!(twice(&mut b, PAD, Context::Sheet, 6.0), vec![Action::Pick]);
         assert_eq!(run_g(&mut b, PAD, Context::Sheet, 7.0, 7.5), vec![Action::Next]);
-        // On the lock screen: anything opens it, and the hold goes on to the menu.
+        // On the home screen the same, but that the hold is the settings.
         run_g(&mut b, PAD, Context::Lock, 8.0, 8.1);
-        assert_eq!(wait(&mut b, Context::Lock, 8.1, 8.5), vec![Action::Unlock]);
-        assert_eq!(run_g(&mut b, PAD, Context::Lock, 9.0, 9.5), vec![Action::Unlock, Action::Menu]);
+        assert_eq!(wait(&mut b, Context::Lock, 8.1, 8.5), vec![Action::Up]);
+        assert_eq!(run_g(&mut b, PAD, Context::Lock, 9.0, 9.5), vec![Action::Menu]);
     }
 
     #[test]

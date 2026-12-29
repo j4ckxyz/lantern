@@ -3,7 +3,7 @@
 //! (`settings.describe`, docs/local-api.md), by section, then putting them all back. A setting
 //! opens a page of its own: its choices, its default, and, with a keyboard, a value of one's own.
 //!
-//! Pure: bind.rs shows it, and does what a choice asks (an operation, a chat, the lock screen).
+//! Pure: bind.rs shows it, and does what a choice asks (an operation, a chat, the home screen).
 //! Nothing here decides what a setting may be; the service checks every value it is sent.
 
 use serde_json::Value;
@@ -16,6 +16,7 @@ pub enum Do {
     Earlier,
     Chats,
     NewChat,
+    /// The home screen.
     Lock,
     /// The longer answer to the last question.
     Longer,

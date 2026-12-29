@@ -195,13 +195,16 @@ pub struct Changed {
     pub theme: bool,
     pub settings: bool,
     pub widgets: bool,
+    /// The list of mini apps, and the one that is open.
+    pub apps: bool,
+    pub applet: bool,
     pub music: bool,
     pub link: bool,
     pub voice: bool,
     pub notice: bool,
     /// Something that should wake the screen (a new message in the open chat, a prompt).
     pub attention: bool,
-    /// Hermes asked for the lock screen (`lock_screen`); `Some(true)`: and the screen off.
+    /// Hermes asked for the home screen (`lock_screen`); `Some(true)`: and the screen off.
     pub lock: Option<bool>,
 }
 
@@ -215,6 +218,8 @@ impl Changed {
             theme: true,
             settings: true,
             widgets: true,
+            apps: true,
+            applet: false,
             music: true,
             link: true,
             voice: true,
@@ -247,7 +252,10 @@ pub struct Model {
     pub settings: Map<String, Value>,
     pub theme: Theme,
     pub widgets: Vec<Value>,
-    /// What is playing on Spotify, for the lock screen.
+    /// The mini apps, for the home screen, and the one that is open as the service last sent it.
+    pub apps: Vec<Value>,
+    pub applet: Option<Value>,
+    /// What is playing on Spotify, for the home screen.
     pub music: Option<Track>,
     pub device_name: String,
     /// Whether the service can turn speech into text, and if not, why.
@@ -282,6 +290,7 @@ impl Model {
                 self.settings = field("settings").as_object().cloned().unwrap_or_default();
                 self.theme = from(field("theme"));
                 self.widgets = field("widgets").as_array().cloned().unwrap_or_default();
+                self.apps = field("apps").as_array().cloned().unwrap_or_default();
                 self.music = from(field("music"));
                 self.device_name = event.pointer("/device/name").and_then(Value::as_str).unwrap_or("").into();
                 self.voice_available = event.pointer("/voice/available").and_then(Value::as_bool).unwrap_or(false);
@@ -387,6 +396,14 @@ impl Model {
             "widgets" => {
                 self.widgets = field("widgets").as_array().cloned().unwrap_or_default();
                 changed.widgets = true;
+            }
+            "apps" => {
+                self.apps = field("apps").as_array().cloned().unwrap_or_default();
+                changed.apps = true;
+            }
+            "app" => {
+                self.applet = event.get("app").filter(|a| a.is_object()).cloned();
+                changed.applet = true;
             }
             "music" => {
                 self.music = from(field("music"));

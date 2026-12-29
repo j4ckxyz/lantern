@@ -1,0 +1,9 @@
+{
+  "title": "Quick asks",
+  "icon": "chat",
+  "layout": [
+    { "type": "button", "label": "What is on today?", "icon": "calendar", "do": { "ask": "What is on today? Short, please." } },
+    { "type": "button", "label": "Any new email?", "icon": "mail", "do": { "ask": "Do I have any new email that needs me? Short, please." } },
+    { "type": "button", "label": "The weather", "icon": "cloud", "do": { "ask": "What is the weather today, in one line?" } }
+  ]
+}
