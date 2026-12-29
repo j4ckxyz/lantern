@@ -23,6 +23,7 @@ with touches and the pad's keys written to it as it ran, and the pictures looked
 | A question's button | Sent the message, and opened Hermes with it |
 | An approval | Came to the front. The whole hold allowed; a tap, a short hold and a turn while pressed did not; the middle key did not put it away |
 | Resting | Left alone, the desk goes back to the widget it was on, from the apps and from Hermes. From dim a swipe turns the page and a tap only wakes; from off both only wake |
+| The screenshot tour, with the apps and a lamp that keeps its own values | Looked at: 320x240, 240x320, 1280x720 and 720x1280 |
 | `tests/test_apps.py` | Broken files, what a control may do, values kept, a file edited while its app is open, Home Assistant answering slowly, refusing the token, redirecting (not followed) or not there, the token never reaching a screen |
 
 **On the Pi** (the one below, with the pad), installed with `install.sh --update --bundle`. Touches and keys were
