@@ -789,8 +789,15 @@ def cmd_keypad(args: argparse.Namespace) -> int:
     path = keypad.find()
     if path is None:
         return fail("There is no pad of this kind plugged in (USB 1189:8890, three keys and a knob).")
-    keypad.program(path)
+    lights = {"off": "The pad's lights are off.", "press": "The pad's keys light up when they are pressed.",
+              "rainbow": "The pad's lights run through their colours."}
+    if args.lights:
+        keypad.program(path, keypad.light_messages(args.lights))
+        say(lights[args.lights])
+        return 0
+    keypad.program(path, keypad.messages() + keypad.light_messages("press"))
     say("The pad has its keys: F13, F14 and F15, and for the knob F16, F17 and F18.")
+    say(lights["press"])
     if config.load_settings(config.home()).get("keypad"):
         say("keypad is set to something else. To use these: lantern config reset keypad")
     return 0
@@ -906,7 +913,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.set_defaults(fn=cmd_talk)
 
     p = sub.add_parser("keypad", help="give a USB pad with three keys and a knob (1189:8890) keys of its own, "
-                       "written into the pad. Needs sudo")
+                       "written into the pad, and set its lights. Needs sudo")
+    p.add_argument("--lights", choices=("off", "press", "rainbow"),
+                   help="only change the lights: off, press (a key lights up when it is pressed) or rainbow")
     p.set_defaults(fn=cmd_keypad)
 
     p = sub.add_parser("fakehermes", help="a stand-in Hermes for development (needs the dev extra)")

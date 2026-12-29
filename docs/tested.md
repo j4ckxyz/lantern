@@ -19,6 +19,7 @@ files, and the pictures read back from the panel's memory, except where a person
 | Pages from the three example files, with real figures from Bluesky and the US Geological Survey | Drawn. A swipe turns them both ways and stops at the ends; a tap on the dimmed screen only wakes it, and the next opens the chat |
 | The pad as it was sold | Every key, and the knob both ways, sent the same letter, C, which typed into the message box. Pressed by a person |
 | `lantern keypad`'s messages, sent from the same code before it was in a release | Pressed by a person afterwards: left, middle, right, both ways round and the knob's press each sent the key it should |
+| `lantern keypad --lights press`, run from a copy of the code beside the release | The pad took all three messages and stayed connected. What its lights then did has not been written down here: nobody has said yet |
 | The pad on the desk | Read as a pad, not a keyboard. The knob turns pages and moves in the menu, its press opens the menu, the left key goes back, the middle key goes to the lock screen and back |
 | Movement, at the panel's usual 32 MHz | 6 or 7 frames in a page's 240 ms |
 | Movement at 50 MHz (`dtparam=speed=50000000,fps=60` on a line of its own in `config.txt`: on the overlay's line it ran past the 98 characters the Pi reads, and `fps` became 20), drawn in 24-bit colour and timed from the start of each frame | 12 or 13 frames in a page's 240 ms, the longest gap 44 ms. These are changes in the panel's memory, not a film of the glass |

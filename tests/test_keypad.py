@@ -3,6 +3,7 @@
 import pytest
 
 from lantern import config, keypad
+from lantern.cli import main
 from lantern.errors import LanternError
 
 
@@ -13,6 +14,24 @@ def test_messages_give_each_control_a_key_that_never_types():
     keys = {m[1]: m[6] for m in sent if m[2] == 0x11 and m[4] == 1}
     # USB's F13 to F18, on the pad's three keys and its knob's three.
     assert keys == {1: 0x68, 2: 0x69, 3: 0x6A, 13: 0x6B, 15: 0x6C, 14: 0x6D}
+
+
+def test_the_lights_messages():
+    for name, mode in (("off", 0), ("press", 1), ("rainbow", 2)):
+        sent = keypad.light_messages(name)
+        assert all(len(m) == 64 for m in sent)
+        assert [m.rstrip(b"\0") for m in sent] == [
+            bytes((3, 0xA1, 1)), bytes((3, 0xB0, 0x18, mode)).rstrip(b"\0"), bytes((3, 0xAA, 0xA1))]
+
+
+def test_the_command_can_change_only_the_lights(monkeypatch, capsys):
+    sent = []
+    monkeypatch.setattr(keypad, "find", lambda: "/dev/pad")
+    monkeypatch.setattr(keypad, "program", lambda path, what: sent.append(what))
+    assert main(["keypad", "--lights", "rainbow"]) == 0
+    assert main(["keypad"]) == 0
+    assert sent == [keypad.light_messages("rainbow"), keypad.messages() + keypad.light_messages("press")]
+    assert "light up when they are pressed" in capsys.readouterr().out
 
 
 def test_finding_the_pad(tmp_path):
@@ -29,7 +48,7 @@ def test_finding_the_pad(tmp_path):
 
 def test_a_pad_that_will_not_open_says_so(tmp_path):
     with pytest.raises(LanternError, match="can't be opened"):
-        keypad.program(str(tmp_path / "gone"))
+        keypad.program(str(tmp_path / "gone"), keypad.messages())
 
 
 def test_settings():

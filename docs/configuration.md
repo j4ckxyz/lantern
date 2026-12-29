@@ -551,6 +551,16 @@ As they are sold, every control may send the same letter, and nothing on the des
 until this is done. It writes over what the pad sent before, which cannot be read back. A pad never
 types on the desk, whatever it sends.
 
+It also sets the lights under the keys, which run through their colours as sold, to stay dark until a
+key is pressed and then light it. To change only the lights:
+
+```sh
+sudo lantern keypad --lights press     # or rainbow, or off
+```
+
+Those three are all the pad can do by itself. It chooses the colours, and the desk cannot light one key
+or show something with them: that would take other firmware in the pad.
+
 | | Lock screen | Chat | Menu and chats | An approval |
 |---|---|---|---|---|
 | Turn the knob | The next page, or the one before | Scrolls | Moves | Moves between Deny and Allow once |

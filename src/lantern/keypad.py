@@ -8,6 +8,10 @@ ch57x-keyboard-tool (MIT). Nothing can be read back, so what a pad sent before i
 
 The keys are F13 to F18, which never type anything on any computer, and which the screen takes a pad
 to send unless ``keypad`` says otherwise.
+
+Its lights have three modes of their own (``LIGHTS``), run by the pad and kept by it: there is no
+setting a colour, or one key's light, from here. Each change is written to the pad's flash, which wears,
+so it is for choosing a mode and not for signalling with.
 """
 
 from __future__ import annotations
@@ -26,6 +30,10 @@ INTERFACE, ENDPOINT = 1, 0x02
 # The pad's number for each control, and the key it gets: left, middle, right, then the knob turned
 # anticlockwise, turned clockwise and pressed. USB's number for F13 is 0x68, and they run on.
 CONTROLS = ((1, 0x68), (2, 0x69), (3, 0x6A), (13, 0x6B), (15, 0x6C), (14, 0x6D))
+
+# off; dark until a key is pressed, which lights up in a new colour each time; colours running across
+# (how these pads are sold). Any other number only freezes whatever is lit.
+LIGHTS = {"off": 0, "press": 1, "rainbow": 2}
 
 _CLAIM, _RELEASE, _BULK = 0x8004550F, 0x80045510, 0xC0185502
 
@@ -47,6 +55,12 @@ def messages() -> List[bytes]:
     return [m.ljust(64, b"\0") for m in out]
 
 
+def light_messages(lights: str) -> List[bytes]:
+    """What sets the pad's lights to one of ``LIGHTS``: the layer, the mode, and keep it."""
+    return [m.ljust(64, b"\0") for m in (bytes((3, 0xA1, 1)), bytes((3, 0xB0, 0x18, LIGHTS[lights])),
+                                         bytes((3, 0xAA, 0xA1)))]
+
+
 def find(root: Path = Path("/sys/bus/usb/devices")) -> Optional[str]:
     """The pad's device file, or None when none is plugged in."""
     def read(path: Path) -> str:
@@ -61,8 +75,8 @@ def find(root: Path = Path("/sys/bus/usb/devices")) -> Optional[str]:
     return None
 
 
-def program(path: str) -> None:
-    """Writes the keys into the pad at ``path``."""
+def program(path: str, what: List[bytes]) -> None:
+    """Writes ``what`` (``messages()``, ``light_messages()``) into the pad at ``path``."""
     try:
         fd = os.open(path, os.O_RDWR)
     except PermissionError:
@@ -73,7 +87,7 @@ def program(path: str) -> None:
         # The kernel's numbers for these carry the size of a pointer, so a 64-bit system.
         fcntl.ioctl(fd, _CLAIM, ctypes.c_uint(INTERFACE))
         try:
-            for message in messages():
+            for message in what:
                 data = ctypes.create_string_buffer(message, 64)
                 sent = fcntl.ioctl(fd, _BULK, _Transfer(ENDPOINT, 64, 1000, ctypes.addressof(data)))
                 if sent != 64:
@@ -82,7 +96,7 @@ def program(path: str) -> None:
         finally:
             fcntl.ioctl(fd, _RELEASE, ctypes.c_uint(INTERFACE))
     except OSError as exc:
-        raise LanternError(f"The pad did not take its keys: {exc.strerror}. Unplug it, plug it in and "
+        raise LanternError(f"The pad did not take that: {exc.strerror}. Unplug it, plug it in and "
                            "try again.") from None
     finally:
         os.close(fd)
