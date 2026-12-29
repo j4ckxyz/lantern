@@ -130,6 +130,50 @@ def test_a_wrong_file_says_what_is_wrong(tmp_path, change, says):
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("do, says", [
+    ({"home_assistant": "homeassistant.turn_off", "entity": "lock.front_door"}, "does not work a lock"),
+    ({"home_assistant": "homeassistant.toggle", "entity": "alarm_control_panel.home"}, "not work an alarm_control"),
+    ({"home_assistant": "switch.turn_on", "entity": "lock.front_door"}, "does not work a lock"),
+    ({"home_assistant": "script.open_up", "entity": "alarm_control_panel.home"}, "not work an alarm_control"),
+    ({"home_assistant": "alarm_control_panel.alarm_disarm"}, "does not work an alarm_control_panel"),
+    ({"home_assistant": "homeassistant.stop"}, "uses only turn_on, turn_off, toggle"),
+    ({"home_assistant": "homeassistant.restart", "entity": "light.desk"}, "uses only turn_on, turn_off, toggle"),
+    ({"home_assistant": "homeassistant.toggle"}, "needs an entity"),
+    ({"home_assistant": "homeassistant.toggle", "entity": "group.downstairs"}, "cannot be for a group"),
+    ({"home_assistant": "light.toggle", "entity": "light.desk\n"}, "an entity's id"),
+    ({"home_assistant": "scene.create", "data": {"scene_id": "x", "snapshot_entities": "light.a, lock.front_door"}},
+     "names a lock or an alarm"),
+    *[({"home_assistant": s, "entity": "light.desk", "data": {field: "hall"}}, f"data cannot have {field}")
+      for s in ("homeassistant.turn_off", "light.turn_off")
+      for field in ("entity_id", "device_id", "area_id", "floor_id", "label_id", "exclude", "target")],
+])
+def test_no_app_works_a_lock_an_alarm_or_home_assistant_itself(do, says):
+    app = {"title": "x", "layout": [{"type": "button", "label": "x", "do": do}]}
+    with pytest.raises(WidgetError, match=says):
+        apps.clean_app(app, "x")
+    slider = {"type": "slider", "value": 1, "do": do}
+    with pytest.raises(WidgetError, match=says):
+        apps.clean_app({**app, "layout": [{"type": "columns", "columns": [app["layout"], app["layout"]]}, slider]}, "x")
+
+
+@pytest.mark.parametrize("entity", ["lock.front_door", "alarm_control_panel.home"])
+def test_a_lock_may_be_shown_but_not_worked(entity):
+    def app(*do):
+        return {"title": "x", "source": {"home_assistant": entity, "fields": {"s": "state"}},
+                "layout": [{"type": "stat", "value": "{s}"}, *({"type": "button", "label": "x", "do": d} for d in do)]}
+    assert apps.clean_app(app({"home_assistant": "homeassistant.toggle", "entity": "light.desk"}), "x")
+    for service in ("homeassistant.turn_off", "homeassistant.toggle", "switch.toggle"):
+        with pytest.raises(WidgetError, match="the desk does not work a"):
+            apps.clean_app(app({"home_assistant": service}), "x")  # the entity is source's
+
+
+@pytest.mark.parametrize("name", homeassistant.ANY_KIND)
+def test_home_assistants_own_three_services_work_a_light(name):
+    do = {"home_assistant": f"homeassistant.{name}", "entity": "light.desk"}
+    clean = apps.clean_app({"title": "x", "layout": [{"type": "button", "label": "x", "do": do}]}, "x")
+    assert clean["layout"][0]["do"] == {**do, "data": {}}
+
+
 def test_names(tmp_path):
     put(tmp_path, "hermes.json", COUNT)
     put(tmp_path, "My App.json", COUNT)

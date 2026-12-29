@@ -135,7 +135,10 @@ For Home Assistant, `entity` names another thing to work, and `data` holds the s
 
 The desk can work an `automation`, `button`, `climate`, `cover`, `fan`, `homeassistant`, `humidifier`,
 `input_boolean`, `input_button`, `input_number`, `input_select`, `light`, `media_player`, `number`, `scene`,
-`script`, `select`, `switch` or `vacuum`. Locks and alarms are left out on purpose.
+`script`, `select`, `switch` or `vacuum`. Of `homeassistant`'s own services it uses only `turn_on`, `turn_off` and
+`toggle`, for an `entity` you name. Locks and alarms are left out on purpose: an app can show one's state, but no
+service may be for one. An app names one entity at a time, so `data` cannot have `area_id`, `device_id`, `label_id`
+or `floor_id`, which could take in a lock you did not think of.
 
 ### Where values come from
 
@@ -169,8 +172,12 @@ approval from Hermes comes to the front.
 ## Who can use it
 
 The home screen has no password. **Anyone at the desk can open any app and press its buttons**, so do not make
-a button for something you would not let a visitor do. `script` and `automation` do whatever you made them do in
-Home Assistant, a door included.
+a button for something you would not let a visitor do.
+
+**Your own scripts, scenes and automations can still work a lock or an alarm.** The desk refuses to work one
+itself, but it cannot see inside what you made in Home Assistant, so a button that runs a script which unlocks the
+door unlocks the door. The same goes for a `switch` or a `button` that is wired to one, and a garage door is a
+`cover`.
 
 - Only files on the desk make apps. Hermes cannot make, change, open or see one.
 - The screen only says which control was worked. What that does is decided by the service, from your file.

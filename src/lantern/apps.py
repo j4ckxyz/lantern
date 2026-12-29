@@ -36,8 +36,8 @@ APP_KEYS = {"title", "icon", "layout", "data", "source", "style"}
 HA_EVERY_S = 5       # how often an open app looks at Home Assistant, unless its file says otherwise
 AFTER_S = (0.3, 1.5)  # and again this long after it asked for something: a lamp takes a moment
 KEEP_S = 1.0  # an app's own values are written down this long after they change
-_SERVICE = re.compile(r"^[a-z_]{1,40}\.[a-z0-9_]{1,60}$")
-_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+_SERVICE = re.compile(r"^[a-z_]{1,40}\.[a-z0-9_]{1,60}\Z")
+_KEY = re.compile(r"^[a-z][a-z0-9_]{0,39}\Z")
 RESERVED = ("hermes", "settings")  # the desk's own two apps
 
 
@@ -74,20 +74,20 @@ def _action(raw: Any, at: str, slider: bool, data: Dict[str, Any], entity: str) 
     service = raw["home_assistant"]
     if not isinstance(service, str) or not _SERVICE.match(service):
         raise WidgetError(f"{at}.home_assistant must be one of its services, such as light.toggle.")
-    if service.split(".")[0] not in homeassistant.DOMAINS:
-        raise WidgetError(f"{at}: the desk does not work a {service.split('.')[0]}. It can work: "
-                          f"{', '.join(homeassistant.DOMAINS)}.")
     target = raw.get("entity", entity)
     if target and not (isinstance(target, str) and homeassistant.ENTITY.match(target)):
         raise WidgetError(f"{at}.entity must be an entity's id, such as light.bedroom.")
     extra = raw.get("data") or {}
-    if not isinstance(extra, dict) or len(extra) > 8 or "entity_id" in extra:
-        raise WidgetError(f"{at}.data must be up to 8 of the service's own fields, without entity_id.")
+    if not isinstance(extra, dict) or len(extra) > 8:
+        raise WidgetError(f"{at}.data must be up to 8 of the service's own fields.")
     for key, value in extra.items():
         plain = isinstance(value, bool) or parts.is_number(value) or (isinstance(value, str) and len(value) <= 120) or (
             isinstance(value, list) and 0 < len(value) <= 5 and all(parts.is_number(v) for v in value))
         if not isinstance(key, str) or not _KEY.match(key) or not plain:
             raise WidgetError(f"{at}.data.{str(key)[:40]} must be words, a number, true or false, or a few numbers.")
+    refused = homeassistant.refusal(service, target or "", extra)
+    if refused:
+        raise WidgetError(f"{at}: {refused}")
     return {"home_assistant": service, "entity": target or "", "data": dict(extra)}
 
 

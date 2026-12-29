@@ -21,11 +21,18 @@ from .errors import LanternError
 
 TIMEOUT_S = 5
 MOST_BYTES = 4_000_000  # every state in a large home, for `lantern home-assistant --entities`
-ENTITY = re.compile(r"^[a-z_]{1,40}\.[a-z0-9_]{1,120}$")
+ENTITY = re.compile(r"^[a-z_]{1,40}\.[a-z0-9_]{1,120}\Z")
 # What an app may ask for. Locks and alarms are left out on purpose: anyone at the desk can press a button.
 DOMAINS = ("automation", "button", "climate", "cover", "fan", "homeassistant", "humidifier", "input_boolean",
            "input_button", "input_number", "input_select", "light", "media_player", "number", "scene", "script", "select",
            "switch", "vacuum")
+# Nor may one be what something else is pointed at. homeassistant.* works things of every kind, and stops Home
+# Assistant itself, so of its services only these.
+NEVER = ("lock", "alarm_control_panel")
+ANY_KIND = ("turn_on", "turn_off", "toggle")
+# Home Assistant's own fields for what a service is pointed at. An app names one entity, where it can be checked.
+TARGETS = ("entity_id", "device_id", "area_id", "floor_id", "label_id", "exclude", "target")
+_NAMES_ONE = re.compile(rf"\b({'|'.join(NEVER)})\s*\.", re.I)
 NOT_SET = "Home Assistant is not set up. Over SSH, run: lantern home-assistant"
 
 
@@ -69,6 +76,33 @@ def clean_token(raw: str) -> str:
     if not 20 <= len(token) <= 1024 or not token.isascii() or not token.isprintable() or " " in token:
         raise LanternError("That doesn't look like a long-lived access token (one line, no spaces).")
     return token
+
+
+def _a(kind: str) -> str:
+    return f"{'an' if kind[:1] in 'aeiou' else 'a'} {kind}"
+
+
+def refusal(service: str, entity: str, data: Dict[str, Any]) -> str:
+    """Why an app may not ask for this, in a sentence, or "". A script, a scene or an automation may still do
+    whatever its owner made it do: nothing here can see inside one."""
+    (domain, name), kind = service.split(".", 1), entity.split(".")[0]
+    if domain not in DOMAINS:
+        return f"the desk does not work {_a(domain)}. It can work: {', '.join(DOMAINS)}."
+    if kind in NEVER:
+        return f"the desk does not work {_a(kind)}, whatever the service, so {entity} cannot be what this is for."
+    if domain == "homeassistant":
+        if name not in ANY_KIND:
+            return f"of homeassistant's services, the desk uses only {', '.join(ANY_KIND)}."
+        if not entity:
+            return f"{service} needs an entity, such as light.bedroom."
+        if kind not in DOMAINS:  # a group too: it may have a lock in it
+            return f"{service} cannot be for {_a(kind)}. Use a service of its own, such as light.toggle."
+    for key, value in data.items():
+        if key in TARGETS:
+            return f"data cannot have {key}. Name one thing, in entity."
+        if isinstance(value, str) and _NAMES_ONE.search(value):
+            return f"data.{key} names a lock or an alarm, which the desk does not work."
+    return ""
 
 
 class HomeAssistant:

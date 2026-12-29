@@ -45,7 +45,7 @@ type included, is drawn in `screen/` and nowhere else.
 | `src/lantern/widgets.py` | Home-screen widgets as checked JSON, Hermes's and the owner's (`widgets/*.json`, `docs/widgets.md`), fetching the ones that get their own data, and the numbers kept by day |
 | `src/lantern/parts.py` | The parts of a `custom` widget, which Hermes lays out itself: the fields each takes, its limits, the values it may name (`DESK_VALUES` is all it may say about this computer) and the help Hermes reads. Drawn by `screen/src/parts.rs`; a test keeps the icons in step |
 | `src/lantern/apps.py` | Mini apps, the owner's (`apps/*.json`, `docs/apps.md`): data, never programs. The open one kept up to date, and what its buttons and sliders do, checked here. The screen only says which control was worked; Hermes never hears of them |
-| `src/lantern/homeassistant.py` | The owner's Home Assistant for mini apps: its address and token (`home-assistant.json`, 0600), one state read, one service called, never a lock or an alarm |
+| `src/lantern/homeassistant.py` | The owner's Home Assistant for mini apps: its address and token (`home-assistant.json`, 0600), one state read, one service called, never for a lock or an alarm (`refusal` checks the service, what it is for and its data) |
 | `src/lantern/music.py` | What is playing on Spotify, for the home screen: `lantern spotify`'s sign-in (`spotify.json`, 0600, one read-only permission) and asking Spotify, only while the home screen shows |
 | `src/lantern/theme.py` | Looks (the desk's own, and files in `/etc/lantern/themes/`) and the colours Hermes may choose over them, all checked for contrast and for black edges |
 | `src/lantern/links.py` | Link previews and remote pictures, fetched with strict limits |
